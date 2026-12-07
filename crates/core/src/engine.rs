@@ -1917,7 +1917,13 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                 // Cyder tocando aqui, quem toca é ele: a conta só toca num aparelho. Sem isto, a consulta logo depois
                 // de religar o player (trocar a saída de áudio, sessão que caiu) podia tomar o próprio Cyder por outro
                 // aparelho, e o "próxima" ia pela Web API e pelo Spirc ao mesmo tempo: pulava duas.
-                Some(st) if !st.device_id.is_empty() && st.device_id != device_id && (st.playing || remote.is_some()) && (remote.is_some() || !playing) => {
+                // O estado do próprio Soloist ativo vale sempre: quem toca é ele.
+                Some(st) if !st.device_id.is_empty() && st.device_id != device_id
+                    && ((st.playing || remote.is_some()) && (remote.is_some() || !playing) || (st.device == soloist::DEVICE_NAME && soloist::active())) => {
+                    // O id dele na lista de aparelhos (vem pela Web API): os avisos do Connect sobre ele não pedem consulta.
+                    if st.device == soloist::DEVICE_NAME && st.device_id != soloist::DEVICE_NAME {
+                        soloist::set_device_id(Some(st.device_id.clone()));
+                    }
                     if remote.as_deref() != Some(st.device.as_str()) {
                         log::info!("seguindo outro aparelho: {} ({}); este é {device_id}", st.device, st.device_id);
                         remote = Some(st.device.clone());
@@ -1995,6 +2001,8 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                     (shuffle, repeat) = (st.shuffle, st.repeat);
                     ctx.send(AppEvent::Modes { shuffle, repeat, volume });
                 }
+                // Uma consulta da Web API atrasada (sem nada tocando, ou sem o Soloist ainda) não tira o Soloist ativo.
+                _ if remote.as_deref() == Some(soloist::DEVICE_NAME) && soloist::active() => {}
                 _ => {
                     if remote.take().is_some() {
                         remote_uri = None;
@@ -2003,16 +2011,17 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                 }
             },
             Some(cmd) = cmds.recv() => {
-                // Outro aparelho tocando: os controles vão para ele pela Web API.
-                if remote.is_some() {
-                    use reqwest::Method;
-                    let position = anchor.0 + if playing { anchor.1.elapsed().as_millis() as u32 } else { 0 };
-                    // O Soloist com a sessão viva: os controles vão direto para ele pela API local, como no spotifast.
-                    // Nada de Web API (ida e volta, cota, "nenhum aparelho ativo"); o aviso dele confirma a mudança.
-                    if remote.as_deref() == Some(soloist::DEVICE_NAME) && soloist::active() {
+                // O Soloist com a sessão viva (e nenhum outro aparelho tocando): os controles vão direto para ele pela
+                // API local, como no spotifast. Nada de Web API (ida e volta, cota, "nenhum aparelho ativo"); o aviso
+                // dele confirma a mudança. Vale mesmo sem o estado dele ter chegado à tela ainda: sem isto, os botões
+                // caíam no player local, que não toca nada, e o pausar recomeçava a música.
+                if soloist::active() && remote.as_deref().is_none_or(|r| r == soloist::DEVICE_NAME) {
+                    let was_playing = soloist::playing();
+                    let position = tracks.get(index).and_then(|t| soloist::position(&t.uri)).map_or(anchor.0, |(p, _)| p);
+                    {
                         use serde_json::json;
                         let cmds: Option<Vec<serde_json::Value>> = match &cmd {
-                            Cmd::Toggle if playing => Some(vec![json!({ "command": "pause" })]),
+                            Cmd::Toggle if was_playing => Some(vec![json!({ "command": "pause" })]),
                             Cmd::Toggle => Some(vec![json!({ "command": "play" })]),
                             Cmd::Next => Some(vec![json!({ "command": "skip_next" })]),
                             Cmd::Prev if position > PREV_RESTART_MS => Some(vec![json!({ "command": "seek", "position_ms": 0 })]),
@@ -2027,7 +2036,7 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                             // A tela responde já.
                             match &cmd {
                                 Cmd::Toggle => {
-                                    playing = !playing;
+                                    playing = !was_playing;
                                     anchor = (position, std::time::Instant::now());
                                     ctx.send(AppEvent::Playback { playing, position_ms: position });
                                     if playing {
@@ -2061,6 +2070,11 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                             continue;
                         }
                     }
+                }
+                // Outro aparelho tocando: os controles vão para ele pela Web API.
+                if remote.is_some() {
+                    use reqwest::Method;
+                    let position = anchor.0 + if playing { anchor.1.elapsed().as_millis() as u32 } else { 0 };
                     // Ligar o aleatório no meio da lista, no Soloist: o Spotify sortearia a lista inteira, com as que
                     // já tocaram. Vai só desta em diante (no mesmo ponto), e aí o aleatório.
                     if let Cmd::SetShuffle(true) = cmd {
@@ -2137,7 +2151,8 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                     }
                     // Nada tocando: retoma a fila pelo Soloist.
                     Cmd::Toggle if soloist_ready && !playing && !tracks.is_empty() => {
-                        let (body, end) = soloist_body(&tracks, index, context.as_deref(), anchor.0);
+                        let at = soloist::position(&tracks[index.min(tracks.len() - 1)].uri).map_or(anchor.0, |(p, _)| p);
+                        let (body, end) = soloist_body(&tracks, index, context.as_deref(), at);
                         soloist_end = end;
                         let uri = tracks[index.min(tracks.len() - 1)].uri.clone();
                         tokio::spawn(continue_on_soloist(ctx.clone(), body, shuffle, repeat, uri));
