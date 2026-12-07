@@ -147,6 +147,20 @@ pub(crate) fn hidden_key(context_uri: &str, track_uri: &str) -> String {
     format!("{context_uri}|{track_uri}")
 }
 
+/// Playlist do próprio Spotify (Descobertas da Semana, daylist, mixes): as ocultas dela ficam na conta, como nos apps
+/// do Spotify.
+pub(crate) fn spotify_playlist(card: &cyder_core::Card) -> bool {
+    card.kind == cyder_core::Kind::Playlist && card.subtitle == "Spotify"
+}
+
+impl Cyder {
+    /// Oculta neste álbum ou playlist: neste computador ou, nas playlists do Spotify, na conta.
+    pub(crate) fn is_hidden(&self, context_uri: &str, track_uri: &str) -> bool {
+        let key = hidden_key(context_uri, track_uri);
+        self.hidden.contains(&key) || self.spotify_hidden.contains(&key)
+    }
+}
+
 actions!(cyder, [PasteLink, TogglePlay, SeekForward, SeekBack, NextTrack, PrevTrack, FocusNext, FocusPrev, VolumeUp, VolumeDown, ToggleLyrics, ExitImmersive, FocusSearch, Quit, OpenSettings, GoBack, GoForward]);
 
 /// "Continuar tocando ao fechar a janela": o fechar da janela (em main.rs) só minimiza.
@@ -475,8 +489,10 @@ pub struct Cyder {
     liked_error: Option<String>,
     /// Onde cada episódio parou (URI → ms).
     episode_positions: HashMap<String, u32>,
-    /// Faixas ocultas em álbuns e playlists (`hidden_key`).
+    /// Faixas ocultas em álbuns e playlists (`hidden_key`), só neste computador.
     hidden: Vec<String>,
+    /// Ocultas nas playlists do próprio Spotify, guardadas na conta (`hidden_key`): valem nos apps do Spotify também.
+    spotify_hidden: HashSet<String>,
     /// Conta do Last.fm ligada.
     lastfm_user: Option<String>,
     listen: Option<media::Listen>,
@@ -1038,6 +1054,7 @@ impl Cyder {
             liked_error: None,
             episode_positions: HashMap::new(),
             hidden: config::hidden(),
+            spotify_hidden: HashSet::new(),
             lastfm_user: None,
             listen: None,
             presence: None,
@@ -1227,7 +1244,7 @@ impl Cyder {
                     self.shown_art = Some(a.clone());
                 }
                 // Oculta neste álbum ou playlist: pula, como no Spotify.
-                let hidden = self.queue_context.as_ref().zip(self.tracks.get(i)).is_some_and(|(c, t)| self.hidden.contains(&hidden_key(c, &t.uri)));
+                let hidden = self.queue_context.as_ref().zip(self.tracks.get(i)).is_some_and(|(c, t)| self.is_hidden(c, &t.uri));
                 if hidden && self.elsewhere().is_none() {
                     self.send(Cmd::Next);
                 }
@@ -1256,6 +1273,15 @@ impl Cyder {
             AppEvent::Profile { name, image } => self.profile = Some((name, image)),
             AppEvent::UpNext(list) => self.up_next = Some(list),
             AppEvent::Buffering(on) => self.buffering = on,
+            AppEvent::SpotifyHidden(list) => self.spotify_hidden = list.iter().map(|(c, u)| hidden_key(c, u)).collect(),
+            AppEvent::HiddenFailed { context, uri, hidden } => {
+                let key = hidden_key(&context, &uri);
+                if hidden {
+                    self.spotify_hidden.remove(&key);
+                } else {
+                    self.spotify_hidden.insert(key);
+                }
+            }
             AppEvent::Remote(device) => {
                 // Parou de seguir o Soloist: o spinner dele não vale mais.
                 self.buffering &= device.is_some();

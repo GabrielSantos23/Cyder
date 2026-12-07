@@ -3,7 +3,7 @@
 use cyder_core::{i18n::t, tr};
 use std::time::{Duration, Instant};
 
-use cyder_core::{Cmd, config::{self, Accent, Language, Settings, Theme}, images};
+use cyder_core::{Cmd, config::{self, Accent, Language, Quality, Settings, Theme}, images};
 use gpui::{AnyElement, Context, FontWeight, ObjectFit, ParentElement, SharedString, Styled, Window, div, img, prelude::*, px, rgba};
 
 use crate::theme;
@@ -195,9 +195,21 @@ impl Cyder {
             ),
         };
         let catalog = self.segmented("settings-catalog", [(false, "Spotify"), (true, "Apple Music")], s.apple_catalog, |st, on| st.apple_catalog = on, true, cx);
+        // O Soloist só lê qualidade e normalização ao abrir: mudar reabre ele (a música para por um instante).
+        let quality = self.segmented(
+            "settings-quality",
+            [(Quality::Normal, t("Normal")), (Quality::High, t("Alta")), (Quality::VeryHigh, t("Muito alta")), (Quality::Lossless, t("Sem perdas"))],
+            s.quality,
+            |st, q| st.quality = q,
+            true,
+            cx,
+        );
         let mut rows = vec![
             status,
             self.soloist_row(cx),
+            Self::row(t("Qualidade do áudio"), t("Sem perdas toca em FLAC nas contas Premium que têm a opção. Mudar reabre o Soloist.").into(), quality),
+            Self::row(t("Normalizar volume"), t("Deixa todas as músicas no mesmo volume. Mudar reabre o Soloist.").into(),
+                self.toggle("settings-normalize", s.normalize, |st| st.normalize = !st.normalize, true, cx)),
             Self::row(
                 t("Tocar pelo Apple Music"),
                 t("Toca a sua fila do Spotify pelo Apple Music, achando cada música nele. Precisa de assinatura do Apple Music; na primeira vez abre uma janela para entrar com o Apple ID.").into(),

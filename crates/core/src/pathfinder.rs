@@ -199,6 +199,10 @@ fn artists_line(d: &Value) -> Option<String> {
 fn card(v: &Value) -> Option<Card> {
     let d = [get(v, &["content", "data"]), get(v, &["itemV2", "data"])].into_iter().find(|d| !d.is_null()).unwrap_or(v);
     let uri = get_str(d, &["uri"]).or_else(|| get_str(v, &["uri"]))?;
+    // O DJ é um contexto que só os apps do Spotify tocam: nem o Soloist nem a Web API o aceitam (como no spotifast).
+    if uri == crate::internal::DJ_URI {
+        return None;
+    }
     let mut parts = uri.split(':');
     let (_, kind, id) = (parts.next()?, parts.next()?, parts.next()?);
     let kind = match kind {
@@ -287,7 +291,8 @@ mod tests {
                 {"content": {"data": {"uri": "spotify:playlist:37i9", "name": "Daily Mix 1", "description": "<a href=\"x\">Drake</a>, A$AP Rocky",
                     "images": {"items": [{"sources": [{"url": "big", "width": 640}, {"url": "mid", "width": 300}]}]}}}},
                 {"content": {"data": {"uri": "spotify:album:a", "name": "Disco", "artists": {"items": [{"profile": {"name": "Banda"}}]}, "coverArt": {"sources": [{"url": "c"}]}}}},
-                {"content": {"data": {"uri": "spotify:episode:e", "name": "Episódio"}}}
+                {"content": {"data": {"uri": "spotify:episode:e", "name": "Episódio"}}},
+                {"content": {"data": {"uri": "spotify:playlist:37i9dQZF1EYkqdzj48dyYq", "name": "DJ"}}}
             ]}},
             {"data": {"__typename": "HomeGenericSectionData", "title": {"text": "Vazia"}}, "sectionItems": {"items": []}}
         ]}}}});

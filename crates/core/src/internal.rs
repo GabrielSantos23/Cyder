@@ -17,7 +17,7 @@ const PAGE: usize = 100;
 /// O Spotify limita playlists a 10 mil itens.
 const MAX_TRACKS: usize = 10_000;
 /// O DJ é um contexto especial que o librespot não toca.
-const DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+pub(crate) const DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -118,31 +118,97 @@ fn decode_name(s: &str) -> String {
 }
 
 /// Artistas seguidos e quando (segundos Unix), pela coleção da conta: a Web API não diz quando se seguiu.
-/// O protobuf dela (collection2v2) não vem compilado no librespot; os quatro campos vão à mão.
 pub async fn followed_artists(session: &Session) -> Result<Vec<(String, u64)>, String> {
+    Ok(collection(session, "artist", 300, 5000).await?.into_iter().map(|i| (i.uri, i.at)).collect())
+}
+
+/// Conjunto da coleção onde os apps do Spotify guardam as faixas ocultas numa playlist ("Ocultar nesta playlist").
+const HIDDEN_SET: &str = "playcontextbans";
+
+/// Tudo o que a conta ocultou, em qualquer app do Spotify: (URI da playlist, URI da faixa).
+pub async fn hidden_songs(session: &Session) -> Result<Vec<(String, String)>, String> {
+    Ok(collection(session, HIDDEN_SET, 500, 10_000).await?.into_iter().filter(|i| !i.context.is_empty()).map(|i| (i.context, i.uri)).collect())
+}
+
+/// Oculta a faixa na playlist (ou mostra de novo), como os apps do Spotify: um item do conjunto `playcontextbans`.
+pub async fn set_hidden(session: &Session, context_uri: &str, track_uri: &str, hidden: bool) -> Result<(), String> {
+    let item = hidden_item(context_uri, track_uri, hidden, crate::engine::now_secs());
+    // WriteRequest: username = 1, set = 2, items = 3.
+    let mut req = Vec::new();
+    put_str(&mut req, 1, &session.username());
+    put_str(&mut req, 2, HIDDEN_SET);
+    put_bytes(&mut req, 3, &item);
+    spclient(session)?.request(&http::Method::POST, "/collection/v2/write", Some(collection_headers()), Some(&req)).await.map_err(err)?;
+    Ok(())
+}
+
+/// CollectionItem: uri = 1, added_at = 2, is_removed = 3, context_uri = 4, item_data = 5
+/// (ItemData.play_context_bans_item_data = 1001 { item_provider = 1: PROVIDER_CONTEXT = 1 }).
+fn hidden_item(context_uri: &str, track_uri: &str, hidden: bool, now: u64) -> Vec<u8> {
+    let mut item = Vec::new();
+    put_str(&mut item, 1, track_uri);
+    if hidden {
+        item.push(2 << 3);
+        put_varint(&mut item, now);
+    } else {
+        item.extend([3 << 3, 1]);
+    }
+    put_str(&mut item, 4, context_uri);
+    let bans = [1 << 3, 1];
+    let mut data = Vec::new();
+    put_varint(&mut data, 1001 << 3 | 2);
+    put_varint(&mut data, bans.len() as u64);
+    data.extend(bans);
+    put_bytes(&mut item, 5, &data);
+    item
+}
+
+/// Um item de um conjunto da coleção da conta.
+struct CollectionItem {
+    uri: String,
+    /// Quando entrou (segundos Unix).
+    at: u64,
+    /// Playlist a que o item se refere (só no `playcontextbans`).
+    context: String,
+}
+
+fn collection_headers() -> http::HeaderMap {
     const PROTO: &str = "application/vnd.collection-v2.spotify.proto";
+    let mut headers = http::HeaderMap::new();
+    headers.insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static(PROTO));
+    headers.insert(http::header::ACCEPT, http::HeaderValue::from_static(PROTO));
+    headers
+}
+
+/// Lê um conjunto da coleção, página a página, até `max` itens.
+/// O protobuf dela (collection2v2) não vem compilado no librespot; os campos vão à mão.
+async fn collection(session: &Session, set: &str, limit: u64, max: usize) -> Result<Vec<CollectionItem>, String> {
     let (mut out, mut token) = (Vec::new(), String::new());
     loop {
         // PageRequest: username = 1, set = 2, pagination_token = 3, limit = 4.
         let mut req = Vec::new();
         put_str(&mut req, 1, &session.username());
-        put_str(&mut req, 2, "artist");
+        put_str(&mut req, 2, set);
         if !token.is_empty() {
             put_str(&mut req, 3, &token);
         }
         req.push(4 << 3);
-        put_varint(&mut req, 300);
-        let mut headers = http::HeaderMap::new();
-        headers.insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static(PROTO));
-        headers.insert(http::header::ACCEPT, http::HeaderValue::from_static(PROTO));
-        let body = spclient(session)?.request(&http::Method::POST, "/collection/v2/paging", Some(headers), Some(&req)).await.map_err(err)?;
+        put_varint(&mut req, limit);
+        let body = spclient(session)?.request(&http::Method::POST, "/collection/v2/paging", Some(collection_headers()), Some(&req)).await.map_err(err)?;
         let (items, next) = collection_page(&body).ok_or("resposta da coleção em formato inesperado")?;
         out.extend(items);
-        if next.is_empty() || out.len() >= 5000 {
+        // Uma página que repete o token daria voltas para sempre.
+        if next.is_empty() || next == token || out.len() >= max {
             return Ok(out);
         }
         token = next;
     }
+}
+
+fn put_bytes(buf: &mut Vec<u8>, field: u64, b: &[u8]) {
+    put_varint(buf, field << 3 | 2);
+    put_varint(buf, b.len() as u64);
+    buf.extend_from_slice(b);
 }
 
 fn put_str(buf: &mut Vec<u8>, field: u64, s: &str) {
@@ -182,23 +248,25 @@ fn proto_fields(mut b: &[u8]) -> Option<Vec<(u64, u64, &[u8])>> {
     Some(out)
 }
 
-/// PageResponse: items = 1 (uri = 1, added_at = 2, is_removed = 3), next_page_token = 2.
-fn collection_page(body: &[u8]) -> Option<(Vec<(String, u64)>, String)> {
+/// PageResponse: items = 1 (uri = 1, added_at = 2, is_removed = 3, context_uri = 4), next_page_token = 2.
+fn collection_page(body: &[u8]) -> Option<(Vec<CollectionItem>, String)> {
     let (mut items, mut next) = (Vec::new(), String::new());
     for (field, _, bytes) in proto_fields(body)? {
         match field {
             1 => {
-                let (mut uri, mut at, mut removed) = (String::new(), 0, false);
+                let (mut item, mut removed) = (CollectionItem { uri: String::new(), at: 0, context: String::new() }, false);
+                // O item_data (5) traz um campo de número 1001: proto_fields lê, só não usamos.
                 for (f, n, b) in proto_fields(bytes)? {
                     match f {
-                        1 => uri = String::from_utf8_lossy(b).into_owned(),
-                        2 => at = n,
+                        1 => item.uri = String::from_utf8_lossy(b).into_owned(),
+                        2 => item.at = n,
                         3 => removed = n != 0,
+                        4 => item.context = String::from_utf8_lossy(b).into_owned(),
                         _ => {}
                     }
                 }
-                if !removed && !uri.is_empty() {
-                    items.push((uri, at));
+                if !removed && !item.uri.is_empty() {
+                    items.push(item);
                 }
             }
             2 => next = String::from_utf8_lossy(bytes).into_owned(),
@@ -458,10 +526,25 @@ mod collection_tests {
             body.extend(i);
         }
         put_str(&mut body, 2, "next");
-        assert_eq!(collection_page(&body), Some((vec![("spotify:artist:a".into(), 1_700_000_000)], "next".into())));
+        let (items, next) = collection_page(&body).unwrap();
+        assert_eq!(items.iter().map(|i| (i.uri.as_str(), i.at)).collect::<Vec<_>>(), [("spotify:artist:a", 1_700_000_000)]);
+        assert_eq!(next, "next");
         // Tipo de campo que não sabemos ler (fixo de 64 bits) não vira lixo.
-        assert_eq!(collection_page(&[1 << 3 | 1, 0, 0, 0, 0, 0, 0, 0, 0]), None);
-        assert_eq!(collection_page(&[]), Some((Vec::new(), String::new())));
+        assert!(collection_page(&[1 << 3 | 1, 0, 0, 0, 0, 0, 0, 0, 0]).is_none());
+        assert!(collection_page(&[]).is_some_and(|(i, n)| i.is_empty() && n.is_empty()));
+    }
+
+    #[test]
+    fn hidden_item_reads_back() {
+        let page = |item: Vec<u8>| {
+            let mut body = Vec::new();
+            put_bytes(&mut body, 1, &item);
+            collection_page(&body).unwrap().0
+        };
+        let hidden = page(hidden_item("spotify:playlist:dw", "spotify:track:t", true, 42));
+        assert_eq!((hidden[0].uri.as_str(), hidden[0].context.as_str(), hidden[0].at), ("spotify:track:t", "spotify:playlist:dw", 42));
+        // Mostrar de novo vai como item removido, que a leitura descarta.
+        assert!(page(hidden_item("spotify:playlist:dw", "spotify:track:t", false, 42)).is_empty());
     }
 }
 

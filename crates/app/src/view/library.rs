@@ -385,6 +385,20 @@ impl Cyder {
                 (None, tr!("Busca: {}", "Search: {}", self.search_query.trim()))
             }
         };
+        // Com faixas ocultas, toca a lista que aparece sem elas (como uma playlist filtrada, igual ao spotifast): pelo
+        // contexto, o Spotify ainda começava a oculta e ela só pulava depois. A escolhida com clique toca mesmo oculta.
+        let (tracks, index, context) = match &context {
+            Some(c) if tracks.iter().any(|t| self.is_hidden(c, &t.uri)) => {
+                let chosen = tracks.get(index).filter(|_| !shuffle_start).map(|t| t.uri.clone());
+                let shown: Vec<Track> = tracks.into_iter().filter(|t| Some(&t.uri) == chosen.as_ref() || !self.is_hidden(c, &t.uri)).collect();
+                let index = match &chosen {
+                    Some(uri) => shown.iter().position(|t| t.uri == *uri).unwrap_or(0),
+                    None => random_index(shown.len()),
+                };
+                (shown, index, None)
+            }
+            _ => (tracks, index, context),
+        };
         self.use_saved_shuffle(self.source_kind(source));
         self.queue_label = label.clone();
         self.queue_context = context.clone();
@@ -2130,7 +2144,7 @@ impl Cyder {
             Some(&at) => tr!("{} · faltam {}", "{} · {} left", t.album, minutes_label((t.duration_ms.saturating_sub(at) as u64).div_ceil(60_000))),
             None => t.album.clone(),
         };
-        let hidden = self.hidden.contains(&super::hidden_key(&page.card.uri, &t.uri));
+        let hidden = self.is_hidden(&page.card.uri, &t.uri);
         // Ainda não saiu: a linha fica apagada (e o clique só avisa, pelo play_list e pelo toggle_play).
         let unreleased = until_release(&page.release_date).is_some();
         let (uris, label) = self.dragged(&t);
@@ -2696,7 +2710,8 @@ impl Cyder {
     /// Com aleatório ou outro aparelho tocando, a ordem que vale é a do Spotify.
     fn spotify_queue(&self) -> Option<&Vec<Track>> {
         // Vazia (antes do primeiro play o Spotify ainda não tem fila deste aparelho): vale a nossa lista.
-        self.up_next.as_ref().filter(|l| !l.is_empty() && (self.shuffle || self.elsewhere().is_some()))
+        // Pelo Soloist a fila dele vale sempre: é a que vai tocar (autoplay da busca incluído).
+        self.up_next.as_ref().filter(|l| !l.is_empty() && (self.shuffle || self.remote.is_some()))
     }
 
     fn queue_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

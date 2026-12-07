@@ -538,6 +538,13 @@ const EN: &[(&str, &str)] = &[
     ("Por enquanto o Cyder só usa o Soloist no Windows.", "For now Cyder only uses Soloist on Windows."),
     ("A versão do Soloist no site do Spotify está vencida. O Cyder tenta de novo em uma hora.", "The Soloist version on Spotify's site has expired. Cyder tries again in an hour."),
     ("Baixando o Soloist do Spotify…", "Downloading Soloist from Spotify…"),
+    ("Alta", "High"),
+    ("Muito alta", "Very high"),
+    ("Sem perdas", "Lossless"),
+    ("Qualidade do áudio", "Audio quality"),
+    ("Sem perdas toca em FLAC nas contas Premium que têm a opção. Mudar reabre o Soloist.", "Lossless plays FLAC on Premium accounts that include it. Changing it restarts Soloist."),
+    ("Normalizar volume", "Normalize volume"),
+    ("Deixa todas as músicas no mesmo volume. Mudar reabre o Soloist.", "Keeps every song at the same volume. Changing it restarts Soloist."),
 ];
 
 #[cfg(test)]

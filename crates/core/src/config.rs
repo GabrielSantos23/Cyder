@@ -110,12 +110,13 @@ pub fn save_recent_searches(list: &[String]) {
     save_list("recent-searches.json", list);
 }
 
-/// Qualidade do streaming (kbps do Ogg Vorbis): 96, 160 e 320.
+/// Qualidade do streaming: 96, 160 e 320 kbps, e sem perdas (FLAC, nas contas que têm).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Quality {
     Normal,
     High,
     VeryHigh,
+    Lossless,
 }
 
 /// Tema das cores: escuro, claro ou o do sistema.
