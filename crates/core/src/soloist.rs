@@ -452,6 +452,7 @@ async fn session(key: &str, tx: &UnboundedSender<Update>) -> Result<Exit, String
     let result = events(&mut child, &mut ws, port, tx).await;
     PORT.store(0, Relaxed);
     ACTIVE.store(false, Relaxed);
+    PLAYING.store(false, Relaxed);
     // Aberto de novo, ele pode voltar com outro id na lista de aparelhos.
     set_device_id(None);
     result.map(|e| match e {
@@ -554,6 +555,13 @@ static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0)
 static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Id do Soloist na lista de aparelhos da Web API: achado uma vez, não a cada play.
 static DEVICE_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+static PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// O Soloist está tocando (ou carregando), pelo último aviso dele: o tocar/pausar decide por aqui, não pela tela.
+pub fn playing() -> bool {
+    PLAYING.load(Relaxed)
+}
 
 /// O Soloist é o aparelho que o Spotify está usando (tocando ou pausado com a sessão viva).
 pub fn active() -> bool {
@@ -723,6 +731,9 @@ fn now_ms() -> u64 {
 /// Guarda `playback_state` (qual faixa) e `position_sync` (`{"position_ms", "timestamp_ms", "speed"}`).
 fn note_position(text: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    if let Some(status) = v["status"].as_str().filter(|_| matches!(v["type"].as_str(), Some("playback_state" | "playback_changed"))) {
+        PLAYING.store(matches!(status, "playing" | "buffering"), std::sync::atomic::Ordering::Relaxed);
+    }
     match v["type"].as_str() {
         Some("playback_state") => {
             BUFFERING.store(v["status"] == "buffering", std::sync::atomic::Ordering::Relaxed);
