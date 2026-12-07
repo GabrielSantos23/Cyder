@@ -114,6 +114,8 @@ pub enum Cmd {
     SoloistKey(Option<String>),
     /// Estado do player do Apple Music do app.
     Apple(crate::apple::AppleState),
+    /// Oculta (ou mostra) a faixa numa playlist do próprio Spotify, na conta: vale nos apps do Spotify também.
+    SetHidden { context: String, uri: String, hidden: bool },
 }
 
 pub enum AppEvent {
@@ -215,6 +217,10 @@ pub enum AppEvent {
     AudioRefused,
     /// O Soloist está carregando a música (play, troca de faixa): a tela mostra o spinner no lugar do tocar/pausar.
     Buffering(bool),
+    /// Faixas ocultas na conta, por qualquer app do Spotify: (URI da playlist, URI da faixa).
+    SpotifyHidden(Vec<(String, String)>),
+    /// O Spotify recusou ocultar (ou mostrar): a tela volta como estava.
+    HiddenFailed { context: String, uri: String, hidden: bool },
 }
 
 /// Modo de ouvir junto.
@@ -336,7 +342,7 @@ fn page_images(page: &Page) -> Vec<String> {
     page.card.image.clone().into_iter().chain(owner).chain(latest).chain(related).chain(card_images(&page.albums)).chain(page.tracks.iter().filter_map(|t| t.cover_small.clone())).collect()
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -541,6 +547,11 @@ impl Ctx {
         match internal::followed_artists(&self.session).await {
             Ok(list) => lib.added.extend(list.into_iter().filter(|(_, at)| *at > 0)),
             Err(e) => log::warn!("datas dos artistas seguidos: {e}"),
+        }
+        // As ocultas nas playlists do Spotify mudam em outros apps também: vêm junto com a biblioteca.
+        match internal::hidden_songs(&self.session).await {
+            Ok(list) => self.send(AppEvent::SpotifyHidden(list)),
+            Err(e) => log::warn!("faixas ocultas: {e}"),
         }
         cache::save("library", &lib);
         self.thumbs(library_images(&lib));
@@ -1263,19 +1274,18 @@ async fn continue_on_soloist(ctx: Ctx, body: serde_json::Value, shuffle: bool, r
 }
 
 async fn play_on_soloist_from(ctx: Ctx, body: serde_json::Value, shuffle: bool, repeat: Repeat, paused: bool, resume: Option<String>) {
-    let mut device = None;
-    // Logo depois de parear, o aparelho demora um pouco para aparecer na lista.
-    for _ in 0..3 {
-        match ctx.api.devices().await {
-            Ok(list) => device = list.into_iter().find(|d| d.name == soloist::DEVICE_NAME).map(|d| d.id),
-            Err(e) => return ctx.send(AppEvent::Notice(tr!("Não deu para achar o Soloist: {e}", "Couldn't find Soloist: {e}"))),
+    // Uma música sozinha, do começo (a da busca): o `play` do próprio Soloist com a URI dela. O Spotify a toca como
+    // contexto dela e o autoplay segue com parecidas, como nos apps dele. Sem Web API, sem procurar o aparelho.
+    if let (None, Some([uri]), false, None) = (resume.as_ref(), body["uris"].as_array().map(Vec::as_slice), paused, body["position_ms"].as_u64().filter(|&p| p > 0)) {
+        if let Some(uri) = uri.as_str().filter(|u| u.starts_with("spotify:track:")) {
+            let cmds = [serde_json::json!({ "command": "set_shuffle", "enabled": shuffle }), serde_json::json!({ "command": "play", "uri": uri })];
+            match soloist::call(&cmds).await {
+                Ok(()) => return drop(soloist::call(&soloist::repeat_cmds(repeat)).await),
+                Err(e) => log::warn!("soloist: play direto: {e}; indo pela Web API"),
+            }
         }
-        if device.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
-    let Some(id) = device else {
+    let Some(id) = soloist_device(&ctx).await else {
         return ctx.send(AppEvent::Notice("O Soloist não aparece nos aparelhos desta conta. Ele precisa ser escolhido no app do Spotify com a mesma conta do Cyder.".into()));
     };
     if let Some(expected) = resume {
@@ -1294,28 +1304,73 @@ async fn play_on_soloist_from(ctx: Ctx, body: serde_json::Value, shuffle: bool, 
     // Lista sem faixa escolhida (o play de um cartão) com o aleatório: a Web API começa sempre pela primeira, com
     // aleatório ou sem. A primeira é sorteada aqui.
     let mut body = body;
-    if let (true, Some(c), None) = (shuffle, body["context_uri"].as_str(), body.get("offset")) {
-        match internal::context_size(&ctx.session, c).await {
-            Ok(n) if n > 1 => body["offset"] = serde_json::json!({ "position": crate::random() % n }),
-            Ok(_) => {}
-            Err(e) => log::warn!("tamanho de {c}: {e}"),
+    // Nunca começa um contexto sem dizer por onde (como o spotifast): sem posição, o Spotify retoma as playlists dele
+    // (daylist, mixes, Descobertas da Semana) de onde pararam da última vez, no meio da lista.
+    if let (Some(c), None) = (body["context_uri"].as_str().map(str::to_string), body.get("offset")) {
+        let mut at = 0;
+        if shuffle {
+            match internal::context_size(&ctx.session, &c).await {
+                Ok(n) if n > 1 => at = crate::random() % n,
+                Ok(_) => {}
+                Err(e) => log::warn!("tamanho de {c}: {e}"),
+            }
         }
+        body["offset"] = serde_json::json!({ "position": at });
     }
-    // Aleatório antes do play: sem faixa escolhida (o play de um cartão), o Spotify sorteia a primeira em vez de
-    // começar pela primeira da playlist. Pode falhar com o Soloist ainda inativo; o de depois do play garante.
-    if shuffle {
+    // O aleatório vai antes do play e esperando a confirmação: dois pedidos soltos se atropelavam e o aleatório se
+    // perdia, ou o Spotify sorteava a lista de novo depois de a música já ter começado.
+    let local = soloist::call(&[serde_json::json!({ "command": "set_shuffle", "enabled": shuffle })]).await.is_ok();
+    if !local && shuffle {
         let _ = ctx.api.control(reqwest::Method::PUT, &format!("/shuffle?state=true&device_id={id}")).await;
     }
-    if let Err(e) = ctx.api.play_on(&id, body).await {
-        return ctx.send(AppEvent::Notice(tr!("O Soloist não aceitou o play: {e}", "Soloist didn't accept play: {e}")));
-    }
-    let repeat = match repeat { Repeat::Off => "off", Repeat::All => "context", Repeat::One => "track" };
-    let pause = paused.then(|| format!("/pause?device_id={id}"));
-    for path in [format!("/shuffle?state={shuffle}&device_id={id}"), format!("/repeat?state={repeat}&device_id={id}")].into_iter().chain(pause) {
-        if let Err(e) = ctx.api.control(reqwest::Method::PUT, &path).await {
-            log::warn!("soloist: {path}: {e}");
+    if let Err(e) = ctx.api.play_on(&id, body.clone()).await {
+        // O id guardado pode ter vencido (o Soloist reabriu): procura de novo uma vez.
+        soloist::set_device_id(None);
+        let retry = match soloist_device(&ctx).await {
+            Some(fresh) if fresh != id => ctx.api.play_on(&fresh, body).await,
+            _ => Err(e),
+        };
+        if let Err(e) = retry {
+            return ctx.send(AppEvent::Notice(tr!("O Soloist não aceitou o play: {e}", "Soloist didn't accept play: {e}")));
         }
     }
+    let mut after = soloist::repeat_cmds(repeat).to_vec();
+    if paused {
+        after.push(serde_json::json!({ "command": "pause" }));
+    }
+    if soloist::call(&after).await.is_err() {
+        let repeat = match repeat { Repeat::Off => "off", Repeat::All => "context", Repeat::One => "track" };
+        let pause = paused.then(|| format!("/pause?device_id={id}"));
+        for path in [format!("/repeat?state={repeat}&device_id={id}")].into_iter().chain(pause) {
+            if let Err(e) = ctx.api.control(reqwest::Method::PUT, &path).await {
+                log::warn!("soloist: {path}: {e}");
+            }
+        }
+    }
+}
+
+/// Id do Soloist na lista de aparelhos da conta: o guardado, ou procurado (logo depois de parear ele demora um pouco
+/// para aparecer na lista).
+async fn soloist_device(ctx: &Ctx) -> Option<String> {
+    if let Some(id) = soloist::device_id() {
+        return Some(id);
+    }
+    for _ in 0..3 {
+        match ctx.api.devices().await {
+            Ok(list) => {
+                if let Some(d) = list.into_iter().find(|d| d.name == soloist::DEVICE_NAME) {
+                    soloist::set_device_id(Some(d.id.clone()));
+                    return Some(d.id);
+                }
+            }
+            Err(e) => {
+                ctx.send(AppEvent::Notice(tr!("Não deu para achar o Soloist: {e}", "Couldn't find Soloist: {e}")));
+                return None;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    None
 }
 
 /// Enfileira no Soloist que o Spotify já soltou: primeiro direto (a sessão pode estar viva), depois passando a
@@ -1324,8 +1379,7 @@ async fn queue_on_idle_soloist(ctx: Ctx, uri: String, body: serde_json::Value, s
     if ctx.api.add_to_queue(&uri).await.is_ok() {
         return ctx.send(AppEvent::Notice(t("Adicionada à fila.").into()));
     }
-    let device = ctx.api.devices().await.ok().and_then(|list| list.into_iter().find(|d| d.name == soloist::DEVICE_NAME)).map(|d| d.id);
-    if let Some(id) = device {
+    if let Some(id) = soloist_device(&ctx).await {
         if ctx.api.transfer_paused(&id).await.is_ok() {
             // O Spotify leva um instante para o Soloist assumir a sessão.
             tokio::time::sleep(Duration::from_millis(900)).await;
@@ -1572,14 +1626,18 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
     // Depois de um play no Soloist: sem o Spirc não chegam os avisos do Connect, e o Soloist leva uns segundos para
     // assumir; a primeira consulta pode vir cedo demais, então vai mais uma.
     let poll_soloist = |ctx: &Ctx| {
-        poll(ctx, 1500);
-        poll(ctx, 5000);
+        // Com a API local aberta, o estado chega pelos avisos dele; a Web API só serve de reserva.
+        if !soloist::listening() {
+            poll(ctx, 1500);
+            poll(ctx, 5000);
+        }
     };
     // A ordem do aleatório (e o que o autoplay escolheu) só o Spotify sabe; a fila dele vem pela Web API.
     // Pelo Apple Music não: quem sorteia é o player dele, que manda a própria lista.
     let apple_shuffle = std::sync::atomic::AtomicBool::new(config::settings().apple_music);
     let up_next = |ctx: &Ctx, delay_ms: u64| {
-        if apple_shuffle.load(std::sync::atomic::Ordering::Relaxed) {
+        // Pelo Soloist a fila chega sozinha pela API local dele (sem o enchimento da Web API).
+        if apple_shuffle.load(std::sync::atomic::Ordering::Relaxed) || soloist::active() {
             return;
         }
         let ctx = ctx.clone();
@@ -1612,6 +1670,10 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
     let (soloist_tx, mut soloist_rx) = unbounded_channel();
     let mut _soloist = soloist::key().map(|key| soloist::start(ctx.http.clone(), key, soloist_tx.clone()));
     let mut soloist_ready = false;
+    // Fila que o Soloist manda: faixas já conhecidas (para não buscar de novo) e qual leitura é a mais nova.
+    let mut known: HashMap<String, Track> = HashMap::new();
+    let mut queue_seq = 0usize;
+    let queue_latest = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // O Soloist pronto, mesmo com o Apple Music tocando (aí ele fica de lado: `soloist_ready` só vale sem o Apple Music).
     let mut soloist_up = false;
     // O Spotify recusou o áudio: quando o Soloist ficar pronto, a fila continua por ele sem pedir nada.
@@ -1725,17 +1787,61 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                 tokio::spawn(ctx.clone().refresh_home());
             }
             _ = remote_tick.tick(), if remote.is_some() => poll(&ctx, 0),
-            Some(st) = soloist_rx.recv() => {
-                soloist_up = st == soloist::Status::Ready;
-                soloist_ready = soloist_up && !apple_out;
-                ctx.send(AppEvent::Soloist(st));
-                if soloist_ready && std::mem::take(&mut resume_on_soloist) && !tracks.is_empty() {
-                    let (body, end) = soloist_body(&tracks, index, context.as_deref(), anchor.0);
-                    soloist_end = end;
-                    tokio::spawn(play_on_soloist(ctx.clone(), body, shuffle, repeat, false));
-                    poll_soloist(&ctx);
+            Some(up) = soloist_rx.recv() => match up {
+                // O estado que o Soloist mediu entra pelo mesmo caminho do da Web API, só que na hora e sem cota.
+                soloist::Update::State(st) => drop(state_tx.send(Some(st))),
+                soloist::Update::Queue(list) => {
+                    let mut uris: Vec<String> = list.iter().map(|(u, _)| u.clone()).collect();
+                    if repeat == Repeat::Off {
+                        soloist::drop_padding(&soloist::current_uri(), &mut uris);
+                    }
+                    for t in list.into_iter().filter_map(|(_, t)| t) {
+                        known.insert(t.uri.clone(), t);
+                    }
+                    for t in &tracks {
+                        known.entry(t.uri.clone()).or_insert_with(|| t.clone());
+                    }
+                    queue_seq += 1;
+                    let (ctx, seq, latest) = (ctx.clone(), queue_seq, queue_latest.clone());
+                    latest.store(seq, std::sync::atomic::Ordering::Relaxed);
+                    let missing: Vec<String> = uris.iter().filter(|u| !known.contains_key(*u)).cloned().collect();
+                    let have: HashMap<String, Track> = uris.iter().filter_map(|u| Some((u.clone(), known.get(u)?.clone()))).collect();
+                    if known.len() > 2000 {
+                        known.clear();
+                    }
+                    tokio::spawn(async move {
+                        // O Soloist só dá nome às primeiras; as outras vêm da sessão, numa leitura só.
+                        let found = if missing.is_empty() { Vec::new() } else { internal::track_metadata(&ctx.session, &missing).await.unwrap_or_default() };
+                        let found: HashMap<String, Track> = found.into_iter().map(|t| (t.uri.clone(), t)).collect();
+                        let list: Vec<Track> = uris.iter().filter_map(|u| have.get(u).or_else(|| found.get(u)).cloned()).collect();
+                        // Uma fila mais nova já chegou enquanto esta buscava os nomes.
+                        if latest.load(std::sync::atomic::Ordering::Relaxed) == seq {
+                            ctx.thumbs(list.iter().filter_map(|t| t.cover_small.clone()).collect());
+                            ctx.send(AppEvent::UpNext(list));
+                        }
+                    });
                 }
-            }
+                soloist::Update::Status(st) => {
+                    // Pronto agora: ele abre num volume próprio; devolve o que estava no Cyder (como o spotifast).
+                    if st == soloist::Status::Ready && !soloist_up {
+                        let percent = volume as u32 * 100 / u16::MAX as u32;
+                        tokio::spawn(async move {
+                            if let Err(e) = soloist::call(&[serde_json::json!({ "command": "set_volume", "volume": percent })]).await {
+                                log::warn!("soloist: volume ao abrir: {e}");
+                            }
+                        });
+                    }
+                    soloist_up = st == soloist::Status::Ready;
+                    soloist_ready = soloist_up && !apple_out;
+                    ctx.send(AppEvent::Soloist(st));
+                    if soloist_ready && std::mem::take(&mut resume_on_soloist) && !tracks.is_empty() {
+                        let (body, end) = soloist_body(&tracks, index, context.as_deref(), anchor.0);
+                        soloist_end = end;
+                        tokio::spawn(play_on_soloist(ctx.clone(), body, shuffle, repeat, false));
+                        poll_soloist(&ctx);
+                    }
+                }
+            },
             _ = wake_tick.tick() => {
                 let now = std::time::SystemTime::now();
                 let gap = now.duration_since(wall).unwrap_or_default();
@@ -1775,7 +1881,9 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
             }
             Some(active) = cluster_rx.recv() => {
                 // Com o próprio Cyder tocando, o Spirc já conta tudo.
-                if remote.is_some() || (!active.is_empty() && active != device_id) {
+                // Com o Soloist tocando, os avisos dele chegam pela API local: a Web API não precisa conferir.
+                let soloist_plays = soloist::active() && soloist::device_id().is_some_and(|id| id == active);
+                if !soloist_plays && (remote.is_some() || (!active.is_empty() && active != device_id)) {
                     // Um play no celular gera vários avisos seguidos: junta numa consulta só.
                     cluster_due.get_or_insert(tokio::time::Instant::now() + CLUSTER_SETTLE);
                 }
@@ -1899,6 +2007,60 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                 if remote.is_some() {
                     use reqwest::Method;
                     let position = anchor.0 + if playing { anchor.1.elapsed().as_millis() as u32 } else { 0 };
+                    // O Soloist com a sessão viva: os controles vão direto para ele pela API local, como no spotifast.
+                    // Nada de Web API (ida e volta, cota, "nenhum aparelho ativo"); o aviso dele confirma a mudança.
+                    if remote.as_deref() == Some(soloist::DEVICE_NAME) && soloist::active() {
+                        use serde_json::json;
+                        let cmds: Option<Vec<serde_json::Value>> = match &cmd {
+                            Cmd::Toggle if playing => Some(vec![json!({ "command": "pause" })]),
+                            Cmd::Toggle => Some(vec![json!({ "command": "play" })]),
+                            Cmd::Next => Some(vec![json!({ "command": "skip_next" })]),
+                            Cmd::Prev if position > PREV_RESTART_MS => Some(vec![json!({ "command": "seek", "position_ms": 0 })]),
+                            Cmd::Prev => Some(vec![json!({ "command": "skip_prev" })]),
+                            Cmd::Seek(ms) => Some(vec![json!({ "command": "seek", "position_ms": ms })]),
+                            Cmd::SetShuffle(on) => Some(vec![json!({ "command": "set_shuffle", "enabled": on })]),
+                            Cmd::SetRepeat(r) => Some(soloist::repeat_cmds(*r).to_vec()),
+                            Cmd::SetVolume(v) => Some(vec![json!({ "command": "set_volume", "volume": *v as u32 * 100 / u16::MAX as u32 })]),
+                            _ => None,
+                        };
+                        if let Some(cmds) = cmds {
+                            // A tela responde já.
+                            match &cmd {
+                                Cmd::Toggle => {
+                                    playing = !playing;
+                                    anchor = (position, std::time::Instant::now());
+                                    ctx.send(AppEvent::Playback { playing, position_ms: position });
+                                    if playing {
+                                        ctx.send(AppEvent::Buffering(true));
+                                    }
+                                }
+                                Cmd::Next | Cmd::Prev => ctx.send(AppEvent::Buffering(true)),
+                                Cmd::SetShuffle(on) => {
+                                    shuffle = *on;
+                                    ctx.send(AppEvent::Modes { shuffle, repeat, volume });
+                                }
+                                Cmd::SetRepeat(r) => {
+                                    repeat = *r;
+                                    ctx.send(AppEvent::Modes { shuffle, repeat, volume });
+                                }
+                                _ => {}
+                            }
+                            let resume = (matches!(cmd, Cmd::Toggle) && playing && !tracks.is_empty())
+                                .then(|| (soloist_body(&tracks, index, context.as_deref(), position).0, tracks[index.min(tracks.len() - 1)].uri.clone()));
+                            let ctx2 = ctx.clone();
+                            tokio::spawn(async move {
+                                if let Err(e) = soloist::call(&cmds).await {
+                                    log::warn!("soloist: {e}");
+                                    match resume {
+                                        // O Spotify soltou o Soloist no meio tempo: retoma a sessão por transferência.
+                                        Some((body, uri)) => continue_on_soloist(ctx2, body, shuffle, repeat, uri).await,
+                                        None => ctx2.send(AppEvent::Notice(tr!("O Soloist não aceitou o comando: {e}", "Soloist didn't accept the command: {e}"))),
+                                    }
+                                }
+                            });
+                            continue;
+                        }
+                    }
                     // Ligar o aleatório no meio da lista, no Soloist: o Spotify sortearia a lista inteira, com as que
                     // já tocaram. Vai só desta em diante (no mesmo ponto), e aí o aleatório.
                     if let Cmd::SetShuffle(true) = cmd {
@@ -1964,7 +2126,7 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                         taken_from = false;
                         let (ctx2, own) = (ctx.clone(), device_id.clone());
                         tokio::spawn(async move {
-                            let target = if soloist_ready { ctx2.api.devices().await.ok().and_then(|d| d.into_iter().find(|d| d.name == soloist::DEVICE_NAME)).map(|d| d.id) } else { Some(own) };
+                            let target = if soloist_ready { soloist_device(&ctx2).await } else { Some(own) };
                             let Some(id) = target else { return ctx2.send(AppEvent::Notice(t("O Soloist não aparece nos aparelhos desta conta.").into())) };
                             if let Err(e) = ctx2.api.transfer(&id).await {
                                 ctx2.send(AppEvent::Notice(tr!("Não deu para trazer a música para cá: {e}", "Couldn't bring the music here: {e}")));
@@ -2030,6 +2192,8 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                         let start_ms = queue.get(i).filter(|_| !shuffle_start).and_then(|t| episodes.get(&t.uri)).copied().unwrap_or(0);
                         if soloist_ready {
                             ctx.send(AppEvent::Buffering(true));
+                            // A fila velha (de outra lista) não aparece enquanto a nova não chega do Soloist.
+                            ctx.send(AppEvent::UpNext(Vec::new()));
                             let (body, end) = soloist_body(&queue, i, c.as_deref(), start_ms);
                             soloist_end = end;
                             tokio::spawn(play_on_soloist(ctx.clone(), body, shuffle, repeat, false));
@@ -2227,6 +2391,20 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                             soloist_end = reload_queue(&ctx, &pcmd_tx, remote.as_deref(), &tracks, index, position_ms, playing, shuffle, repeat);
                         }
                         ctx.send(AppEvent::SmartShuffle { on: false, added: Vec::new() });
+                        continue;
+                    }
+                    // Pelo Soloist a música da busca toca como contexto dela, e o autoplay do Spotify já segue com
+                    // parecidas. O nosso rádio por cima recarregava a fila: a música recomeçava e aparecia repetida.
+                    Cmd::SearchRadio(_) if soloist_ready => continue,
+                    Cmd::SetHidden { context, uri, hidden } => {
+                        let ctx = ctx.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = internal::set_hidden(&ctx.session, &context, &uri, hidden).await {
+                                log::warn!("ocultar {uri} em {context}: {e}");
+                                ctx.send(AppEvent::Notice(tr!("O Spotify não aceitou: {e}", "Spotify didn't accept it: {e}")));
+                                ctx.send(AppEvent::HiddenFailed { context, uri, hidden });
+                            }
+                        });
                         continue;
                     }
                     Cmd::SearchRadio(seed) => {
@@ -2494,7 +2672,16 @@ async fn run_ready(http: &reqwest::Client, out: &UnboundedSender<AppEvent>, cmds
                         tokio::spawn(ctx.clone().refresh_home());
                         continue;
                     }
-                    Cmd::RestartPlayer => PlayerCmd::Restart,
+                    Cmd::RestartPlayer => {
+                        // Qualidade e normalização o Soloist só lê ao abrir: reabre com as novas.
+                        if _soloist.is_some() {
+                            (soloist_ready, soloist_up) = (false, false);
+                            _soloist = None;
+                            _soloist = soloist::key().map(|key| soloist::start(ctx.http.clone(), key, soloist_tx.clone()));
+                            ctx.send(AppEvent::Soloist(soloist::Status::Starting(t("Abrindo o Soloist…").into())));
+                        }
+                        PlayerCmd::Restart
+                    }
                     Cmd::Apple(mut st) => {
                         // O token da pessoa chegou (ou trocou): a biblioteca e a tela inicial do Apple Music já podem vir.
                         if let Some(token) = st.user_token.take() {

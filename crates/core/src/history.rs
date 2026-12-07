@@ -26,7 +26,8 @@ fn audio_format() -> (u64, i32, &'static str) {
     match crate::config::settings().quality {
         crate::config::Quality::Normal => (96_000, 1, "Vorbis 96 kbps"),
         crate::config::Quality::High => (160_000, 2, "Vorbis 160 kbps"),
-        crate::config::Quality::VeryHigh => (320_000, 3, "Vorbis 320 kbps"),
+        // shortcut: sem perdas conta como 320 kbps no histórico; trocar quando o código do FLAC for capturado do app.
+        crate::config::Quality::VeryHigh | crate::config::Quality::Lossless => (320_000, 3, "Vorbis 320 kbps"),
     }
 }
 

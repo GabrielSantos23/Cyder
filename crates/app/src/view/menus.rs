@@ -73,8 +73,9 @@ enum Action {
     Cover(Card),
     RemoveFrom { playlist: Card, uri: String },
     NewPlaylist,
-    /// Oculta (ou mostra de novo) a faixa no álbum ou na playlist: ela pula quando toca ali.
-    Hide { key: String, on: bool },
+    /// Oculta (ou mostra de novo) a faixa no álbum ou na playlist: ela fica fora quando a lista toca.
+    /// `spotify`: playlist do próprio Spotify, onde a oculta fica na conta.
+    Hide { context: String, uri: String, on: bool, spotify: bool },
     Radio(Track),
     Credits(Track),
     Sleep(Option<SleepChoice>),
@@ -293,15 +294,14 @@ impl Cyder {
         // Aberta num álbum ou numa playlist que tem a faixa: dá para ocultá-la ali.
         let hide = match &self.screen {
             Screen::Page(c) if c.kind != Kind::Artist && self.pages.get(&c.id).is_some_and(|p| p.tracks.iter().any(|t| t.uri == track.uri)) => {
-                let key = super::hidden_key(&c.uri, &track.uri);
-                let on = !self.hidden.contains(&key);
+                let on = !self.is_hidden(&c.uri, &track.uri);
                 let label = match (on, c.kind) {
                     (true, Kind::Album) => t("Ocultar neste álbum"),
                     (true, _) => t("Ocultar nesta playlist"),
                     (false, Kind::Album) => t("Mostrar neste álbum"),
                     (false, _) => t("Mostrar nesta playlist"),
                 };
-                Some(item(label, "eye-off", Action::Hide { key, on }))
+                Some(item(label, "eye-off", Action::Hide { context: c.uri.clone(), uri: track.uri.clone(), on, spotify: super::spotify_playlist(c) }))
             }
             _ => None,
         };
@@ -485,9 +485,18 @@ impl Cyder {
             Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             Action::Logout => self.dialog = Some(Dialog::Logout),
             Action::NewPlaylist => self.ask_playlist_name(None),
-            Action::Hide { key, on } => {
+            Action::Hide { context, uri, on, spotify } => {
+                let key = super::hidden_key(&context, &uri);
                 self.hidden.retain(|k| *k != key);
-                if on {
+                if spotify {
+                    // Na conta, como nos apps do Spotify; a tela já mostra, e volta se o Spotify recusar.
+                    if on {
+                        self.spotify_hidden.insert(key);
+                    } else {
+                        self.spotify_hidden.remove(&key);
+                    }
+                    self.send(Cmd::SetHidden { context, uri, hidden: on });
+                } else if on {
                     self.hidden.push(key);
                 }
                 cyder_core::config::save_hidden(&self.hidden);
