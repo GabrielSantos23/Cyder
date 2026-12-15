@@ -8,7 +8,7 @@
 #define AppName "cyder"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
-  #define AppVersion "0.4.2"
+  #define AppVersion "0.14.0"
 #endif
 #define AppExe "cyder.exe"
 #ifdef Arm64
@@ -22,7 +22,7 @@
 #endif
 
 [Setup]
-AppId={{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}
+AppId={{6F1B2C4E-8A3D-4F7B-9C21-5D8E0A7B3C19}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=GabrielSantos23

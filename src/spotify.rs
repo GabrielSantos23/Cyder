@@ -19,7 +19,7 @@ const SCOPES: &[&str] = &[
 pub const REDIRECT: &str = "http://127.0.0.1:5589/callback";
 /// Where each listener makes their own app, and so their Client ID.
 pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
-const VAULT: &str = "spotify-web";
+pub const VAULT: &str = "spotify-web";
 const DONE_PAGE: &str = "<html><body style=\"font-family:sans-serif;background:#0b0b0e;color:#fff;padding:40px\">Done. You can go back to cyder.</body></html>";
 
 #[derive(Clone, Debug, Default, PartialEq)]

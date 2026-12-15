@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::model::Track;
 
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
-const SERVER: &str = "wss://cyder-jam.GabrielSantos23.workers.dev";
+const SERVER: &str = "wss://ytm-rs-jam.grapedjuice.workers.dev";
 
 /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -31,7 +31,7 @@ pub const CODE_LEN: usize = 6;
 
 /// Link that opens the app (through the website) and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://gabrielsantos23.github.io/Cyder/jam/?c={code}")
+    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
 }
 
 /// A fresh random room code.
@@ -609,7 +609,7 @@ mod tests {
         let ok = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
         assert!(peer_track(song("dQw4w9WgXcQ", ok)).is_some_and(|t| t.thumbs.len() == 1));
         // An ID that would be a path, or anything that isn't a video ID.
-        for id in ["../../../../x", r"C:\Windows\x", r"\\host\share\x", "/tmp/cyder-poc", "dQw4w9WgXcQ/", "short", ""] {
+        for id in ["../../../../x", r"C:\Windows\x", r"\\host\share\x", "/tmp/ytmrs-poc", "dQw4w9WgXcQ/", "short", ""] {
             assert!(peer_track(song(id, ok)).is_none(), "{id}");
         }
         // Pictures from anywhere else are dropped; the song stays.
