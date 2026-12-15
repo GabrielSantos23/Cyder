@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn jams() {
         assert_eq!(parse("cyder://jam/ABC234"), Some(Link::Jam("ABC234".into())));
-        assert_eq!(parse("https://gabrielsantos23.github.io/Cyder/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
     }
 
     #[test]

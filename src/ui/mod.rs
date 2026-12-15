@@ -1054,6 +1054,8 @@ pub struct App {
     /// The Spotify sign-in, with the listener's own app's Client ID.
     spotify_web: crate::spotify::Spotify,
     spotify_client_id: String,
+    /// Error reports go to Sentry (Settings › About).
+    send_errors: bool,
     /// The Soloist's key (from the vault), what's typed for a new one, and the Soloist while open.
     soloist_key: Option<String>,
     soloist_key_input: String,
@@ -1330,9 +1332,13 @@ impl App {
         let show_comments = get("comments").is_some_and(|v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
-        let spotify = get("music_service").as_deref() == Some("spotify");
+        // First launch after updating from the earlier Cyder: its Spotify setup comes along.
+        let imported = if get("music_service").is_none() { crate::old_cyder::import(backend.data_dir()) } else { None };
+        let spotify = imported.is_some() || get("music_service").as_deref() == Some("spotify");
         let spotify_web = crate::spotify::Spotify::new(backend.data_dir());
-        let spotify_client_id = get("spotify_client_id").unwrap_or_default();
+        let spotify_client_id = imported.as_ref().map(|i| i.client_id.clone()).or_else(|| get("spotify_client_id")).unwrap_or_default();
+        let send_errors = imported.as_ref().and_then(|i| i.send_errors).unwrap_or_else(|| get("send_errors").is_some_and(|v| v == "1"));
+        crate::reports::set(send_errors);
         // The song last heard on Spotify and where: the bar shows it until the Soloist has one.
         let spotify_last: Option<(Track, f32)> = get("spotify_last").and_then(|v| serde_json::from_str(&v).ok());
         let soloist_key = crate::vault::get(crate::soloist::VAULT, backend.data_dir()).and_then(|k| String::from_utf8(k).ok());
@@ -1738,11 +1744,12 @@ impl App {
             soloist: None,
             spotify_track: spotify_last.as_ref().map(|(t, _)| t.clone()),
             spotify_resume: spotify_last.map(|(_, at)| at),
-            spotify_pinned: get("spotify_pinned").map(|v| v.split('\n').filter(|u| !u.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
+            spotify_pinned: imported.as_ref().map(|i| i.pinned.clone()).filter(|p| !p.is_empty()).or_else(|| get("spotify_pinned").map(|v| v.split('\n').filter(|u| !u.is_empty()).map(str::to_owned).collect())).unwrap_or_default(),
             spotify_filter: get("spotify_filter").and_then(|v| v.parse().ok()).unwrap_or(0),
             spotify_sort: get("spotify_sort").and_then(|v| v.parse().ok()).unwrap_or(0),
             spotify_find: None,
-            onboarding: if get("music_service").is_none() { 1 } else { 0 },
+            onboarding: if get("music_service").is_none() && imported.is_none() { 1 } else { 0 },
+            send_errors,
             spotify_volume: None,
             service_mix: if spotify { 1.0 } else { 0.0 },
             logged_in,
@@ -3267,6 +3274,7 @@ impl App {
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("spotify_client_id", self.spotify_client_id.clone());
+        storage.set_string("send_errors", if self.send_errors { "1" } else { "0" }.into());
         storage.set_string("spotify_pinned", self.spotify_pinned.join("\n"));
         storage.set_string("spotify_filter", self.spotify_filter.to_string());
         storage.set_string("spotify_sort", self.spotify_sort.to_string());

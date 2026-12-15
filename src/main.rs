@@ -48,6 +48,7 @@ mod media;
 mod model;
 mod node;
 mod notify;
+mod old_cyder;
 mod occluded;
 mod open;
 mod opus;
@@ -55,6 +56,7 @@ mod playlist_export;
 mod preset;
 mod recognize;
 mod remote;
+mod reports;
 mod shader;
 mod sponsorblock;
 mod soloist;
@@ -472,12 +474,21 @@ fn init_logging() {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
-    builder.init();
+    let logger = builder.build();
+    let max = logger.filter();
+    if log::set_boxed_logger(Box::new(reports::logger(logger))).is_ok() {
+        log::set_max_level(max);
+    }
+    // The earlier Cyder's own updater leaves the exe it replaced beside this one.
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(exe.with_file_name("cyder.old.exe"));
+    }
     // Panics in the log too: the default hook only writes to stderr, which an app opened
     // from the menu doesn't have, and some panics end the app.
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("thread '{}' {info}", std::thread::current().name().unwrap_or("<unnamed>"));
+        reports::flush();
         default(info);
     }));
     #[cfg(windows)]
@@ -508,6 +519,7 @@ fn log_native_crashes() {
                 };
                 log::error!("crash: exception {:#010x} in {dll} at +{offset:#x}", rec.ExceptionCode.0 as u32);
                 log::logger().flush();
+                reports::flush();
             }
         }
         // EXCEPTION_CONTINUE_SEARCH: Windows ends the app and records it, as without this.

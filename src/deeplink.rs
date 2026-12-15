@@ -1,5 +1,5 @@
 //! Links the app is launched with: jam links (`cyder://jam/CODE`,
-//! `https://gabrielsantos23.github.io/cyder/jam/?c=CODE`) and YouTube Music or YouTube
+//! `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
 //! links (`link::parse`).
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
@@ -52,7 +52,7 @@ pub fn parse(arg: &str) -> Option<String> {
         let (path, query) = rest.split_once('?')?;
         let lower = path.to_ascii_lowercase();
         let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
-        if path != "gabrielsantos23.github.io/cyder/jam" {
+        if path != "grapedjuice.github.io/ytm-rs/jam" {
             return None;
         }
         return query_param(query, "c").and_then(normalize);
@@ -485,9 +485,9 @@ mod tests {
 
     #[test]
     fn share_link() {
-        assert_eq!(parse("https://gabrielsantos23.github.io/cyder/jam/?c=ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://gabrielsantos23.github.io/cyder/jam?c=abc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://gabrielsantos23.github.io/cyder/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
     }
 
     #[test]
@@ -503,8 +503,8 @@ mod tests {
             "cyder://jam/ABC234/xyz", // extra path
             "cyder://room/ABC234",
             "https://example.com/cyder/jam/?c=ABC234",
-            "https://gabrielsantos23.github.io/Cyder/?c=ABC234",
-            "https://gabrielsantos23.github.io/cyder/jam/",
+            "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
+            "https://grapedjuice.github.io/ytm-rs/jam/",
             "--login",
         ] {
             assert_eq!(parse(bad), None, "{bad}");
