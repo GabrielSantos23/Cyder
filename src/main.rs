@@ -637,15 +637,7 @@ pub fn data_dir() -> std::path::PathBuf {
     if let Some(dir) = update::portable_dir() {
         return dir.join("data");
     }
-    let dir = directories::ProjectDirs::from("", "", "cyder").expect("no home directory").data_dir().to_path_buf();
-    // Renamed from ytm-rs: its folder (settings, sign-ins, cache) moves over once.
-    if !dir.exists()
-        && let Some(old) = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf()).filter(|d| d.exists())
-    {
-        let _ = std::fs::create_dir_all(dir.parent().unwrap_or(&dir));
-        let _ = std::fs::rename(&old, &dir);
-    }
-    dir
+    directories::ProjectDirs::from("", "", "cyder").expect("no home directory").data_dir().to_path_buf()
 }
 
 #[cfg(test)]

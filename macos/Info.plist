@@ -11,7 +11,7 @@
 	<key>CFBundleIconFile</key>
 	<string>cyder</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.grapedjuice.ytm-rs</string>
+	<string>io.github.gabrielsantos23.cyder</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

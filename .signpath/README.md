@@ -1,6 +1,6 @@
 # SignPath configuration
 
-These files are pasted into the SignPath project (slug `ytm-rs`) as artifact configurations, with these slugs:
+These files are pasted into the SignPath project (slug `cyder`) as artifact configurations, with these slugs:
 
 - `artifact-configurations/exe.xml`: slug `exe`, for the app exe.
 - `artifact-configurations/installer.xml`: slug `installer`, for the setup exe.
