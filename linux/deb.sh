@@ -66,7 +66,7 @@ cat > "$pkg/DEBIAN/control" <<EOF
 Package: cyder
 Version: $epoch$debver
 Architecture: $arch
-Maintainer: grapedjuice <82706397+grapedjuice@users.noreply.github.com>
+Maintainer: GabrielSantos23 <82706397+GabrielSantos23@users.noreply.github.com>
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Depends: $depends
 Recommends: pulseaudio-utils

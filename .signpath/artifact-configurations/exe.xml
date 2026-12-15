@@ -2,7 +2,7 @@
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
   <!-- The app exe, uploaded by the release workflow on its own (as a zip, by GitHub). -->
   <zip-file>
-    <pe-file path="ytm-rs.exe">
+    <pe-file path="cyder.exe">
       <authenticode-sign/>
     </pe-file>
   </zip-file>

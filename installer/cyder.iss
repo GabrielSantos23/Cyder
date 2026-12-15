@@ -25,7 +25,7 @@
 AppId={{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=grapedjuice
+AppPublisher=GabrielSantos23
 AppPublisherURL=https://github.com/GabrielSantos23/Cyder
 AppSupportURL=https://github.com/GabrielSantos23/Cyder/issues
 DefaultDirName={autopf}\{#AppName}

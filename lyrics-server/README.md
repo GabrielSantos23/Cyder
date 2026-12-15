@@ -1,4 +1,4 @@
-# ytm-rs lyrics proxy
+# cyder lyrics proxy
 
 A caching proxy in front of the Better Lyrics API. It's a Cloudflare Worker written in Rust
 with [workers-rs](https://github.com/cloudflare/workers-rs). Clients call this worker, which
@@ -319,9 +319,9 @@ limits a key per minute and per day and answers 429 with `Retry-After` over eith
 on (capped at 3600 seconds). If the API refuses the key (401 or 403), the worker answers 503 and
 logs "upstream auth rejected".
 
-User-Agent: the API requires a `ytm-rs/...` one. If the client's `User-Agent` starts with
-`ytm-rs/`, it is forwarded (printable ASCII only, at most 200 characters). Otherwise the worker
-sends `ytm-rs/lyrics-proxy-<version> (+https://github.com/grapedjuice/ytm-rs)`
+User-Agent: the API requires a `cyder/...` one. If the client's `User-Agent` starts with
+`cyder/`, it is forwarded (printable ASCII only, at most 200 characters). Otherwise the worker
+sends `cyder/lyrics-proxy-<version> (+https://github.com/GabrielSantos23/Cyder)`
 (`upstream_user_agent` in `src/lib.rs`).
 
 ## Deploy (going live)
@@ -332,8 +332,8 @@ and Node (for `npx`). Wrangler runs the build for you through `worker-build`.
 ```sh
 cd lyrics-server
 npx wrangler login                          # once
-npx wrangler r2 bucket create ytm-rs-lyrics # the bucket_name in wrangler.jsonc
-npx wrangler r2 bucket lifecycle add ytm-rs-lyrics expire-old --expire-days 31 --force
+npx wrangler r2 bucket create cyder-lyrics # the bucket_name in wrangler.jsonc
+npx wrangler r2 bucket lifecycle add cyder-lyrics expire-old --expire-days 31 --force
 npx wrangler secret put BL_API_KEY          # the API key from the operator, sent as x-api-key
 npx wrangler secret put INVALIDATE_SECRET   # the operator's second secret
 npx wrangler deploy
@@ -347,9 +347,9 @@ longer than `CACHE_TTL_SECS`.
 A fork deploying its own copy picks its own bucket name in `wrangler.jsonc` and removes the
 `kv_namespaces` block (it holds the production namespace the cache is moving out of).
 
-The worker (`ytm-rs-lyrics`) comes up at `https://ytm-rs-lyrics.<your-subdomain>.workers.dev`.
+The worker (`cyder-lyrics`) comes up at `https://cyder-lyrics.<your-subdomain>.workers.dev`.
 Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers.dev/invalidate`
-(here `https://ytm-rs-lyrics.<your-subdomain>.workers.dev/invalidate`).
+(here `https://cyder-lyrics.<your-subdomain>.workers.dev/invalidate`).
 
 ## Develop and test
 
@@ -365,7 +365,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 To try the whole worker locally, with no account, run a small mock of the API (anything that
-answers `POST /v2/lyrics` with an SSE body, counts its requests, and expects `x-api-key: testkey` and a `ytm-rs/` User-Agent), put dummy values in
+answers `POST /v2/lyrics` with an SSE body, counts its requests, and expects `x-api-key: testkey` and a `cyder/` User-Agent), put dummy values in
 `.dev.vars` (it is gitignored), and start wrangler (the rate limit bindings work locally too):
 
 ```

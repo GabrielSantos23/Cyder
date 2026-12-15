@@ -4,12 +4,12 @@ Windows releases are built from this repository by [GitHub Actions](.github/work
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-What is signed: the Windows app (`ytm-rs.exe`) and its installer, for x64 and ARM64, in tagged releases only. Nightly builds are not signed.
+What is signed: the Windows app (`cyder.exe`) and its installer, for x64 and ARM64, in tagged releases only. Nightly builds are not signed.
 
 ## Team
 
-- Committers and reviewers: [grapedjuice](https://github.com/grapedjuice)
-- Approvers: [grapedjuice](https://github.com/grapedjuice)
+- Committers and reviewers: [GabrielSantos23](https://github.com/GabrielSantos23)
+- Approvers: [GabrielSantos23](https://github.com/GabrielSantos23)
 
 Everyone on the team uses multi-factor authentication on GitHub and SignPath.
 

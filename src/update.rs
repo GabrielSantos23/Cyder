@@ -1139,7 +1139,7 @@ mod tests {
         assert!(!in_flatpak(&info, false));
         assert!(in_flatpak(&info, true));
         std::fs::write(&info, "[Application]
-name=io.github.grapedjuice.ytm-rs
+name=io.github.gabrielsantos23.cyder
 ").unwrap();
         assert!(in_flatpak(&info, false));
         // A folder by that name isn't the file.

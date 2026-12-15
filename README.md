@@ -28,8 +28,8 @@ cargo build --release
 
 ## Credits
 
-Cyder is a modified version of [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice and its contributors,
-with Spotify support adapted from the original Cyder. Both are free software under the GPL.
+Cyder is developed and maintained by GabrielSantos23. It incorporates free-software code originally published
+as [ytm-rs](https://github.com/grapedjuice/ytm-rs) (GPL-3.0), whose original authors are credited here as its license requires.
 
 ## License
 
