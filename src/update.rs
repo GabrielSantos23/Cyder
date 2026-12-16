@@ -326,6 +326,9 @@ fn asset_name(version: &str) -> String {
         let kind = if portable { "portable-" } else { "" };
         return format!("cyder-{kind}{version}-linux-{arch}.tar.gz");
     }
+    if bare() {
+        return "cyder.exe".to_owned();
+    }
     // ARM64 Windows builds have their own assets; x64 keeps the original names.
     let (suffix, setup) = if cfg!(target_os = "macos") {
         (format!("-macos-{arch}"), "dmg")
@@ -355,10 +358,23 @@ pub fn portable_dir() -> Option<PathBuf> {
     dir.join("portable.txt").exists().then_some(dir)
 }
 
+/// A bare `cyder.exe` outside an install or the portable build, as the earlier Cyder's
+/// own updater leaves it (it swapped its exe in place): updated the same way, from the
+/// release's `cyder.exe`.
+pub fn bare() -> bool {
+    static BARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BARE.get_or_init(|| {
+        cfg!(all(windows, not(debug_assertions)))
+            && !installed()
+            && portable_dir().is_none()
+            && std::env::current_exe().is_ok_and(|e| e.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cyder.exe")))
+    })
+}
+
 /// Remove the exe a portable update replaced (it was still running then), and any
 /// new one a failed swap left beside it.
 pub fn clean_portable() {
-    if portable_dir().is_some()
+    if (portable_dir().is_some() || bare())
         && let Ok(exe) = std::env::current_exe()
     {
         let _ = std::fs::remove_file(exe.with_extension("exe.old"));
@@ -817,7 +833,7 @@ impl Updater {
 
     #[cfg(windows)]
     fn apply(&self, installer: &Path, exe: &Path, relaunch: bool) -> bool {
-        if portable_dir().is_some() {
+        if portable_dir().is_some() || bare() {
             return swap_exe(installer, exe, relaunch);
         }
         // Update the copy that's running, where it is (an all-users install asks for
@@ -855,7 +871,7 @@ fn all_users(dir: &Path) -> bool {
     let read = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}_is1"),
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B2C4E-8A3D-4F7B-9C21-5D8E0A7B3C19}_is1"),
             w!("InstallLocation"),
             RRF_RT_REG_SZ,
             None,
