@@ -3472,7 +3472,13 @@ fn spotify_songs(app: &mut App, ui: &mut Ui, songs: &[crate::spotify::Song], con
             }
         });
     }
-    app.actions.extend(acts);
+    // The cover's play button plays the song alone: in a list, play it from there instead.
+    for a in acts {
+        match (a, context) {
+            (Action::Play(t, 0), Some(_)) if t.len() == 1 => play = tracks.iter().position(|x| x.id == t[0].id).or(play),
+            (a, _) => app.actions.push(a),
+        }
+    }
     match (play, context) {
         (Some(i), Some(c)) => app.spotify_web.play(&app.backend, c.to_owned(), Some(tracks[i].id.clone())),
         (Some(i), None) => app.actions.push(Action::Play(tracks, i)),
