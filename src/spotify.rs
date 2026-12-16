@@ -381,6 +381,31 @@ impl Spotify {
         self.session.lock().unwrap().clone().filter(crate::spotify_internal::connected)
     }
 
+    /// The session, connected again with the saved credentials when Spotify closed it
+    /// (it does after a while): playlists, covers and artists come through it.
+    async fn live_session(&self) -> Option<librespot_core::Session> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Some(s) = self.session() {
+            return Some(s);
+        }
+        if self.session.lock().unwrap().is_none() || self.connecting.swap(true, Relaxed) {
+            return None;
+        }
+        log::info!("spotify session: closed; connecting again");
+        let got = crate::spotify_internal::connect(&self.data_dir).await;
+        self.connecting.store(false, Relaxed);
+        match got {
+            Ok(s) => {
+                *self.session.lock().unwrap() = Some(s.clone());
+                Some(s)
+            }
+            Err(e) => {
+                log::warn!("spotify session: {e}");
+                None
+            }
+        }
+    }
+
     /// The playlists in the library's order, Spotify's own among them, by the session;
     /// their headers a few at a time.
     async fn session_playlists(&self, session: &librespot_core::Session) -> Result<Vec<List>, String> {
@@ -401,7 +426,7 @@ impl Spotify {
     async fn fetch_library(&self) -> Result<Vec<List>, String> {
         let user = self.user_id.lock().unwrap().clone();
         let mut out = vec![List { name: crate::tr!("spotify-liked-songs").to_owned(), uri: format!("spotify:user:{user}:collection"), owner: String::new(), cover: Some("https://misc.scdn.co/liked-songs/liked-songs-640.png".into()) }];
-        let by_session = match self.session() {
+        let by_session = match self.live_session().await {
             Some(s) => match self.session_playlists(&s).await {
                 Ok(lists) => Some(lists),
                 Err(e) => {
@@ -568,7 +593,7 @@ impl Spotify {
         if let Some(id) = uri.strip_prefix("spotify:album:") {
             return self.album_songs(id).await;
         }
-        if let (Some(id), Some(session)) = (uri.strip_prefix("spotify:playlist:"), self.session()) {
+        if let (Some(id), Some(session)) = (uri.strip_prefix("spotify:playlist:"), self.live_session().await) {
             match crate::spotify_internal::playlist(&session, id).await {
                 Ok((_, songs)) => return Ok(songs),
                 Err(e) => log::warn!("spotify playlist {id} by the session: {e}"),
@@ -648,7 +673,7 @@ impl Spotify {
 
     async fn fetch_artist(&self, uri: &str) -> Result<ArtistPage, String> {
         let id = uri.strip_prefix("spotify:artist:").ok_or("not an artist")?;
-        let mut page = match self.session() {
+        let mut page = match self.live_session().await {
             Some(session) => {
                 let (name, picture, top, albums, related) = crate::spotify_internal::artist(&session, id).await?;
                 let extras = crate::spotify_pathfinder::artist(&session, &self.data_dir.join("spotify-cache"), uri).await.inspect_err(|e| log::warn!("spotify artist extras: {e}")).unwrap_or_default();
@@ -694,7 +719,7 @@ impl Spotify {
     }
 
     async fn fetch_home(&self, wake: &crate::backend::Backend) {
-        if let Some(session) = self.session() {
+        if let Some(session) = self.live_session().await {
             match crate::spotify_pathfinder::home(&session, &self.data_dir.join("spotify-cache")).await {
                 Ok(shelves) => {
                     self.cache_save("home", &shelves);
@@ -730,7 +755,7 @@ impl Spotify {
             return Some(l);
         }
         // As Cyder, by the session when it's there.
-        if let Some(session) = self.session() {
+        if let Some(session) = self.live_session().await {
             match crate::spotify_internal::playlist_header(&session, id).await {
                 Ok(list) => {
                     self.cache_save(&name, &list);
