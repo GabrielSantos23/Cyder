@@ -66,17 +66,19 @@ pub struct Running(#[allow(dead_code)] tokio::sync::oneshot::Sender<()>);
 
 /// Opens the Soloist with this key and keeps it open (downloading a new build when the
 /// one here expired) until the `Running` is dropped.
-pub fn start(backend: &crate::backend::Backend, key: String) -> Running {
+pub fn start(backend: &crate::backend::Backend, key: String, web: crate::spotify::Spotify) -> Running {
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let b = backend.clone();
     let dir = backend.data_dir().join("soloist");
     backend.spawn(async move {
         tokio::select! {
             () = run(&dir, &key, &b) => {}
+            () = follow_elsewhere(&web, &b) => {}
             _ = stopped => {}
         }
         PORT.store(0, Relaxed);
         *NOW.lock().unwrap() = None;
+        *ELSEWHERE.lock().unwrap() = None;
         QUEUE.lock().unwrap().clear();
         set_status(Status::Off, &b);
     });
@@ -324,6 +326,8 @@ pub struct Now {
     pub repeat: String,
     /// 0 to 100.
     pub volume: u32,
+    /// Playing on another of the account's devices (a phone), not the Soloist.
+    pub elsewhere: bool,
     position_ms: u32,
     /// When it measured `position_ms` (ms since 1970), and its speed then (0 paused).
     at_ms: u64,
@@ -351,10 +355,54 @@ impl Now {
 }
 
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
+static ELSEWHERE: Mutex<Option<Now>> = Mutex::new(None);
 
-/// What the Soloist plays, while Spotify has it as the active device.
+/// What the Soloist plays, while Spotify has it as the active device; else what another
+/// of the account's devices plays.
 pub fn now() -> Option<Now> {
-    NOW.lock().unwrap().clone()
+    NOW.lock().unwrap().clone().or_else(|| ELSEWHERE.lock().unwrap().clone())
+}
+
+/// The Soloist hears of other devices only that they took over: what they play comes
+/// from the Web API, asked every few seconds while the Soloist isn't the one playing.
+async fn follow_elsewhere(web: &crate::spotify::Spotify, b: &crate::backend::Backend) {
+    loop {
+        let found = if NOW.lock().unwrap().is_some() { None } else { web.player().await.as_ref().and_then(elsewhere) };
+        let changed = {
+            let mut e = ELSEWHERE.lock().unwrap();
+            let changed = e.as_ref().map(|n| (&n.uri, n.playing)) != found.as_ref().map(|n| (&n.uri, n.playing));
+            *e = found;
+            changed
+        };
+        if changed {
+            b.wake();
+        }
+        // Often while another device plays; seldom while nothing does, to spare the API.
+        let playing = ELSEWHERE.lock().unwrap().as_ref().is_some_and(|n| n.playing);
+        tokio::time::sleep(std::time::Duration::from_secs(if playing { 5 } else { 30 })).await;
+    }
+}
+
+/// The Web API's `me/player`, as a [`Now`]: None with nothing there.
+fn elsewhere(v: &serde_json::Value) -> Option<Now> {
+    let item = &v["item"];
+    let uri = item["uri"].as_str()?.to_owned();
+    Some(Now {
+        uri,
+        name: item["name"].as_str().unwrap_or_default().to_owned(),
+        artist: item["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", "),
+        cover: item["album"]["images"].get(0).and_then(|i| i["url"].as_str()).map(String::from),
+        duration_ms: item["duration_ms"].as_u64().unwrap_or(0) as u32,
+        playing: v["is_playing"].as_bool().unwrap_or(false),
+        shuffle: v["shuffle_state"].as_bool().unwrap_or(false),
+        repeat: v["repeat_state"].as_str().unwrap_or("off").to_owned(),
+        volume: v["device"]["volume_percent"].as_u64().unwrap_or(100).min(100) as u32,
+        elsewhere: true,
+        position_ms: v["progress_ms"].as_u64().unwrap_or(0) as u32,
+        // Its own timestamp is when the state last changed, not when it measured.
+        at_ms: now_ms(),
+        speed: if v["is_playing"] == true { 1.0 } else { 0.0 },
+    })
 }
 
 fn now_ms() -> u64 {
@@ -503,6 +551,16 @@ mod tests {
         // Paused (speed 0), it stays.
         let paused = super::Now { speed: 0.0, ..now };
         assert_eq!(paused.position_at(9000), 1000);
+    }
+
+    #[test]
+    fn reads_what_another_device_plays() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"is_playing":true,"progress_ms":1000,"shuffle_state":false,"repeat_state":"off","device":{"volume_percent":50},
+            "item":{"uri":"spotify:track:x","name":"Song","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"images":[{"url":"big"}]}}}"#).unwrap();
+        let n = super::elsewhere(&v).unwrap();
+        assert_eq!((n.name.as_str(), n.artist.as_str(), n.cover.as_deref(), n.playing, n.elsewhere, n.volume), ("Song", "A, B", Some("big"), true, true, 50));
+        assert!(n.position_ms() >= 1000);
+        assert!(super::elsewhere(&serde_json::Value::Null).is_none());
     }
 
     #[test]

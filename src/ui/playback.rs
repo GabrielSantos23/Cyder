@@ -1414,6 +1414,9 @@ impl App {
 
     pub(super) fn next(&mut self) {
         if self.spotify {
+            if crate::soloist::now().is_some_and(|n| n.elsewhere) {
+                return self.spotify_web.control(&self.backend, "next");
+            }
             return crate::soloist::send(&self.backend, serde_json::json!({ "command": "skip_next" }));
         }
         if self.jam.guest() {
@@ -1457,6 +1460,9 @@ impl App {
 
     pub(super) fn prev(&mut self) {
         if self.spotify {
+            if crate::soloist::now().is_some_and(|n| n.elsewhere) {
+                return self.spotify_web.control(&self.backend, "previous");
+            }
             return crate::soloist::send(&self.backend, serde_json::json!({ "command": "skip_prev" }));
         }
         if self.jam.guest() {
@@ -1490,6 +1496,9 @@ impl App {
                 return self.spotify_web.resume(&self.backend, t.id.clone(), (at * 1000.0) as u32);
             }
             let playing = crate::soloist::now().is_some_and(|n| n.playing);
+            if crate::soloist::now().is_some_and(|n| n.elsewhere) {
+                return self.spotify_web.control(&self.backend, if playing { "pause" } else { "play" });
+            }
             return crate::soloist::send(&self.backend, serde_json::json!({ "command": if playing { "pause" } else { "play" } }));
         }
         self.offline_play_pending = None;
