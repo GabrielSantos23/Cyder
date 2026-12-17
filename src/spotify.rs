@@ -841,6 +841,27 @@ impl Spotify {
     }
 
     /// PUT, POST or DELETE on the Web API, with a JSON body.
+    /// The account's player (`me/player`): None with nothing playing anywhere (204) or on an error.
+    pub async fn player(&self) -> Option<serde_json::Value> {
+        let token = self.access_token().await.ok()?;
+        let resp = crate::proxy::http().get("https://api.spotify.com/v1/me/player").bearer_auth(token).send().await.ok()?;
+        if resp.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        resp.json().await.ok()
+    }
+
+    /// Plays, pauses or skips on whichever device is playing: `play`, `pause`, `next`, `previous`.
+    pub fn control(&self, backend: &crate::backend::Backend, what: &'static str) {
+        let me = self.clone();
+        backend.spawn(async move {
+            let method = if matches!(what, "next" | "previous") { reqwest::Method::POST } else { reqwest::Method::PUT };
+            if let Err(e) = me.write(method, &format!("me/player/{what}"), serde_json::Value::Null).await {
+                log::warn!("spotify {what}: {e}");
+            }
+        });
+    }
+
     async fn write(&self, method: reqwest::Method, path: &str, body: serde_json::Value) -> Result<(), String> {
         let token = self.access_token().await?;
         let resp = crate::proxy::http().request(method, format!("https://api.spotify.com/v1/{path}")).bearer_auth(token).json(&body).send().await.map_err(err)?;

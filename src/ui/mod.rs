@@ -2475,7 +2475,7 @@ impl eframe::App for App {
         // The Soloist is open while Spotify is the service, signed in, with a key.
         let soloist = self.spotify && self.soloist_key.is_some() && matches!(self.spotify_web.status(), crate::spotify::Status::In(_));
         if soloist != self.soloist.is_some() {
-            self.soloist = self.soloist_key.clone().filter(|_| soloist).map(|k| crate::soloist::start(&self.backend, k));
+            self.soloist = self.soloist_key.clone().filter(|_| soloist).map(|k| crate::soloist::start(&self.backend, k, self.spotify_web.clone()));
         }
         self.follow_soloist();
         // The Soloist's time moves on without frames of its own.
