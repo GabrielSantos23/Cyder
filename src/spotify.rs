@@ -470,20 +470,7 @@ impl Spotify {
     /// Asks for a list again, showing it loading meanwhile, and its newest name and cover.
     pub fn reload(&self, backend: &crate::backend::Backend, uri: String) {
         let _ = std::fs::remove_file(self.cache_path(&format!("page-{uri}")));
-        self.open(backend, uri.clone());
-        if let (Some(id), Some(session)) = (uri.strip_prefix("spotify:playlist:").map(str::to_owned), self.session()) {
-            let me = self.clone();
-            let wake = backend.clone();
-            backend.spawn(async move {
-                if let Ok(head) = crate::spotify_internal::playlist_header(&session, &id).await {
-                    if let Some(l) = me.library.lock().unwrap().as_mut().and_then(|ls| ls.iter_mut().find(|l| l.uri == head.uri)) {
-                        l.name = head.name.clone();
-                        l.cover = head.cover.clone().or(l.cover.take());
-                    }
-                    wake.wake();
-                }
-            });
-        }
+        self.open(backend, uri);
     }
 
     /// Opens a list (`spotify:playlist:…` or the liked songs), loading its songs.
@@ -494,6 +481,22 @@ impl Spotify {
         let me = self.clone();
         let wake = backend.clone();
         backend.spawn(async move {
+            // Its newest name and cover too: a daylist's change through the day, and the
+            // library and Home keep theirs from when they loaded.
+            if let (Some(id), Some(session)) = (uri.strip_prefix("spotify:playlist:"), me.live_session().await)
+                && let Ok(head) = crate::spotify_internal::playlist_header(&session, id).await
+            {
+                me.cache_save(&format!("embed-{id}"), &head);
+                let fresh = |l: &mut List| {
+                    if l.uri == head.uri {
+                        l.name = head.name.clone();
+                        l.cover = head.cover.clone().or(l.cover.take());
+                    }
+                };
+                me.library.lock().unwrap().iter_mut().flatten().for_each(fresh);
+                me.shelves.lock().unwrap().iter_mut().flatten().flat_map(|(_, ls)| ls).for_each(fresh);
+                wake.wake();
+            }
             match me.fetch_songs(&uri).await {
                 Ok(songs) => {
                     me.fetch_liked(songs.iter().map(|s| s.uri.clone()).collect()).await;
