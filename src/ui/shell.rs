@@ -2995,11 +2995,11 @@ fn spotify_queue(app: &mut App, ui: &mut Ui) {
         let mut acts = Vec::new();
         let mut skip = None;
         for (i, q) in queue.iter().enumerate() {
-            // As any song here, with its artists' pages when it was seen in a list.
+            // As any song here, with its album too when it was seen in a list.
             let t = app.spotify_web.known_song(&q.uri).map(|s| s.track()).unwrap_or_else(|| crate::model::Track {
                 id: q.uri.clone(),
                 title: q.name.clone(),
-                artists: q.artist.split(", ").map(|a| crate::model::Link { name: a.to_owned(), id: None }).collect(),
+                artists: q.artists.clone(),
                 thumbs: q.cover.iter().map(|url| crate::model::Thumb { url: url.clone(), width: 300, height: 300 }).collect(),
                 ..Default::default()
             });

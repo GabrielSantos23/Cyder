@@ -316,7 +316,8 @@ async fn session(dir: &Path, exe: &Path, key: &str, b: &crate::backend::Backend)
 pub struct Now {
     pub uri: String,
     pub name: String,
-    pub artist: String,
+    /// With their uris, so a name opens its page.
+    pub artists: Vec<crate::model::Link>,
     pub cover: Option<String>,
     pub duration_ms: u32,
     /// Loading counts as playing, as in the Web API.
@@ -390,7 +391,7 @@ fn elsewhere(v: &serde_json::Value) -> Option<Now> {
     Some(Now {
         uri,
         name: item["name"].as_str().unwrap_or_default().to_owned(),
-        artist: item["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", "),
+        artists: item["artists"].as_array().into_iter().flatten().filter_map(|a| artist(&a["name"], &a["uri"])).collect(),
         cover: item["album"]["images"].get(0).and_then(|i| i["url"].as_str()).map(String::from),
         duration_ms: item["duration_ms"].as_u64().unwrap_or(0) as u32,
         playing: v["is_playing"].as_bool().unwrap_or(false),
@@ -409,16 +410,19 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+fn artist(name: &serde_json::Value, uri: &serde_json::Value) -> Option<crate::model::Link> {
+    Some(crate::model::Link { name: name.as_str()?.to_owned(), id: uri.as_str().map(str::to_owned) })
+}
+
 /// A `playback_state`: names and covers in the item's `decorations`.
 fn now_playing(v: &serde_json::Value) -> Now {
     let d = &v["item"]["decorations"];
-    let artists: Vec<&str> = d["creators"].as_array().into_iter().flatten().filter_map(|c| c["entity"]["decorations"]["identity"]["name"].as_str()).collect();
     let covers = d["visual_identity"]["cover"].as_array();
     let cover = |size: &str| covers.into_iter().flatten().find(|c| c["size"] == size).and_then(|c| c["url"].as_str()).map(String::from);
     let mut now = Now {
         uri: v["item"]["uri"].as_str().unwrap_or_default().to_owned(),
         name: d["identity"]["name"].as_str().unwrap_or_default().to_owned(),
-        artist: artists.join(", "),
+        artists: d["creators"].as_array().into_iter().flatten().filter_map(|c| artist(&c["entity"]["decorations"]["identity"]["name"], &c["entity"]["uri"])).collect(),
         // The biggest it gives: the full screen and the page's colours are drawn from it.
         cover: ["xlarge", "large", "medium", "small"].into_iter().find_map(cover).or_else(|| covers.and_then(|c| c.first()).and_then(|c| c["url"].as_str()).map(String::from)),
         duration_ms: d["playback"]["duration_ms"].as_u64().unwrap_or(0) as u32,
@@ -437,7 +441,7 @@ fn now_playing(v: &serde_json::Value) -> Now {
 pub struct Queued {
     pub uri: String,
     pub name: String,
-    pub artist: String,
+    pub artists: Vec<crate::model::Link>,
     pub cover: Option<String>,
 }
 
@@ -453,7 +457,7 @@ fn queued(entry: &serde_json::Value) -> Option<Queued> {
     let item = if entry["item"].is_null() { entry } else { &entry["item"] };
     let uri = item["uri"].as_str().or(item.as_str()).filter(|u| !u.is_empty())?;
     let now = now_playing(&serde_json::json!({ "item": item }));
-    Some(Queued { uri: uri.to_owned(), name: now.name, artist: now.artist, cover: now.cover })
+    Some(Queued { uri: uri.to_owned(), name: now.name, artists: now.artists, cover: now.cover })
 }
 
 /// Sends commands to the Soloist's local API in order, each waiting for its answer,
@@ -543,9 +547,10 @@ mod tests {
             "position":{"position_ms":1000,"timestamp_ms":5000,"speed":1},
             "item":{"uri":"spotify:track:t","decorations":{"identity":{"name":"Song"},"playback":{"duration_ms":123000},
             "visual_identity":{"cover":[{"url":"s","size":"small"},{"url":"l","size":"large"}]},
-            "creators":[{"entity":{"decorations":{"identity":{"name":"A"}}}},{"entity":{"decorations":{"identity":{"name":"B"}}}}]}}}"#).unwrap();
+            "creators":[{"entity":{"uri":"spotify:artist:a","decorations":{"identity":{"name":"A"}}}},{"entity":{"decorations":{"identity":{"name":"B"}}}}]}}}"#).unwrap();
         let now = super::now_playing(&v);
-        assert_eq!((now.name.as_str(), now.artist.as_str(), now.cover.as_deref(), now.duration_ms), ("Song", "A, B", Some("l"), 123000));
+        assert_eq!((now.name.as_str(), now.cover.as_deref(), now.duration_ms), ("Song", Some("l"), 123000));
+        assert_eq!(now.artists.iter().map(|a| (a.name.as_str(), a.id.as_deref())).collect::<Vec<_>>(), [("A", Some("spotify:artist:a")), ("B", None)]);
         assert!(now.playing);
         assert_eq!(now.position_at(5250), 1250);
         // Paused (speed 0), it stays.
@@ -556,9 +561,9 @@ mod tests {
     #[test]
     fn reads_what_another_device_plays() {
         let v: serde_json::Value = serde_json::from_str(r#"{"is_playing":true,"progress_ms":1000,"shuffle_state":false,"repeat_state":"off","device":{"volume_percent":50},
-            "item":{"uri":"spotify:track:x","name":"Song","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"images":[{"url":"big"}]}}}"#).unwrap();
+            "item":{"uri":"spotify:track:x","name":"Song","duration_ms":200000,"artists":[{"name":"A","uri":"spotify:artist:a"}],"album":{"images":[{"url":"big"}]}}}"#).unwrap();
         let n = super::elsewhere(&v).unwrap();
-        assert_eq!((n.name.as_str(), n.artist.as_str(), n.cover.as_deref(), n.playing, n.elsewhere, n.volume), ("Song", "A, B", Some("big"), true, true, 50));
+        assert_eq!((n.name.as_str(), n.artists[0].id.as_deref(), n.cover.as_deref(), n.playing, n.elsewhere, n.volume), ("Song", Some("spotify:artist:a"), Some("big"), true, true, 50));
         assert!(n.position_ms() >= 1000);
         assert!(super::elsewhere(&serde_json::Value::Null).is_none());
     }

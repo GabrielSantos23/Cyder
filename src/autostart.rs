@@ -58,6 +58,20 @@ pub fn set(on: bool) -> anyhow::Result<()> {
     imp::set(on, &exe)
 }
 
+/// Whether the earlier Cyder's entry is there. It starts that copy, and the running one
+/// then keeps every other from opening, so an installed update never shows.
+pub fn earlier_cyder() -> bool {
+    #[cfg(windows)]
+    return imp::entry().is_some_and(|e| of_earlier_cyder(&e));
+    #[cfg(not(windows))]
+    false
+}
+
+#[cfg(any(windows, test))]
+fn of_earlier_cyder(entry: &str) -> bool {
+    entry.trim_end().ends_with(" --minimized")
+}
+
 /// The file to start: the AppImage rather than the binary mounted from it for this run,
 /// and Nix's wrapper rather than the binary it sets up GTK for.
 fn exe() -> anyhow::Result<PathBuf> {
@@ -86,11 +100,19 @@ mod imp {
     use std::path::Path;
 
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW};
     use windows::core::{HSTRING, PCWSTR};
 
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const NAME: &str = "cyder";
+
+    pub fn entry() -> Option<String> {
+        let mut buf = [0u16; 1024];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: `buf` is ours, and `size` is its length in bytes.
+        unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(KEY), &HSTRING::from(NAME), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) }.ok().ok()?;
+        Some(String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+    }
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
         let (key, name) = (HSTRING::from(KEY), HSTRING::from(NAME));
@@ -234,6 +256,12 @@ mod tests {
         let entry = desktop_entry(Path::new("/home/a b/Apps/YT $Music\\100%.AppImage"));
         assert!(entry.contains(r#"Exec="/home/a b/Apps/YT \\$Music\\\\100%%.AppImage" --autostart"#), "{entry}");
         assert!(entry.starts_with("[Desktop Entry]\n"));
+    }
+
+    #[test]
+    fn tells_the_earlier_cyders_entry() {
+        assert!(of_earlier_cyder(r#""D:\cyder\cyder.exe" --minimized"#));
+        assert!(!of_earlier_cyder(&command_line(Path::new(r"C:\cyder\cyder.exe")).to_string_lossy()));
     }
 
     #[test]
