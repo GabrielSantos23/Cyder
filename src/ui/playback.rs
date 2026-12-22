@@ -195,7 +195,7 @@ impl App {
             let track = now.map(|n| known.map(|s| s.track()).unwrap_or(Track {
                 id: n.uri,
                 title: n.name,
-                artists: n.artist.split(", ").map(|a| crate::model::Link { name: a.to_owned(), id: None }).collect(),
+                artists: n.artists,
                 duration: Some(n.duration_ms / 1000),
                 thumbs: n.cover.into_iter().map(|url| crate::model::Thumb { url, width: 300, height: 300 }).collect(),
                 ..Track::default()

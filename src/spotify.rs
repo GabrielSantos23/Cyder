@@ -261,16 +261,23 @@ impl Spotify {
     /// time it waits on the browser; the Web API serves meanwhile.
     async fn connect_session(&self, wake: &crate::backend::Backend) {
         use std::sync::atomic::Ordering::Relaxed;
-        if self.connecting.swap(true, Relaxed) {
-            return;
-        }
-        *self.session_error.lock().unwrap() = None;
-        wake.wake();
-        let result = crate::spotify_internal::connect(&self.data_dir).await;
-        self.connecting.store(false, Relaxed);
+        let result = match self.live_session().await {
+            Some(s) => Ok(s),
+            None => {
+                if self.connecting.swap(true, Relaxed) {
+                    return;
+                }
+                *self.session_error.lock().unwrap() = None;
+                wake.wake();
+                let result = crate::spotify_internal::connect(&self.data_dir).await;
+                self.connecting.store(false, Relaxed);
+                result
+            }
+        };
         match result {
             Ok(s) => {
                 *self.session.lock().unwrap() = Some(s);
+                *self.session_error.lock().unwrap() = None;
                 match self.fetch_library().await {
                     Ok(list) => *self.library.lock().unwrap() = Some(list),
                     Err(e) => log::warn!("spotify library: {e}"),
@@ -388,22 +395,28 @@ impl Spotify {
         if let Some(s) = self.session() {
             return Some(s);
         }
-        if self.session.lock().unwrap().is_none() || self.connecting.swap(true, Relaxed) {
+        // Without credentials, connecting would open the browser: that's `connect_session`'s.
+        if !self.data_dir.join("spotify-session").join("credentials.json").exists() {
             return None;
         }
-        log::info!("spotify session: closed; connecting again");
-        let got = crate::spotify_internal::connect(&self.data_dir).await;
-        self.connecting.store(false, Relaxed);
-        match got {
-            Ok(s) => {
-                *self.session.lock().unwrap() = Some(s.clone());
-                Some(s)
+        if self.connecting.swap(true, Relaxed) {
+            // Another page is connecting it: the same session serves this one.
+            for _ in 0..100 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if !self.connecting.load(Relaxed) {
+                    break;
+                }
             }
-            Err(e) => {
-                log::warn!("spotify session: {e}");
-                None
-            }
+            return self.session();
         }
+        log::info!("spotify session: connecting");
+        let got = crate::spotify_internal::connect(&self.data_dir).await.inspect_err(|e| log::warn!("spotify session: {e}")).ok();
+        if got.is_some() {
+            *self.session.lock().unwrap() = got.clone();
+        }
+        // After the session is there: whoever waits on this looks for it.
+        self.connecting.store(false, Relaxed);
+        got
     }
 
     /// The playlists in the library's order, Spotify's own among them, by the session;
@@ -469,15 +482,19 @@ impl Spotify {
 
     /// Asks for a list again, showing it loading meanwhile, and its newest name and cover.
     pub fn reload(&self, backend: &crate::backend::Backend, uri: String) {
-        let _ = std::fs::remove_file(self.cache_path(&format!("page-{uri}")));
-        self.open(backend, uri);
+        self.open_showing(backend, uri, None);
     }
 
     /// Opens a list (`spotify:playlist:…` or the liked songs), loading its songs.
     pub fn open(&self, backend: &crate::backend::Backend, uri: String) {
         // Opened before: shown as it was, while it's asked again.
+        let kept = self.cache_load(&format!("page-{uri}"));
+        self.open_showing(backend, uri, kept);
+    }
+
+    fn open_showing(&self, backend: &crate::backend::Backend, uri: String, songs: Option<Vec<Song>>) {
         let page = format!("page-{uri}");
-        *self.opened.lock().unwrap() = Some((uri.clone(), self.cache_load(&page)));
+        *self.opened.lock().unwrap() = Some((uri.clone(), songs));
         let me = self.clone();
         let wake = backend.clone();
         backend.spawn(async move {
@@ -513,7 +530,7 @@ impl Spotify {
                     // What was kept stays; nothing kept, empty rather than loading for ever.
                     let mut opened = me.opened.lock().unwrap();
                     if let Some((_, songs)) = opened.as_mut().filter(|(u, _)| *u == uri) {
-                        songs.get_or_insert_default();
+                        songs.get_or_insert_with(|| me.cache_load(&page).unwrap_or_default());
                     }
                 }
             }
@@ -614,7 +631,8 @@ impl Spotify {
                 // Spotify's own playlists aren't for apps like this one: their embed page has them.
                 Err(e) if out.is_empty() && let Some(id) = uri.strip_prefix("spotify:playlist:") => {
                     log::info!("spotify: {e}; reading the embed page");
-                    return embed(id).await.map(|(_, songs)| songs);
+                    // A daylist's is empty there: not what the list has.
+                    return embed(id).await.and_then(|(_, songs)| if songs.is_empty() { Err("the embed page has no songs".into()) } else { Ok(songs) });
                 }
                 Err(e) => return Err(e),
             };
@@ -658,6 +676,8 @@ impl Spotify {
             let mut artist = me.artist.lock().unwrap();
             if let Some((_, kept)) = artist.as_mut().filter(|(u, _)| *u == uri) {
                 match got {
+                    // Without the session it comes without songs: a fuller one kept stays.
+                    Ok(a) if a.top.is_empty() && kept.as_ref().is_some_and(|k| !k.top.is_empty()) => {}
                     Ok(a) => {
                         me.cache_save(&page, &a);
                         *kept = Some(a);
@@ -843,7 +863,6 @@ impl Spotify {
         [opened, found, top, recent].into_iter().flatten().find(|s| s.uri == uri && !s.artists.is_empty())
     }
 
-    /// PUT, POST or DELETE on the Web API, with a JSON body.
     /// The account's player (`me/player`): None with nothing playing anywhere (204) or on an error.
     pub async fn player(&self) -> Option<serde_json::Value> {
         let token = self.access_token().await.ok()?;
@@ -865,6 +884,7 @@ impl Spotify {
         });
     }
 
+    /// PUT, POST or DELETE on the Web API, with a JSON body.
     async fn write(&self, method: reqwest::Method, path: &str, body: serde_json::Value) -> Result<(), String> {
         let token = self.access_token().await?;
         let resp = crate::proxy::http().request(method, format!("https://api.spotify.com/v1/{path}")).bearer_auth(token).json(&body).send().await.map_err(err)?;
@@ -1045,6 +1065,21 @@ pub fn check_client_id(id: &str) -> Result<(), String> {
 mod tests {
     use librespot_oauth::OAuthToken;
     use std::time::Instant;
+
+    /// `CYDER_LIVE=<data dir with spotify-session> cargo test spotify_session_comes_back -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "needs a Spotify account"]
+    async fn spotify_session_comes_back() {
+        let me = super::Spotify::new(std::path::Path::new(&std::env::var("CYDER_LIVE").unwrap()));
+        let first = me.live_session().await.expect("connects with the saved credentials");
+        first.shutdown();
+        assert!(me.session().is_none());
+        // Two pages at once, as clicking around does.
+        let (songs, artist) = tokio::join!(me.fetch_songs("spotify:playlist:37i9dQZF1EP6YuccBxUcC1"), me.fetch_artist("spotify:artist:2ziB7fzrXBoh1HUPS6sVFn"));
+        let (songs, artist) = (songs.unwrap(), artist.unwrap());
+        println!("daylist: {} songs; {}: {} top, {} albums", songs.len(), artist.name, artist.top.len(), artist.albums.len());
+        assert!(!songs.is_empty() && songs.iter().all(|s| !s.artists.is_empty()) && !artist.top.is_empty() && !artist.albums.is_empty());
+    }
 
     #[test]
     fn empty_refresh_keeps_previous() {

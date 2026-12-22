@@ -1891,6 +1891,10 @@ impl App {
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
         app.audio.set_stereo(app.stereo);
+        // The earlier Cyder opened in the tray at sign-in: this copy does from now on.
+        if app.spotify && !cfg!(debug_assertions) && crate::autostart::earlier_cyder() {
+            app.autostart = crate::autostart::Start::Tray;
+        }
         // The entry starts the copy that wrote it: point it at this one, in case it moved.
         if app.autostart != crate::autostart::Start::Off
             && crate::autostart::supported()
