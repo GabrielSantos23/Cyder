@@ -192,14 +192,7 @@ impl App {
         }
         if now.as_ref().map(|n| &n.uri) != self.spotify_track.as_ref().map(|t| &t.id) {
             let known = now.as_ref().and_then(|n| self.spotify_web.known_song(&n.uri));
-            let track = now.map(|n| known.map(|s| s.track()).unwrap_or(Track {
-                id: n.uri,
-                title: n.name,
-                artists: n.artists,
-                duration: Some(n.duration_ms / 1000),
-                thumbs: n.cover.into_iter().map(|url| crate::model::Thumb { url, width: 300, height: 300 }).collect(),
-                ..Track::default()
-            }));
+            let track = now.map(|n| known.map(|s| s.track()).unwrap_or_else(|| n.track()));
             // Lyrics follow it as any song's.
             let changed = track.is_some();
             if let Some(t) = &track {
@@ -208,7 +201,10 @@ impl App {
             }
             // A new song: scrobbles and the rest count it as one.
             self.generation = self.alloc_generation();
-            self.spotify_track = track;
+            self.spotify_track = track.clone();
+            if let Some(t) = &track {
+                self.show_in_media(t);
+            }
             // The page's colours and backdrop follow it, as a song played here.
             if changed {
                 self.request_art();
@@ -942,6 +938,8 @@ impl App {
     /// with the listed track's art (what the app shows too).
     pub(super) fn show_in_media(&mut self, shown: &Track) {
         let Some(track) = self.current().cloned() else { return };
+        // Not YouTube Music's song, back in its queue at launch: Spotify's is what plays.
+        let shown = if self.spotify { &track } else { shown };
         let Some(m) = &mut self.media else { return };
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
@@ -1520,11 +1518,15 @@ impl App {
         self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
     }
 
+    /// Whether what plays is shuffled, on the Soloist while Spotify is the service.
+    pub(super) fn shuffled(&self) -> bool {
+        if self.spotify { crate::soloist::now().is_some_and(|n| n.shuffle) } else { self.queue.shuffled() }
+    }
+
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).
     pub(super) fn toggle_shuffle(&mut self) {
         if self.spotify {
-            let on = crate::soloist::now().is_some_and(|n| n.shuffle);
-            return crate::soloist::send(&self.backend, serde_json::json!({ "command": "set_shuffle", "enabled": !on }));
+            return crate::soloist::send(&self.backend, serde_json::json!({ "command": "set_shuffle", "enabled": !self.shuffled() }));
         }
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));

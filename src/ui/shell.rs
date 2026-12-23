@@ -2593,7 +2593,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     };
     let (outer, inner) = transport_dx(tight);
     let ends = fold < 4;
-    let shuffled = if app.spotify { crate::soloist::now().is_some_and(|n| n.shuffle) } else { app.queue.shuffled() };
+    let shuffled = app.shuffled();
     if ends && ctl(ui, -outer, icon::SHUFFLE, crate::tr!("ui-shuffle"), shuffled, 18.0) {
         app.toggle_shuffle();
     }
@@ -2978,47 +2978,36 @@ pub fn queue_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect, room
 }
 
 /// The queue while Spotify is the service: what the Soloist plays next, as Spotify has it.
-fn spotify_queue(app: &mut App, ui: &mut Ui) {
+fn spotify_queue(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(crate::tr!("spotify-up-next")).font(theme::semibold(16.0)).color(theme::text()));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icon_button(ui, icon::X, 16.0, crate::tr!("ui-close-queue"), false).clicked() {
-                app.toggle_queue();
-            }
-        });
+        // The drawer's; now playing has its own way out.
+        if salt == "drawer" {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, icon::X, 16.0, crate::tr!("ui-close-queue"), false).clicked() {
+                    app.toggle_queue();
+                }
+            });
+        }
     });
     ui.add_space(8.0);
-    egui::ScrollArea::vertical().id_salt("spotify-queue").auto_shrink(false).show(ui, |ui| {
-        // Unnamed ones are far down: Spotify names only the first.
-        let queue: Vec<_> = crate::soloist::queue().into_iter().filter(|q| !q.name.is_empty()).collect();
+    egui::ScrollArea::vertical().id_salt(("spotify-queue", salt)).auto_shrink(false).show(ui, |ui| {
+        let queue = crate::soloist::queue();
         let rows = super::pages::Rows::new(app, ui.input(|i| i.time)).without_replay();
         let mut acts = Vec::new();
         let mut skip = None;
-        for (i, q) in queue.iter().enumerate() {
-            // As any song here, with its album too when it was seen in a list.
-            let t = app.spotify_web.known_song(&q.uri).map(|s| s.track()).unwrap_or_else(|| crate::model::Track {
-                id: q.uri.clone(),
-                title: q.name.clone(),
-                artists: q.artists.clone(),
-                thumbs: q.cover.iter().map(|url| crate::model::Thumb { url: url.clone(), width: 300, height: 300 }).collect(),
-                ..Default::default()
-            });
+        for (i, t) in queue.iter().enumerate() {
             let liked: std::collections::HashSet<String> = (app.spotify_web.is_liked(&t.id) == Some(true)).then(|| t.id.clone()).into_iter().collect();
             ui.push_id(("spotify-queue", i), |ui| {
-                let o = rows.opts(&liked, &t, None, false);
-                let resp = widgets::track_row(ui, &t, &o, &mut acts);
+                let o = rows.opts(&liked, t, None, false);
+                let resp = widgets::track_row(ui, t, &o, &mut acts);
                 if widgets::row_activated(ui, &resp, false) {
                     skip = Some(i);
                 }
             });
         }
         app.actions.extend(acts);
-        // Spotify can't jump in its queue: skipped up to it.
-        if let Some(i) = skip {
-            for _ in 0..=i {
-                crate::soloist::send(&app.backend, serde_json::json!({ "command": "skip_next" }));
-            }
-        }
+        app.actions.extend(skip.map(Action::QueueJump));
     });
 }
 
@@ -3081,7 +3070,7 @@ fn embedded_texture(ctx: &egui::Context, name: &'static str, png: &'static [u8])
 
 pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     if app.spotify {
-        return spotify_queue(app, ui);
+        return spotify_queue(app, ui, "drawer");
     }
     // Below the window buttons when they're over the drawer's top, not beside them: its
     // Close next to the window's own was easy to mix up.
@@ -3190,6 +3179,9 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
+    if app.spotify {
+        return spotify_queue(app, ui, salt);
+    }
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time)).without_replay();
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
