@@ -1686,15 +1686,21 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
 /// The strip's Up next: the songs after the current one, or the queue from its start when
 /// none is current. A click plays that song.
 fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
-    let start = app.queue.index.map_or(0, |i| i + 1);
-    let len = app.queue.entries.len();
+    let spotify = app.spotify.then(crate::soloist::queue);
+    let index = app.queue.index.filter(|_| spotify.is_none());
+    let start = index.map_or(0, |i| i + 1);
+    let len = spotify.as_ref().map_or(app.queue.entries.len(), Vec::len);
     // Another song, or a queue replaced or reshuffled: back to the top, where the next
     // song shows. Noted while the list is empty too, so what follows starts at the top.
     let entries = &app.queue.entries;
-    let key = up_next_key(app.queue.index, len, |i| entries.get(i).map(|e| {
+    let track = |i: usize| match &spotify {
+        Some(s) => s.get(i),
+        None => entries.get(i).map(|e| &e.track),
+    };
+    let key = up_next_key(index, len, |i| track(i).map(|t| {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        e.track.id.hash(&mut h);
+        t.id.hash(&mut h);
         h.finish()
     }));
     let key_id = ui.scope_id().with("mini-up-next-key");
@@ -1717,7 +1723,7 @@ fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
     // Only the rows in sight are drawn, however long the queue.
     scroll.show_rows(&mut list, UP_NEXT_ROW, len - start, |ui, rows| {
         for i in rows.map(|r| r + start) {
-            let t = &app.queue.entries[i].track;
+            let Some(t) = track(i) else { continue };
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), UP_NEXT_ROW), Sense::click());
             let resp = named(resp, &super::widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.hovered() {
@@ -1969,9 +1975,9 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
                 credit_link(&detail_ui, pos2(x0, y + dy), &text, &url, font, color, text_w);
             }
         } else {
-            let track = app.queue.current();
-            let (title, artists) = display_text(track, &mut app.mini.artist_buf);
-            let explicit = track.is_some_and(|t| t.explicit);
+            let track = app.current().cloned();
+            let (title, artists) = display_text(track.as_ref(), &mut app.mini.artist_buf);
+            let explicit = track.as_ref().is_some_and(|t| t.explicit);
             widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), title, explicit, theme::semibold(13.0), theme::text(), text_w);
             text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), artists, theme::regular(11.5), theme::text_dim(), text_w);
         }
@@ -2523,10 +2529,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let cy = top + 192.0;
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
-    if button(ui, spos, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+    if button(ui, spos, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.shuffled()) {
         app.toggle_shuffle();
     }
-    if app.queue.shuffled() {
+    if app.shuffled() {
         ui.painter().circle_filled(spos + vec2(0.0, 15.0), 2.0, app.accent_color());
     }
     if button(ui, pos2(cx - 54.0, cy), icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false) && enabled {
@@ -2536,14 +2542,14 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         app.next();
     }
     use super::Repeat;
-    let (rep_icon, rep_on) = match app.queue.repeat {
+    let (rep_icon, rep_on) = match app.repeat_mode() {
         Repeat::Off => (icon::REPEAT, false),
         Repeat::All => (icon::REPEAT, true),
         Repeat::One => (icon::REPEAT_1, true),
     };
     let rpos = pos2(cx + 104.0, cy);
     if button(ui, rpos, rep_icon, 16.0, crate::tr!("ui-repeat"), rep_on) {
-        app.queue.repeat = app.queue.repeat.next();
+        app.cycle_repeat();
     }
     if rep_on {
         ui.painter().circle_filled(rpos + vec2(0.0, 15.0), 2.0, app.accent_color());

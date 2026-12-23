@@ -3,6 +3,7 @@
 //! dashboard, with Premium). It can't be shipped: it always comes from Spotify's CDN,
 //! and each build stops working 90 days after it was made.
 
+use crate::model::{Link, Track};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -281,7 +282,12 @@ async fn session(dir: &Path, exe: &Path, key: &str, b: &crate::backend::Backend)
                             let _ = ws.send(command(serde_json::json!({ "command": "get_state" }))).await;
                             let _ = ws.send(command(serde_json::json!({ "command": "get_queue", "limit": 0 }))).await;
                         }
-                        "playback_changed" | "device_changed" | "volume_changed" => {
+                        // Back from another device, whose queue was shown.
+                        "device_changed" => {
+                            let _ = ws.send(command(serde_json::json!({ "command": "get_state" }))).await;
+                            let _ = ws.send(command(serde_json::json!({ "command": "get_queue", "limit": 0 }))).await;
+                        }
+                        "playback_changed" | "volume_changed" => {
                             let _ = ws.send(command(serde_json::json!({ "command": "get_state" }))).await;
                         }
                         _ => {}
@@ -317,7 +323,9 @@ pub struct Now {
     pub uri: String,
     pub name: String,
     /// With their uris, so a name opens its page.
-    pub artists: Vec<crate::model::Link>,
+    pub artists: Vec<Link>,
+    pub album: Option<Link>,
+    pub explicit: bool,
     pub cover: Option<String>,
     pub duration_ms: u32,
     /// Loading counts as playing, as in the Web API.
@@ -336,6 +344,20 @@ pub struct Now {
 }
 
 impl Now {
+    /// As any song here, so it shows in the same rows and menus.
+    pub fn track(self) -> Track {
+        Track {
+            id: self.uri,
+            title: self.name,
+            artists: self.artists,
+            album: self.album,
+            duration: (self.duration_ms > 0).then_some(self.duration_ms / 1000),
+            thumbs: self.cover.into_iter().map(|url| crate::model::Thumb { url, width: 300, height: 300 }).collect(),
+            explicit: self.explicit,
+            ..Track::default()
+        }
+    }
+
     fn synced(&mut self, p: &serde_json::Value) {
         self.position_ms = p["position_ms"].as_u64().unwrap_or(0) as u32;
         self.at_ms = p["timestamp_ms"].as_u64().unwrap_or(0);
@@ -367,6 +389,7 @@ pub fn now() -> Option<Now> {
 /// The Soloist hears of other devices only that they took over: what they play comes
 /// from the Web API, asked every few seconds while the Soloist isn't the one playing.
 async fn follow_elsewhere(web: &crate::spotify::Spotify, b: &crate::backend::Backend) {
+    let mut queued_at: Option<(String, Instant)> = None;
     loop {
         let found = if NOW.lock().unwrap().is_some() { None } else { web.player().await.as_ref().and_then(elsewhere) };
         let changed = {
@@ -378,6 +401,17 @@ async fn follow_elsewhere(web: &crate::spotify::Spotify, b: &crate::backend::Bac
         if changed {
             b.wake();
         }
+        // Its queue too, for each song and now and then in case it was changed there.
+        let uri = ELSEWHERE.lock().unwrap().as_ref().map(|n| n.uri.clone());
+        if let Some(uri) = uri
+            && queued_at.as_ref().is_none_or(|(u, at)| *u != uri || at.elapsed() >= Duration::from_secs(30))
+            && let Ok(v) = web.get("me/player/queue").await
+            && NOW.lock().unwrap().is_none()
+        {
+            *QUEUE.lock().unwrap() = v["queue"].as_array().into_iter().flatten().filter_map(web_song).map(Now::track).collect();
+            queued_at = Some((uri, Instant::now()));
+            b.wake();
+        }
         // Often while another device plays; seldom while nothing does, to spare the API.
         let playing = ELSEWHERE.lock().unwrap().as_ref().is_some_and(|n| n.playing);
         tokio::time::sleep(std::time::Duration::from_secs(if playing { 5 } else { 30 })).await;
@@ -386,14 +420,7 @@ async fn follow_elsewhere(web: &crate::spotify::Spotify, b: &crate::backend::Bac
 
 /// The Web API's `me/player`, as a [`Now`]: None with nothing there.
 fn elsewhere(v: &serde_json::Value) -> Option<Now> {
-    let item = &v["item"];
-    let uri = item["uri"].as_str()?.to_owned();
     Some(Now {
-        uri,
-        name: item["name"].as_str().unwrap_or_default().to_owned(),
-        artists: item["artists"].as_array().into_iter().flatten().filter_map(|a| artist(&a["name"], &a["uri"])).collect(),
-        cover: item["album"]["images"].get(0).and_then(|i| i["url"].as_str()).map(String::from),
-        duration_ms: item["duration_ms"].as_u64().unwrap_or(0) as u32,
         playing: v["is_playing"].as_bool().unwrap_or(false),
         shuffle: v["shuffle_state"].as_bool().unwrap_or(false),
         repeat: v["repeat_state"].as_str().unwrap_or("off").to_owned(),
@@ -403,6 +430,21 @@ fn elsewhere(v: &serde_json::Value) -> Option<Now> {
         // Its own timestamp is when the state last changed, not when it measured.
         at_ms: now_ms(),
         speed: if v["is_playing"] == true { 1.0 } else { 0.0 },
+        ..web_song(&v["item"])?
+    })
+}
+
+/// A song as the Web API gives it.
+fn web_song(item: &serde_json::Value) -> Option<Now> {
+    Some(Now {
+        uri: item["uri"].as_str()?.to_owned(),
+        name: item["name"].as_str().unwrap_or_default().to_owned(),
+        artists: item["artists"].as_array().into_iter().flatten().filter_map(|a| link(&a["name"], &a["uri"])).collect(),
+        album: link(&item["album"]["name"], &item["album"]["uri"]),
+        explicit: item["explicit"] == true,
+        cover: item["album"]["images"].get(0).and_then(|i| i["url"].as_str()).map(String::from),
+        duration_ms: item["duration_ms"].as_u64().unwrap_or(0) as u32,
+        ..Now::default()
     })
 }
 
@@ -410,8 +452,8 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-fn artist(name: &serde_json::Value, uri: &serde_json::Value) -> Option<crate::model::Link> {
-    Some(crate::model::Link { name: name.as_str()?.to_owned(), id: uri.as_str().map(str::to_owned) })
+fn link(name: &serde_json::Value, uri: &serde_json::Value) -> Option<Link> {
+    Some(Link { name: name.as_str()?.to_owned(), id: uri.as_str().map(str::to_owned) })
 }
 
 /// A `playback_state`: names and covers in the item's `decorations`.
@@ -422,7 +464,9 @@ fn now_playing(v: &serde_json::Value) -> Now {
     let mut now = Now {
         uri: v["item"]["uri"].as_str().unwrap_or_default().to_owned(),
         name: d["identity"]["name"].as_str().unwrap_or_default().to_owned(),
-        artists: d["creators"].as_array().into_iter().flatten().filter_map(|c| artist(&c["entity"]["decorations"]["identity"]["name"], &c["entity"]["uri"])).collect(),
+        artists: d["creators"].as_array().into_iter().flatten().filter_map(|c| link(&c["entity"]["decorations"]["identity"]["name"], &c["entity"]["uri"])).collect(),
+        album: link(&d["parent"]["entity"]["decorations"]["identity"]["name"], &d["parent"]["entity"]["uri"]),
+        explicit: d["playback"]["content_ratings"].as_array().is_some_and(|r| r.iter().any(|r| r.to_string().to_lowercase().contains("explicit"))),
         // The biggest it gives: the full screen and the page's colours are drawn from it.
         cover: ["xlarge", "large", "medium", "small"].into_iter().find_map(cover).or_else(|| covers.and_then(|c| c.first()).and_then(|c| c["url"].as_str()).map(String::from)),
         duration_ms: d["playback"]["duration_ms"].as_u64().unwrap_or(0) as u32,
@@ -436,28 +480,18 @@ fn now_playing(v: &serde_json::Value) -> Now {
     now
 }
 
-/// A song coming up next. Only the first ones come with names; the rest, with their uri alone.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Queued {
-    pub uri: String,
-    pub name: String,
-    pub artists: Vec<crate::model::Link>,
-    pub cover: Option<String>,
-}
+static QUEUE: Mutex<Vec<Track>> = Mutex::new(Vec::new());
 
-static QUEUE: Mutex<Vec<Queued>> = Mutex::new(Vec::new());
-
-/// What plays next, in Spotify's order.
-pub fn queue() -> Vec<Queued> {
+/// What plays next, in Spotify's order, on the Soloist or wherever it plays.
+pub fn queue() -> Vec<Track> {
     QUEUE.lock().unwrap().clone()
 }
 
 /// An entry of `queue_changed`'s `upcoming`: the item itself, or under `item`.
-fn queued(entry: &serde_json::Value) -> Option<Queued> {
+/// A song coming up next; None for the far ones that come without a name.
+fn queued(entry: &serde_json::Value) -> Option<Track> {
     let item = if entry["item"].is_null() { entry } else { &entry["item"] };
-    let uri = item["uri"].as_str().or(item.as_str()).filter(|u| !u.is_empty())?;
-    let now = now_playing(&serde_json::json!({ "item": item }));
-    Some(Queued { uri: uri.to_owned(), name: now.name, artists: now.artists, cover: now.cover })
+    Some(now_playing(&serde_json::json!({ "item": item })).track()).filter(|t| !t.id.is_empty() && !t.title.is_empty())
 }
 
 /// Sends commands to the Soloist's local API in order, each waiting for its answer,
@@ -571,9 +605,8 @@ mod tests {
     #[test]
     fn reads_the_queue_named_or_not() {
         let named = super::queued(&serde_json::json!({"item": {"uri": "spotify:track:a", "decorations": {"identity": {"name": "A song"}}}})).unwrap();
-        assert_eq!((named.uri.as_str(), named.name.as_str()), ("spotify:track:a", "A song"));
-        let bare = super::queued(&serde_json::json!("spotify:track:b")).unwrap();
-        assert!(bare.uri == "spotify:track:b" && bare.name.is_empty());
+        assert_eq!((named.id.as_str(), named.title.as_str()), ("spotify:track:a", "A song"));
+        assert!(super::queued(&serde_json::json!("spotify:track:b")).is_none());
     }
 
     #[test]

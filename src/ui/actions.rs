@@ -224,6 +224,8 @@ impl App {
                 }
             }
             Action::Go(p) => self.go(p),
+            // Spotify can't jump in its queue: skipped up to it.
+            Action::QueueJump(i) if self.spotify => (0..=i).for_each(|_| self.next()),
             Action::QueueJump(i) => {
                 // Its row may be gone: the queue changed since it was clicked.
                 if i >= self.queue.entries.len() {
