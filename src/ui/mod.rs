@@ -2540,7 +2540,7 @@ impl eframe::App for App {
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
-        let at = self.resume_at.unwrap_or_else(|| self.position());
+        let at = self.resume_at.filter(|_| !self.spotify).unwrap_or_else(|| self.position());
         let spotify_length = self.duration_secs().filter(|_| self.spotify).map(Duration::from_secs_f32);
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
