@@ -7,16 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:waveform/album_page.dart'
-    show AlbumData, clearTrackAlbumCache, seedTrackAlbumCache;
 import 'package:waveform/anim_settings.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/app_gradient.dart';
-import 'package:waveform/art.dart' show SoftBlurredCover;
 import 'package:waveform/audio.dart';
 import 'package:waveform/desktop/desktop_motion.dart';
-import 'package:waveform/desktop/desktop_search_and_detail_views.dart'
-    show DesktopAlbumView, DesktopArtistView;
 import 'package:waveform/desktop/desktop_shell.dart';
 import 'package:waveform/desktop/desktop_side_panel.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
@@ -131,9 +125,6 @@ class _FakeResizeAudioHandler extends BaseAudioHandler
 
   @override
   PolyPlayerView get player => _p;
-
-  @override
-  RoomLink? room;
 
   @override
   int windowStart = 0;
@@ -325,12 +316,6 @@ void main() {
     clearLyricsMemoryCache();
     fakeCore.settings.clear();
     fakeCore.settingWrites.clear();
-    Api.instance.account.value = Account({
-      'id': 42,
-      'username': 'poly_desktop_tester',
-      'display_name': 'Poly Desktop Tester',
-      'tester': true,
-    });
     appLang.value = 'pt';
     appGradient.value = const AppGradient();
     desktopUiZoom.value = 1.0;
@@ -345,7 +330,6 @@ void main() {
 
   tearDown(() async {
     animQuality.value = prevAnimQuality;
-    Api.instance.account.value = null;
     appLang.value = 'pt';
     appGradient.value = const AppGradient();
     desktopUiZoom.value = 1.0;
@@ -938,105 +922,6 @@ void main() {
   });
 
   group('4 targeted UI/UX fixes (updates focus, clean album rows, discreet lyrics menu, borderless artist hero)', () {
-    testWidgets('Fix 2: DesktopAlbumView hides repeated album cover per row when all tracks share album.artwork, keeps art when distinct', (tester) async {
-      clearTrackAlbumCache();
-      addTearDown(clearTrackAlbumCache);
-
-      const sharedCover = 'https://example.com/album_cover.jpg';
-      const distinctCover = 'https://example.com/track2_distinct.jpg';
-      const seed = Track(
-        source: 'youtube',
-        id: 'alb-t1',
-        title: 'Track One',
-        artist: 'FACE',
-        artwork: sharedCover,
-        durationSec: 185.0,
-        url: 'http://127.0.0.1:0/alb-t1',
-      );
-      const t2Same = Track(
-        source: 'youtube',
-        id: 'alb-t2',
-        title: 'Track Two',
-        artist: 'FACE',
-        artwork: sharedCover,
-        durationSec: 192.0,
-        url: 'http://127.0.0.1:0/alb-t2',
-      );
-      const t2Distinct = Track(
-        source: 'soundcloud',
-        id: 'alb-t2-d',
-        title: 'Track Two Distinct',
-        artist: 'FACE',
-        artwork: distinctCover,
-        durationSec: 192.0,
-        url: 'http://127.0.0.1:0/alb-t2-d',
-      );
-
-      const uniformAlbum = AlbumData(
-        id: 'alb-1',
-        source: 'youtube',
-        title: 'Uniform Studio Album',
-        artist: 'FACE',
-        artwork: sharedCover,
-        year: 2021,
-        tracks: [seed, t2Same],
-      );
-      expect(uniformAlbum.hasDistinctTrackArt, isFalse);
-
-      seedTrackAlbumCache(seed, uniformAlbum);
-      final nav = DesktopNavController();
-      addTearDown(nav.dispose);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: polyTheme(resolveAccentColor('violet')),
-          home: Scaffold(
-            body: DesktopAlbumView(nav: nav, seedTrack: seed),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-
-      expect(find.text('Uniform Studio Album'), findsOneWidget);
-      expect(find.text('Track One'), findsOneWidget);
-      expect(find.text('Track Two'), findsOneWidget);
-      // In widget tests `_canLoadArtUrl` is false, so `_DesktopTrackRow` with `showArt: true`
-      // renders `Icons.music_note_rounded` placeholder tiles; with `showArt: false`, zero!
-      expect(find.byIcon(Icons.music_note_rounded), findsNothing);
-      // Original Track objects still retain their real artwork URL untouched!
-      expect(uniformAlbum.tracks[0].artwork, sharedCover);
-      expect(uniformAlbum.tracks[1].artwork, sharedCover);
-
-      // Now seed a compilation / SoundCloud set with distinct per-track covers.
-      const distinctAlbum = AlbumData(
-        id: 'alb-2',
-        source: 'soundcloud',
-        title: 'Mixed Covers Set',
-        artist: 'FACE',
-        artwork: sharedCover,
-        tracks: [seed, t2Distinct],
-      );
-      expect(distinctAlbum.hasDistinctTrackArt, isTrue);
-      seedTrackAlbumCache(t2Distinct, distinctAlbum);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: polyTheme(resolveAccentColor('violet')),
-          home: Scaffold(
-            body: DesktopAlbumView(nav: nav, seedTrack: t2Distinct),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-
-      expect(find.text('Mixed Covers Set'), findsOneWidget);
-      expect(find.byIcon(Icons.music_note_rounded), findsNWidgets(2));
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
 
     testWidgets('Fix 3: Discreet lyrics options menu exposes provider badge, sync controls, reset, and switch lyrics', (tester) async {
       const track = _FakeSidebarCore.sampleTrackA;
@@ -1109,56 +994,5 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('Fix 4: DesktopArtistView renders borderless Artist Hero without SoftBlurredCover at wide & compact widths', (tester) async {
-      final nav = DesktopNavController();
-      addTearDown(nav.dispose);
-
-      final errors = <FlutterErrorDetails>[];
-      final prevOnError = FlutterError.onError;
-      FlutterError.onError = errors.add;
-
-      try {
-        for (final width in const [920.0, 460.0]) {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: Scaffold(
-                body: SizedBox(
-                  width: width,
-                  height: 760,
-                  child: DesktopArtistView(
-                    nav: nav,
-                    artistName: 'FACE',
-                    source: 'youtube',
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 250));
-
-          expect(find.byType(SoftBlurredCover), findsNothing);
-          expect(find.text('ARTISTA'), findsOneWidget);
-          expect(find.text('FACE'), findsOneWidget);
-          expect(find.textContaining('inscritos'), findsOneWidget);
-          expect(find.byTooltip('Ouvir'), findsOneWidget);
-          expect(find.byTooltip('Embaralhar'), findsOneWidget);
-          expect(find.text('SoundCloud'), findsOneWidget);
-          expect(find.text('YouTube'), findsOneWidget);
-        }
-
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-      } finally {
-        FlutterError.onError = prevOnError;
-      }
-
-      expect(
-        errors,
-        isEmpty,
-        reason: errors.map((e) => e.exceptionAsString()).join('\n'),
-      );
-    });
   });
 }

@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart'
     show AndroidEqualizer, AndroidEqualizerParameters;
 
-import '../api.dart' show Api;
 import '../art.dart' show artImage;
 import '../audio.dart' show PolyAudioHandler;
 import '../eq_ui.dart' show PolyEqualizerPanel;
@@ -35,8 +34,7 @@ import '../smart_wave.dart'
         waveListenedCount,
         waveMood,
         waveShowStreak,
-        waveStreak,
-        waveWarm;
+        waveStreak;
 import '../wave_taste_picker.dart'
     show WaveFollowedArtistsPreview, showWaveTastePickerDialog;
 import '../src/rust/api/core.dart' show Track;
@@ -48,7 +46,6 @@ import '../src/rust/api/library.dart'
         createPlaylist,
         followed,
         playlists;
-import '../sync.dart' show scheduleSync;
 import '../theme.dart' show isFlowSurfacePreset;
 import '../tile_order.dart' show TileOrder;
 import '../wave_sheet.dart' show StreakFireIcon, waveCharLabel, waveMoodLabel;
@@ -271,17 +268,9 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
     if (_shaking) return;
     tick();
     setState(() => _shaking = true);
-    final gen = Api.instance.sessionGeneration;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      final ok = await shakeSmartWave();
-      if (!mounted || Api.instance.sessionGeneration != gen) return;
-      if (!ok) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(tr('Não foi possível atualizar a onda — tente de novo'))),
-        );
-        return;
-      }
+      shakeSmartWave();
       final handler = _safeAudio();
       if (handler != null && handler.isWave) {
         unawaited(handler.rebuildWaveQueue(smartWave).catchError((_) {}));
@@ -290,7 +279,7 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
         SnackBar(content: Text(tr('Onda agitada — escolhendo um fluxo novo'))),
       );
     } catch (_) {
-      if (mounted && Api.instance.sessionGeneration == gen) {
+      if (mounted) {
         messenger?.showSnackBar(
           SnackBar(content: Text(tr('Não foi possível atualizar a onda — tente de novo'))),
         );
@@ -304,7 +293,6 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
     if (_startingWave) return;
     tick();
     setState(() => _startingWave = true);
-    final gen = Api.instance.sessionGeneration;
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
@@ -312,7 +300,7 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
       var started = false;
       if (handler != null) {
         final list = await smartWave();
-        if (!mounted || gen != Api.instance.sessionGeneration) return;
+        if (!mounted) return;
         if (list.isNotEmpty) {
           await handler.playList(list, 0, more: smartWave, wave: true);
           started = true;
@@ -429,7 +417,7 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
                           ),
                           trailing: TextButton(
                             onPressed: () =>
-                                unbanWaveArtist(b.ak, artist: b.name),
+                                unbanWaveArtist(b.ak),
                             child: Text(
                               tr('Restaurar'),
                               style: flow ? TextStyle(color: ink) : null,
@@ -491,7 +479,6 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
       waveCharacter,
       waveDurationFilter,
       waveShowStreak,
-      waveWarm,
       waveListenedCount,
       waveStreak,
       waveBans,
@@ -517,7 +504,7 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
           final streakOn = waveShowStreak.value;
           final st = waveStreak.value;
           final listened = waveListenedCount.value;
-          final unlocked = waveWarm.value || listened >= 30;
+          final unlocked = listened >= 30;
           final bans = waveBans.value;
           final hasCustom = moodCur != 0 || charCur != 0;
           final streakPart =
@@ -602,7 +589,7 @@ class _DesktopWaveDialogState extends State<_DesktopWaveDialog> {
     final streakOn = waveShowStreak.value;
     final st = waveStreak.value;
     final listened = waveListenedCount.value;
-    final unlocked = waveWarm.value || listened >= 30;
+    final unlocked = listened >= 30;
     final bans = waveBans.value;
     final hasCustom = moodCur != 0 || charCur != 0;
     final streakPart =
@@ -2498,7 +2485,6 @@ class _DesktopAddToPlaylistDialogState
             playlistName: p.name,
           ),
         );
-        scheduleSync();
       }
       if (mounted) {
         nav.pop(true);
@@ -2544,7 +2530,6 @@ class _DesktopAddToPlaylistDialogState
         );
       }
       playlistsVersion.value++;
-      scheduleSync();
       if (mounted) {
         nav.pop(true);
         messenger?.showSnackBar(

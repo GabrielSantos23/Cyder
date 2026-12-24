@@ -213,7 +213,6 @@ bool IsAllowedRemoteArtHost(const std::wstring& raw_host) {
   }
 
   static constexpr const wchar_t* kAllowedRemoteArtDomains[] = {
-      L"music.polyhrome.online",
       L"ytimg.com",
       L"sndcdn.com",
       L"spotifycdn.com",

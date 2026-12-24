@@ -8,12 +8,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
-import 'api.dart' show Api;
 import 'i18n.dart' show tr;
 import 'search_source_wheel.dart' show SearchSourceBadge, SearchSourceOption;
 import 'settings_page.dart' show tick;
 import 'spotify_mode.dart' show spotifyActive;
-import 'src/rust/api/core.dart' show Artist, Track, artist, searchIn, trackFromLink;
+import 'src/rust/api/core.dart' show Artist, Track, artist, searchIn;
 import 'src/rust/api/library.dart' show getSetting, setSetting;
 
 const String kCustomSearchSourceId = 'custom';
@@ -225,7 +224,7 @@ String artistSourceDisplayLabel(String? raw) =>
       _ => 'SoundCloud',
     };
 
-/// Injectable hooks so unit tests can exercise server fallback & hydration
+/// Injectable hooks so unit tests run
 /// deterministically without initializing Rust FFI or hitting live endpoints.
 @visibleForTesting
 Future<List<Track>> Function({required String query, required String source})?
@@ -237,21 +236,6 @@ Future<Artist> Function({
   required String name,
   String? seedId,
 })? debugLocalArtistOverride;
-
-@visibleForTesting
-bool Function()? debugIsSignedInOverride;
-
-@visibleForTesting
-Future<List<Map<String, dynamic>>> Function({
-  required String query,
-  required String source,
-})? debugServerSearchOverride;
-
-@visibleForTesting
-Future<Map<String, dynamic>?> Function({
-  required String name,
-  required String source,
-})? debugServerArtistOverride;
 
 @visibleForTesting
 Future<Track> Function({
@@ -272,9 +256,6 @@ void resetSearchSourcePresetForTest({
   _searchPresetLoadInFlight = null;
   debugLocalSearchInOverride = null;
   debugLocalArtistOverride = null;
-  debugIsSignedInOverride = null;
-  debugServerSearchOverride = null;
-  debugServerArtistOverride = null;
   debugTrackFromLinkOverride = null;
   customSearchPreset.value = preset;
   activeSearchSource.value = normalizeSearchSourceId(source);
@@ -360,209 +341,23 @@ List<String> artistSearchOrderForSource(String source) {
   return const <String>['youtube', 'soundcloud'];
 }
 
-/// Converts raw server track JSON maps (`{source, id, title, artist, artwork, duration_sec}`)
-/// into playable local-proxy [Track]s via [trackFromLink], preserving `durationSec`.
-Future<List<Track>> hydrateServerTracks(
-  List<Map<String, dynamic>> raw,
-) async {
-  if (raw.isEmpty) return const <Track>[];
-  final hydrate = debugTrackFromLinkOverride ?? trackFromLink;
-  final out = <Track>[];
-  final seen = <String>{};
-  for (final m in raw) {
-    final src = (m['source'] as String? ?? '').trim();
-    final id = (m['id'] as String? ?? '').trim();
-    final title = (m['title'] as String? ?? '').trim();
-    if (src.isEmpty || id.isEmpty || title.isEmpty) continue;
-    if (!seen.add('$src:$id')) continue;
-    final artist = (m['artist'] as String? ?? '').trim();
-    final rawArt = (m['artwork'] as String?)?.trim();
-    final artwork = (rawArt != null && rawArt.isNotEmpty) ? rawArt : null;
-    final rawDur = (m['duration_sec'] as num?)?.toDouble() ?? 0.0;
-    try {
-      final t = await hydrate(
-        source: src,
-        id: id,
-        title: title,
-        artist: artist,
-        artwork: artwork,
-      );
-      final durationSec =
-          (rawDur.isFinite && rawDur > 0) ? rawDur : t.durationSec;
-      out.add(
-        Track(
-          source: t.source,
-          id: t.id,
-          title: t.title,
-          artist: t.artist,
-          artwork: t.artwork,
-          durationSec: durationSec,
-          url: t.url,
-        ),
-      );
-    } catch (_) {}
-  }
-  return out;
-}
-
-/// Fetches an artist profile from the Waveform server (`GET /api/music/artist`)
-/// and hydrates its tracks into local-proxy playable [Track]s.
-Future<(Artist, String)?> fetchArtistServerFallback(
-  String query, {
-  String source = 'spotify',
-  String? seedId,
-}) async {
-  final canFallback = debugIsSignedInOverride?.call() ?? Api.instance.signedIn;
-  if (!canFallback) return null;
-  final clean = query.trim();
-  if (clean.isEmpty) return null;
-  try {
-    final data = debugServerArtistOverride != null
-        ? await debugServerArtistOverride!(name: clean, source: source)
-        : await Api.instance.fetchArtistServer(
-            name: clean,
-            source: source,
-            seedId: seedId,
-          );
-    if (data == null) return null;
-    final name = (data['name'] as String?)?.trim() ?? '';
-    if (name.isEmpty) return null;
-    final rawTracks = data['tracks'];
-    final trackMaps = rawTracks is List
-        ? [
-            for (final item in rawTracks)
-              if (item is Map) Map<String, dynamic>.from(item),
-          ]
-        : const <Map<String, dynamic>>[];
-    final tracks = await hydrateServerTracks(trackMaps);
-    if (tracks.isEmpty) return null;
-    final rawAvatar = (data['avatar'] as String?)?.trim();
-    final avatar =
-        (rawAvatar != null && rawAvatar.isNotEmpty) ? rawAvatar : null;
-    final rawFollowers = data['followers']?.toString().trim();
-    final followers = (rawFollowers != null && rawFollowers.isNotEmpty)
-        ? rawFollowers
-        : null;
-    final resolvedSource = (data['source'] as String?)?.trim();
-    return (
-      Artist(
-        name: name,
-        avatar: avatar,
-        followers: followers,
-        tracks: tracks,
-      ),
-      (resolvedSource != null && resolvedSource.isNotEmpty)
-          ? resolvedSource
-          : source,
-    );
-  } catch (_) {
-    return null;
-  }
-}
-
-/// Loads an artist profile locally via Rust first; when [source] is `'spotify'`
-/// and local lookup fails or returns zero tracks while signed in, transparently
-/// falls back to the Waveform server (`GET /api/music/artist`) and hydrates
-/// the returned tracks into local-proxy playable [Track]s.
-Future<Artist> loadArtistWithServerFallback({
+/// Loads an artist profile; an artist without songs comes back empty.
+Future<Artist> loadArtist({
   required String source,
   required String name,
   String? seedId,
-}) async {
-  final normSrc = normalizeArtistSource(source);
-  final localFetch = debugLocalArtistOverride ?? artist;
-  Artist? localArtist;
-  Object? localErr;
-  try {
-    localArtist = await localFetch(
-      source: normSrc,
+}) =>
+    (debugLocalArtistOverride ?? artist)(
+      source: normalizeArtistSource(source),
       name: name,
       seedId: seedId,
     );
-  } catch (e) {
-    localErr = e;
-  }
-  if (localErr == null && localArtist != null && localArtist.tracks.isNotEmpty) {
-    return localArtist;
-  }
-  final canFallback = debugIsSignedInOverride?.call() ?? Api.instance.signedIn;
-  if (normSrc == 'spotify' && canFallback) {
-    final srv = await fetchArtistServerFallback(
-      name,
-      source: 'spotify',
-      seedId: seedId,
-    );
-    if (srv != null && srv.$1.tracks.isNotEmpty) {
-      return srv.$1;
-    }
-  }
-  if (localArtist != null) return localArtist;
-  if (localErr != null) throw localErr;
-  return Artist(name: name, tracks: const <Track>[]);
-}
 
-bool _looksLikeNotFoundError(Object e) =>
-    e.toString().toLowerCase().contains('nada encontrado');
-
-Future<List<Track>> _searchServerAndHydrate(
-  String query,
-  String source,
-) async {
-  final raw = debugServerSearchOverride != null
-      ? await debugServerSearchOverride!(query: query, source: source)
-      : await Api.instance.searchMusicServer(query: query, source: source);
-  if (raw.isEmpty) return const <Track>[];
-  return hydrateServerTracks(raw);
-}
-
-Future<List<Track>> _searchSingleProviderWithFallback({
-  required String query,
-  required String source,
-}) async {
-  final localSearch = debugLocalSearchInOverride ?? searchIn;
-  final canFallback = debugIsSignedInOverride?.call() ?? Api.instance.signedIn;
-
-  List<Track> localTracks = const <Track>[];
-  Object? localErr;
-  try {
-    localTracks = await localSearch(query: query, source: source);
-  } catch (e) {
-    localErr = e;
-  }
-
-  if (localErr == null && localTracks.isNotEmpty) {
-    return localTracks;
-  }
-
-  final shouldFallbackSpotify = source == 'spotify';
-  final shouldFallbackYouTube =
-      source == 'youtube' &&
-      localErr != null &&
-      !_looksLikeNotFoundError(localErr);
-  final shouldFallbackAll =
-      source == 'all' &&
-      localErr != null &&
-      !_looksLikeNotFoundError(localErr);
-
-  if (canFallback &&
-      (shouldFallbackSpotify || shouldFallbackYouTube || shouldFallbackAll)) {
-    try {
-      final serverTracks = await _searchServerAndHydrate(query, source);
-      if (serverTracks.isNotEmpty) {
-        return serverTracks;
-      }
-    } catch (_) {}
-  }
-
-  if (localErr != null) {
-    throw localErr;
-  }
-  return localTracks;
-}
+Future<List<Track>> _searchProvider(String query, String source) =>
+    (debugLocalSearchInOverride ?? searchIn)(query: query, source: source);
 
 /// Executes a track search respecting either a built-in source or the user's
-/// saved custom preset (`'custom'`), transparently falling back to the Waveform
-/// server when Spotify (or YouTube on blocked networks) fails locally while signed in.
+/// saved custom preset (`'custom'`).
 ///
 /// For `'custom'`, delegates directly when 1 or all 4 providers are enabled;
 /// otherwise fans out in parallel and interleaves round-robin with deduplication.
@@ -572,19 +367,16 @@ Future<List<Track>> searchWithSelectedSource({
 }) async {
   final norm = spotifyActive.value ? 'spotify' : normalizeSearchSourceId(source);
   if (norm != kCustomSearchSourceId) {
-    return _searchSingleProviderWithFallback(query: query, source: norm);
+    return _searchProvider(query, norm);
   }
 
   final selected =
       CustomSearchPreset.sanitizeSources(customSearchPreset.value.sources);
   if (selected.length == 1) {
-    return _searchSingleProviderWithFallback(
-      query: query,
-      source: selected.first,
-    );
+    return _searchProvider(query, selected.first);
   }
   if (selected.length >= kSupportedSearchSources.length) {
-    return _searchSingleProviderWithFallback(query: query, source: 'all');
+    return _searchProvider(query, 'all');
   }
 
   Object? firstError;
@@ -592,10 +384,7 @@ Future<List<Track>> searchWithSelectedSource({
   final lists = await Future.wait<List<Track>>(
     selected.map((src) async {
       try {
-        final found = await _searchSingleProviderWithFallback(
-          query: query,
-          source: src,
-        );
+        final found = await _searchProvider(query, src);
         succeeded++;
         return found;
       } catch (e) {

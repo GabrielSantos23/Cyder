@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
@@ -6,9 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/art.dart';
-import 'package:waveform/desktop/desktop_account_view.dart';
 import 'package:waveform/desktop/desktop_fullscreen_player.dart';
 import 'package:waveform/desktop/desktop_history_view.dart';
 import 'package:waveform/desktop/desktop_home_view.dart';
@@ -17,24 +15,20 @@ import 'package:waveform/desktop/desktop_library_view.dart';
 import 'package:waveform/desktop/desktop_motion.dart';
 import 'package:waveform/desktop/desktop_player_bar.dart';
 import 'package:waveform/desktop/desktop_profile_view.dart';
-import 'package:waveform/desktop/desktop_qr_login_dialog.dart';
 import 'package:waveform/desktop/desktop_search_and_detail_views.dart';
 import 'package:waveform/desktop/desktop_settings_view.dart';
 import 'package:waveform/desktop/desktop_shell.dart';
 import 'package:waveform/desktop/desktop_side_panel.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
 import 'package:waveform/desktop/desktop_week_view.dart';
-import 'package:waveform/desktop/poly_connect.dart';
 import 'package:waveform/desktop/win_just_audio.dart';
 import 'package:waveform/desktop/win_platform_service.dart';
 import 'package:waveform/src/rust/api/core.dart';
 import 'package:waveform/src/rust/api/library.dart';
 import 'package:waveform/src/rust/frb_generated.dart';
-import 'package:waveform/sync.dart';
 import 'package:waveform/theme.dart';
 import 'package:waveform/tile_order.dart';
 import 'support/web_core.dart';
-import 'package:waveform/ws_client.dart';
 
 class _FakeDesktopCore extends WebRustCore {
   final Map<String, String> settings = {};
@@ -179,7 +173,6 @@ void main() {
   });
 
   tearDown(() {
-    Api.instance.account.value = null;
     desktopUiZoom.value = 1.0;
     debugDefaultTargetPlatformOverride = null;
     TileOrder.instance.resetForTest();
@@ -280,25 +273,10 @@ void main() {
       expect(nav.fullscreenPlayer, isFalse);
       expect(nav.tab, DesktopNavTab.week);
 
-      nav.openUserProfileView('alice');
-      expect(nav.tab, DesktopNavTab.userProfile);
-      expect(nav.activeUserHandle, 'alice');
-      expect(nav.fullscreenPlayer, isFalse);
-      expect(nav.previousTab, DesktopNavTab.week);
-      nav.goBack();
-      expect(nav.tab, DesktopNavTab.week);
-
       nav.openArtistView('Poly Synth', source: 'soundcloud');
       expect(nav.tab, DesktopNavTab.artist);
       expect(nav.activeArtistName, 'Poly Synth');
       expect(nav.activeArtistSource, 'soundcloud');
-      expect(nav.fullscreenPlayer, isFalse);
-      nav.goBack();
-      expect(nav.tab, DesktopNavTab.week);
-
-      nav.openSharedPlaylistView('code42');
-      expect(nav.tab, DesktopNavTab.sharedPlaylist);
-      expect(nav.activeSharedCode, 'code42');
       expect(nav.fullscreenPlayer, isFalse);
       nav.goBack();
       expect(nav.tab, DesktopNavTab.week);
@@ -343,99 +321,6 @@ void main() {
       );
 
       nav.dispose();
-    });
-  });
-
-  group('encodeQrMatrix', () {
-    void assertFinderPattern(List<List<bool>> m, int top, int left) {
-      for (var r = 0; r < 7; r++) {
-        for (var c = 0; c < 7; c++) {
-          final isOuter = r == 0 || r == 6 || c == 0 || c == 6;
-          final isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          final expected = isOuter || isCenter;
-          expect(
-            m[top + r][left + c],
-            expected,
-            reason: 'Finder ($top,$left) mismatch at ($r,$c)',
-          );
-        }
-      }
-    }
-
-    test('produces valid square QR matrix with finder, separator, timing, and dark module invariants',
-        () {
-      final v1 = encodeQrMatrix('POLYQR:123456');
-      expect(v1.length, 21);
-      for (final row in v1) {
-        expect(row.length, 21);
-      }
-
-      // Deterministic output.
-      expect(encodeQrMatrix('POLYQR:123456'), equals(v1));
-
-      // Longer payload scales cleanly to a larger standard version size (17 + 4*V).
-      final longer = encodeQrMatrix(
-        'POLYQR:https://music.polyhrome.online/qr/auth/0123456789abcdef0123456789abcdef',
-      );
-      final n = longer.length;
-      expect(n, greaterThan(21));
-      expect((n - 17) % 4, 0);
-      for (final row in longer) {
-        expect(row.length, n);
-      }
-
-      for (final matrix in [v1, longer]) {
-        final size = matrix.length;
-
-        // 3 standard 7x7 finder patterns.
-        assertFinderPattern(matrix, 0, 0);
-        assertFinderPattern(matrix, 0, size - 7);
-        assertFinderPattern(matrix, size - 7, 0);
-
-        // 1-module white separator rings around all 3 finders.
-        for (var i = 0; i < 8; i++) {
-          expect(matrix[7][i], isFalse);
-          expect(matrix[i][7], isFalse);
-          expect(matrix[7][size - 8 + i], isFalse);
-          expect(matrix[i][size - 8], isFalse);
-          expect(matrix[size - 8][i], isFalse);
-          expect(matrix[size - 8 + i][7], isFalse);
-        }
-
-        // Timing patterns along row 6 and column 6.
-        for (var i = 8; i < size - 8; i++) {
-          expect(matrix[6][i], i.isEven);
-          expect(matrix[i][6], i.isEven);
-        }
-
-        // Fixed dark module at (4*V + 9, 8) == (size - 8, 8).
-        expect(matrix[size - 8][8], isTrue);
-      }
-
-      // Oversized payload > 271 bytes throws ArgumentError.
-      expect(
-        () => encodeQrMatrix('A' * 300),
-        throwsArgumentError,
-      );
-    });
-
-    testWidgets('DesktopQrCodeWidget paints with quiet zone without errors',
-        (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: DesktopQrCodeWidget(
-                data: 'POLYQR:widget-smoke',
-                size: 200,
-                quietZone: 4,
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(find.byType(DesktopQrCodeWidget), findsOneWidget);
-      expect(tester.takeException(), isNull);
     });
   });
 
@@ -537,11 +422,6 @@ void main() {
     testWidgets('renders cleanly at 1280x820 without overflow or exceptions',
         (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      Api.instance.account.value = Account({
-        'id': 1,
-        'username': 'win_user',
-        'display_name': 'Win User',
-      });
 
       final errors = <FlutterErrorDetails>[];
       final prevOnError = FlutterError.onError;
@@ -566,9 +446,9 @@ void main() {
         expect(find.byKey(const ValueKey('desktop_library_list')), findsOneWidget);
         expect(find.text('Night Drive'), findsOneWidget);
         expect(find.text('Minha Onda'), findsOneWidget);
-        expect(find.text('Minha semana'), findsOneWidget);
-        expect(find.text('Histórico'), findsOneWidget);
-        expect(find.text('Feedback'), findsOneWidget);
+        expect(find.byTooltip('Minha semana'), findsOneWidget);
+        expect(find.byTooltip('Histórico'), findsOneWidget);
+        expect(find.byTooltip('Feedback'), findsOneWidget);
         expect(find.byTooltip('Minimizar para a bandeja'), findsNothing);
         // Wide screen (>= 1240px) opens the 3-tab side panel by default.
         expect(find.text('A seguir'), findsOneWidget);
@@ -592,36 +472,36 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
 
-        await tester.tap(find.text('Minha semana').first);
+        await tester.tap(find.byTooltip('Minha semana').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(find.text('Histórico').first);
+        await tester.tap(find.byTooltip('Histórico').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         await tester.tap(find.byTooltip('Notificações'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        await tester.tap(find.text('Busca').first);
+        await tester.tap(find.byTooltip('Busca').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(DesktopSearchView), findsOneWidget);
 
-        await tester.tap(find.text('Perfil').first);
+        await tester.tap(find.byTooltip('Perfil').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(DesktopProfileView), findsOneWidget);
 
-        await tester.tap(find.text('Configurações').first);
+        await tester.tap(find.byTooltip('Configurações').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(DesktopSettingsView), findsOneWidget);
         for (final tabLabel in const [
-          'Interface',
+          'Aparência',
+          'Som',
           'Minha Onda',
-          'Reprodução',
           'Privacidade',
-          'Memória e dados',
+          'Dados e sistema',
         ]) {
           expect(
             find.descendant(
@@ -659,11 +539,6 @@ void main() {
         expect(find.byType(DesktopPlayerBar), findsOneWidget);
         expect(find.byType(DesktopSidePanel), findsOneWidget);
 
-        await tester.tap(find.text('@win_user'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(DesktopAccountView), findsOneWidget);
-
         expect(tester.takeException(), isNull);
         expect(
           errors,
@@ -680,94 +555,12 @@ void main() {
       }
     });
 
-    testWidgets('Poly Connect handoff pill is shelved by default',
-        (tester) async {
-      expect(PolyConnectService.enabled, isFalse);
-
-      WsClient.instance.lastRemotePlaybackEvent.value = {
-        'type': 'remote_playback',
-        'device_id': 'linux-dev-1',
-        'device_name': 'Linux',
-        'playing': true,
-        'position_ms': 42000,
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-        'track': {
-          'source': 'soundcloud',
-          'id': 't1',
-          'title': 'Никотин',
-          'artist': 'FACE',
-          'duration_sec': 180,
-        },
-      };
-      addTearDown(() {
-        WsClient.instance.lastRemotePlaybackEvent.value = null;
-        PolyConnectService.instance.resetForTest();
-      });
-
-      await PolyConnectService.instance.init();
-      expect(PolyConnectService.instance.remoteSession.value, isNull);
-
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      final errors = <FlutterErrorDetails>[];
-      final prevOnError = FlutterError.onError;
-      FlutterError.onError = (details) {
-        errors.add(details);
-      };
-      addTearDown(() {
-        FlutterError.onError = prevOnError;
-      });
-
-      tester.view.physicalSize = const Size(1280, 120);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      final nav = DesktopNavController();
-      addTearDown(nav.dispose);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: polyTheme(resolveAccentColor('violet')),
-          home: Scaffold(
-            body: DesktopPlayerBar(nav: nav),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-
-      expect(find.byType(DesktopPlayerBar), findsOneWidget);
-      expect(find.textContaining('Continuar em'), findsNothing);
-      expect(tester.takeException(), isNull);
-      expect(
-        errors,
-        isEmpty,
-        reason: errors.map((e) => e.exceptionAsString()).join('\n'),
-      );
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-      debugDefaultTargetPlatformOverride = null;
-    });
-
     testWidgets(
-        'sidebar renders custom playlist cover over track artwork and fresh arrange skips sync key',
+        'sidebar renders custom playlist cover over track artwork',
         (tester) async {
-      // Fresh TileOrder.arrange() must persist only locally and never seed
-      // tilesLayoutSyncKey before the first remote sync completes.
-      await TileOrder.instance.load();
-      TileOrder.instance.arrange({favTileId: 1, 'pl_win_1': 1});
-      await tester.pump();
-      expect(fakeCore.settings.containsKey(tilesLayoutSyncKey), isFalse);
-      expect(fakeCore.settings.containsKey('tiles_order'), isTrue);
-
-      // Re-loading from local-only tiles_order must also leave sync key unset.
-      TileOrder.instance.resetForTest();
-      await TileOrder.instance.load();
-      expect(fakeCore.settings.containsKey(tilesLayoutSyncKey), isFalse);
-
       // Persist a custom playlist cover and reset in-memory cache so DesktopShell
       // must load TileOrder unconditionally even under widget tests.
-      const customCover = 'https://music.polyhrome.online/avatars/1-cov-custom.jpg';
+      const customCover = 'https://i1.sndcdn.com/artworks-custom-t500x500.jpg';
       const fallbackTrackArt =
           'https://i1.sndcdn.com/artworks-fallback-t500x500.jpg';
       await TileOrder.instance.setPlaylistCover('pl_win_1', customCover);
@@ -825,22 +618,6 @@ void main() {
         expect(img.image, isA<CachedCover>());
         expect((img.image as CachedCover).url, customCover);
         expect((img.image as CachedCover).url, isNot(fallbackTrackArt));
-
-        // Remote sync cover update via syncVersion refreshes the sidebar cover.
-        const syncedCover =
-            'https://music.polyhrome.online/avatars/1-cov-synced.jpg';
-        await TileOrder.instance.importSyncJson(
-          jsonEncode({
-            'covers': {'pl_win_1': syncedCover},
-          }),
-        );
-        syncVersion.value++;
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-
-        final syncedImg = tester.widget<Image>(coverImageFinder);
-        expect(syncedImg.image, isA<CachedCover>());
-        expect((syncedImg.image as CachedCover).url, syncedCover);
 
         expect(tester.takeException(), isNull);
         expect(
@@ -969,7 +746,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(DesktopViewTransition), findsOneWidget);
 
-        await tester.tap(find.text('Biblioteca').first);
+        await tester.tap(find.byTooltip('Biblioteca').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
@@ -977,7 +754,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        await tester.tap(find.text('Configurações').first);
+        await tester.tap(find.byTooltip('Configurações').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(DesktopSettingsView), findsOneWidget);
@@ -990,11 +767,11 @@ void main() {
         );
 
         for (final tabLabel in const [
+          'Som',
           'Minha Onda',
-          'Reprodução',
           'Privacidade',
-          'Memória e dados',
-          'Interface',
+          'Dados e sistema',
+          'Aparência',
         ]) {
           await tester.tap(
             find.descendant(
@@ -1006,7 +783,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 220));
         }
 
-        await tester.tap(find.text('Início').first);
+        await tester.tap(find.byTooltip('Início').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
@@ -1037,39 +814,36 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 450));
 
-        final unfocusedCascades = tester.widgetList<FadeTransition>(
-          find.descendant(
-            of: find.byType(DesktopCascadeItem),
-            matching: find.byType(FadeTransition),
-          ),
-        );
+        // Only each cascade's own fade: hover buttons inside rest at 0.
+        final unfocusedCascades = [
+          for (final cascade in find.byType(DesktopCascadeItem).evaluate())
+            tester.widgetList<FadeTransition>(
+              find.descendant(
+                of: find.byWidget(cascade.widget),
+                matching: find.byType(FadeTransition),
+              ),
+            ).first,
+        ];
         expect(unfocusedCascades, isNotEmpty);
         for (final fade in unfocusedCascades) {
           expect(fade.opacity.value, 1.0);
         }
 
-        await tester.tap(find.text('Biblioteca').first);
+        await tester.tap(find.byTooltip('Biblioteca').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
         expect(find.byType(DesktopLibraryView), findsOneWidget);
-        expect(
-          find.descendant(
-            of: find.byType(DesktopLibraryView),
-            matching: find.byTooltip('Nova playlist'),
-          ),
-          findsOneWidget,
-        );
 
         await tester.tap(find.text('Night Drive').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
 
-        await tester.tap(find.text('Configurações').first);
+        await tester.tap(find.byTooltip('Configurações').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
         expect(find.byType(DesktopSettingsView), findsOneWidget);
 
-        await tester.tap(find.text('Início').first);
+        await tester.tap(find.byTooltip('Início').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
 
@@ -1152,24 +926,12 @@ void main() {
     });
 
     testWidgets(
-        'DesktopAccountView and DesktopProfileView banners use BlendMode.dstIn ShaderMask fade',
+        'the profile banner fades out at the bottom',
         (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-      final prevAcc = Api.instance.account.value;
+      final banner = File('${Directory.systemTemp.path}/banner_test.jpg')..writeAsBytesSync([0]);
       try {
-        final banAccount = Account({
-          'id': 777,
-          'username': 'poly',
-          'display_name': 'Poly',
-          'banner': '/avatars/banner.webp',
-        });
-        Api.instance.account.value = banAccount;
-        fakeCore.settings['cached_own_profile_v1'] = jsonEncode({
-          'id': 777,
-          'name': 'Poly',
-          'username': 'poly',
-          'banner_url': 'https://example.com/banner.webp',
-        });
+        fakeCore.settings['profile_banner_v1'] = banner.uri.toString();
 
         final nav = DesktopNavController();
         addTearDown(nav.dispose);
@@ -1177,26 +939,6 @@ void main() {
         tester.view.physicalSize = const Size(1280, 820);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: polyTheme(resolveAccentColor('violet')),
-            home: Scaffold(body: DesktopAccountView(nav: nav)),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-
-        final accMasks = tester
-            .widgetList<ShaderMask>(
-              find.descendant(
-                of: find.byType(DesktopAccountView),
-                matching: find.byType(ShaderMask),
-              ),
-            )
-            .where((m) => m.blendMode == BlendMode.dstIn)
-            .toList();
-        expect(accMasks, isNotEmpty);
 
         await tester.pumpWidget(
           MaterialApp(
@@ -1221,7 +963,6 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
       } finally {
-        Api.instance.account.value = prevAcc;
         fakeCore.settings.clear();
         debugDefaultTargetPlatformOverride = null;
       }

@@ -4,167 +4,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'ambient_pulse.dart' show AmbientPulse;
-import 'api.dart';
 import 'art.dart';
-import 'i18n.dart';
-
-class AccountAvatar extends StatelessWidget {
-  const AccountAvatar({super.key, required this.account, this.radius = 24, this.onTap});
-  final Account? account;
-  final double radius;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final solidBg = Color.alphaBlend(cs.primaryContainer.withValues(alpha: 1.0), cs.surface.withValues(alpha: 1.0));
-    final avatarUrl = account?.avatarUrl;
-    final rawTitle = (account?.title ?? '').trim();
-    final letter = rawTitle.isNotEmpty ? rawTitle.characters.first.toUpperCase() : '?';
-    final avatar = avatarUrl != null
-        ? CircleAvatar(
-            radius: radius,
-            backgroundColor: solidBg,
-            foregroundColor: cs.onPrimaryContainer,
-            // A new avatar gets a new file name, so the cached one never goes stale.
-            foregroundImage: artProvider(avatarUrl, size: radius * 2),
-            child: Text(letter, style: TextStyle(fontSize: radius * 0.9, fontWeight: FontWeight.w700)),
-          )
-        : CircleAvatar(
-            radius: radius,
-            backgroundColor: solidBg,
-            foregroundColor: cs.onPrimaryContainer,
-            child: Text(letter, style: TextStyle(fontSize: radius * 0.9, fontWeight: FontWeight.w700)),
-          );
-    if (onTap == null) return avatar;
-    return GestureDetector(
-      onTap: onTap,
-      child: Stack(clipBehavior: Clip.none, children: [
-        avatar,
-        Positioned(
-          right: -2,
-          bottom: -2,
-          child: CircleAvatar(
-            radius: radius * 0.36,
-            backgroundColor: cs.primary,
-            child: Icon(Icons.photo_camera_rounded, size: radius * 0.4, color: cs.onPrimary),
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
-/// Animated rainbow-shimmering Beta Tester mark (Waveform starburst + eye logo silhouette only).
-class BetaBadge extends StatefulWidget {
-  const BetaBadge({super.key, this.compact = false, this.size});
-  final bool compact;
-  final double? size;
-
-  @override
-  State<BetaBadge> createState() => _BetaBadgeState();
-}
-
-class _BetaBadgeState extends State<BetaBadge> {
-  static const List<Color> _vividRainbow = [
-    Color(0xFFFF5C9A),
-    Color(0xFFFF983D),
-    Color(0xFFFFE066),
-    Color(0xFF4BE3A2),
-    Color(0xFF54C7FF),
-    Color(0xFF9C7BFF),
-    Color(0xFFFF5C9A),
-  ];
-
-  final ValueNotifier<double> _phase = ValueNotifier<double>(0.18);
-  bool _hovered = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAnim();
-  }
-
-  void _onPulse() {
-    if (!mounted) return;
-    _phase.value = (_phase.value + AmbientPulse.instance.lastDtSec / 3.8) % 1.0;
-  }
-
-  void _syncAnim() {
-    // Only animate the rainbow shimmer while hovered so idle screens maintain 0.0% GPU load.
-    final shouldAnimate = _hovered &&
-        !AmbientPulse.isWidgetTest &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled;
-    if (!shouldAnimate) {
-      AmbientPulse.instance.unsubscribe(_onPulse);
-    } else {
-      AmbientPulse.instance.subscribe(_onPulse, highRate: false);
-    }
-  }
-
-  @override
-  void dispose() {
-    AmbientPulse.instance.unsubscribe(_onPulse);
-    _phase.dispose();
-    super.dispose();
-  }
-
-  static LinearGradient _rainbowAt(double phase) => LinearGradient(
-        begin: Alignment(-1.0 + phase * 2.0, -0.5 + phase * 1.0),
-        end: Alignment(1.0 + phase * 2.0, 0.5 + phase * 1.0),
-        colors: _vividRainbow,
-        tileMode: TileMode.repeated,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final dim = widget.size ?? (widget.compact ? 22.0 : 32.0);
-    final label = tr('Testador beta');
-    final inTest = AmbientPulse.isWidgetTest;
-
-    final Widget icon = inTest
-        ? ShaderMask(
-            shaderCallback: (bounds) => _rainbowAt(0.18).createShader(
-              Rect.fromLTWH(0, 0, bounds.width, bounds.height),
-            ),
-            blendMode: BlendMode.srcIn,
-            child: const CustomPaint(
-              size: Size.infinite,
-              painter: _PolyLogoCutoutPainter(),
-            ),
-          )
-        : RepaintBoundary(
-            child: PolyStarburstMark(
-              size: dim,
-              shaderBuilder: (rect) => _rainbowAt(_phase.value).createShader(rect),
-              repaintListenable: _phase,
-            ),
-          );
-
-    return MouseRegion(
-      opaque: false,
-      onEnter: (_) {
-        if (_hovered) return;
-        _hovered = true;
-        _syncAnim();
-      },
-      onExit: (_) {
-        if (!_hovered) return;
-        _hovered = false;
-        _syncAnim();
-      },
-      child: Semantics(
-        label: label,
-        child: Tooltip(
-          message: label,
-          excludeFromSemantics: true,
-          child: SizedBox.square(dimension: dim, child: icon),
-        ),
-      ),
-    );
-  }
-}
+import 'local_profile.dart' show profileAvatar, profileName, profileVersion;
+import 'spotify_mode.dart' show spotifyUser;
 
 /// Shared crisp Waveform starburst + almond eye mark backed by a per-size
 /// `2×` physical supersampled alpha mask in live runtime (exact 2×2 box filter
@@ -497,19 +339,36 @@ class _PolyLogoCutoutPainter extends CustomPainter {
       oldDelegate.extraRepaint != extraRepaint;
 }
 
-class AccountName extends StatelessWidget {
-  const AccountName({super.key, required this.account, this.style});
-  final Account? account;
-  final TextStyle? style;
-  @override
-  Widget build(BuildContext context) {
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Flexible(child: Text(account?.title ?? '', style: style, maxLines: 1, overflow: TextOverflow.ellipsis)),
-      if (account?.tester == true) ...[
-        const SizedBox(width: 6),
-        const BetaBadge(),
-      ],
-    ]);
-  }
-}
+/// The profile picture kept on this computer, or the first letter of the name.
+class ProfileAvatar extends StatelessWidget {
+  const ProfileAvatar({super.key, required this.radius});
 
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([profileVersion, spotifyUser]),
+        builder: (context, _) {
+          final cs = Theme.of(context).colorScheme;
+          final letter = Center(
+            child: Text(
+              profileName.characters.first.toUpperCase(),
+              style: TextStyle(
+                fontSize: radius * 0.85,
+                fontWeight: FontWeight.w700,
+                color: cs.onSurface,
+              ),
+            ),
+          );
+          return SizedBox.square(
+            dimension: radius * 2,
+            child: ClipOval(
+              child: ColoredBox(
+                color: cs.onSurface.withValues(alpha: 0.10),
+                child: profileAvatar.isEmpty ? letter : artImage(profileAvatar, size: radius * 2),
+              ),
+            ),
+          );
+        },
+      );
+}

@@ -1,6 +1,6 @@
 // Order and custom appearance of tiles in Biblioteca → Playlists:
 // drag to move, pin to keep a tile in its place, customize «Curtidas» icon/palette/photo,
-// and set custom gallery covers on playlists. Synced across phone & web via `tiles_layout`.
+// and set custom gallery covers on playlists.
 import 'dart:async';
 import 'dart:convert';
 
@@ -10,9 +10,6 @@ import 'src/rust/api/library.dart';
 
 /// Tile id of «Curtidas» (playlists have their own ids).
 const favTileId = '__fav__';
-
-/// Settings key holding the JSON synced as `tiles_layout` on `/api/sync`.
-const tilesLayoutSyncKey = 'tiles_layout_v1';
 
 class TileOrder {
   TileOrder._();
@@ -45,7 +42,6 @@ class TileOrder {
   ];
 
   static final RegExp _hexStyleRe = RegExp(r'^#[0-9a-fA-F]{6}$');
-  static const Set<String> _knownSyncKeys = {'order', 'pinned', 'fav', 'covers', 'view'};
 
   static bool isValidFavStyle(String? s) =>
       s != null && (validFavStyles.contains(s) || _hexStyleRe.hasMatch(s));
@@ -65,13 +61,9 @@ class TileOrder {
   String? favCover;
   Map<String, String> covers = {};
   String view = 'grid';
-  Map<String, dynamic> _extraSyncFields = {};
   bool _loaded = false;
 
   bool get isListView => view == 'list';
-
-  /// Hook wired by `sync.dart` so local edits push in the background.
-  void Function()? onSyncRequested;
 
   Future<void> load() async {
     if (_loaded) return;
@@ -103,107 +95,12 @@ class TileOrder {
         };
       }
     } catch (_) {}
-    String? rawView;
     try {
-      rawView = await getSetting(key: 'tiles_view');
-      if (rawView == 'list' || rawView == 'grid') {
-        view = rawView!;
-      }
-    } catch (_) {}
-    try {
-      final existingSync = await getSetting(key: tilesLayoutSyncKey);
-      if (existingSync != null && existingSync.isNotEmpty) {
-        final o = jsonDecode(existingSync) as Map<String, dynamic>;
-        _extraSyncFields = {
-          for (final e in o.entries)
-            if (!_knownSyncKeys.contains(e.key)) e.key: e.value,
-        };
-        if ((rawView == null || rawView.isEmpty) && (o['view'] == 'list' || o['view'] == 'grid')) {
-          view = o['view'] as String;
-        }
-      } else {
-        if (pinned.isNotEmpty ||
-            favCover != null ||
-            covers.isNotEmpty ||
-            favIcon != 'favorite' ||
-            favStyle != 'accent' ||
-            view != 'grid') {
-          await setSetting(key: tilesLayoutSyncKey, value: exportSyncJson());
-        }
-      }
+      if (await getSetting(key: 'tiles_view') == 'list') view = 'list';
     } catch (_) {}
   }
 
-  static bool _isRemoteUrl(String? u) =>
-      u != null && (u.startsWith('https://') || u.startsWith('http://') || u.startsWith('/avatars/'));
-
-  String exportSyncJson() {
-    return jsonEncode({
-      ..._extraSyncFields,
-      'order': order,
-      'pinned': pinned.toList(),
-      'fav': {
-        'icon': validFavIcons.contains(favIcon) ? favIcon : 'favorite',
-        'style': normalizeFavStyle(favStyle),
-        'cover': _isRemoteUrl(favCover) ? favCover : '',
-      },
-      'covers': {
-        for (final e in covers.entries)
-          if (_isRemoteUrl(e.value)) e.key: e.value,
-      },
-      'view': view == 'list' ? 'list' : 'grid',
-    });
-  }
-
-  Future<void> importSyncJson(String raw) async {
-    await load();
-    if (raw.isEmpty) return;
-    try {
-      final o = jsonDecode(raw) as Map<String, dynamic>;
-      _extraSyncFields = {
-        for (final e in o.entries)
-          if (!_knownSyncKeys.contains(e.key)) e.key: e.value,
-      };
-      if (o['order'] is List) {
-        order = [for (final x in o['order'] as List) if (x is String && x.length < 64) x];
-      }
-      if (o['pinned'] is List) {
-        pinned = {for (final x in o['pinned'] as List) if (x is String && x.length < 64) x};
-      }
-      if (o['fav'] is Map) {
-        final fv = o['fav'] as Map;
-        final ic = fv['icon'];
-        final st = fv['style'];
-        final cv = fv['cover'];
-        favIcon = (ic is String && validFavIcons.contains(ic)) ? ic : 'favorite';
-        favStyle = (st is String && isValidFavStyle(st)) ? normalizeFavStyle(st) : 'accent';
-        if (cv is String && _isRemoteUrl(cv)) {
-          favCover = cv;
-        } else if (cv is String && cv.isEmpty && (favCover == null || _isRemoteUrl(favCover))) {
-          favCover = null;
-        }
-      }
-      if (o['covers'] is Map) {
-        final nextCovers = <String, String>{
-          // Keep any local-only file:// covers on this phone while replacing remote covers.
-          for (final e in covers.entries)
-            if (!_isRemoteUrl(e.value)) e.key: e.value,
-        };
-        for (final e in (o['covers'] as Map).entries) {
-          if (e.key is String && e.value is String && _isRemoteUrl(e.value as String)) {
-            nextCovers[e.key as String] = e.value as String;
-          }
-        }
-        covers = nextCovers;
-      }
-      if (o['view'] == 'list' || o['view'] == 'grid') {
-        view = o['view'] as String;
-      }
-      await _persistLocalOnly();
-    } catch (_) {}
-  }
-
-  Future<void> _persistLocalOnly() async {
+  Future<void> save() async {
     await setSetting(key: 'tiles_order', value: jsonEncode(order));
     await setSetting(key: 'tiles_pinned', value: jsonEncode(pinned.toList()));
     await setSetting(key: 'tiles_counts', value: jsonEncode(counts));
@@ -213,12 +110,6 @@ class TileOrder {
     );
     await setSetting(key: 'tiles_covers', value: jsonEncode(covers));
     await setSetting(key: 'tiles_view', value: view);
-  }
-
-  Future<void> save({bool sync = true}) async {
-    await _persistLocalOnly();
-    await setSetting(key: tilesLayoutSyncKey, value: exportSyncJson());
-    if (sync) onSyncRequested?.call();
   }
 
   /// [now]: tile id → track count, in the engine's order. Returns the tile order to show.
@@ -251,7 +142,7 @@ class TileOrder {
     pinned.removeWhere((id) => !now.containsKey(id));
     if (pinned.length != beforePinLen) orderOrPinChanged = true;
     if (orderOrPinChanged) {
-      unawaited(_persistLocalOnly());
+      unawaited(save());
     } else if (countsChanged) {
       unawaited(setSetting(key: 'tiles_counts', value: jsonEncode(counts)));
     }
@@ -326,25 +217,6 @@ class TileOrder {
     await setView(isListView ? 'grid' : 'list');
   }
 
-  /// Clears all account-scoped tile order, pins, covers, and sync cache both in
-  /// memory and in local storage (called on sign-out / account switch).
-  Future<void> resetAccountData() async {
-    resetForTest();
-    for (final k in const [
-      'tiles_order',
-      'tiles_pinned',
-      'tiles_counts',
-      'tiles_fav',
-      'tiles_covers',
-      'tiles_view',
-      tilesLayoutSyncKey,
-    ]) {
-      try {
-        await setSetting(key: k, value: '');
-      } catch (_) {}
-    }
-  }
-
   @visibleForTesting
   void resetForTest() {
     order = [];
@@ -355,7 +227,6 @@ class TileOrder {
     favCover = null;
     covers = {};
     view = 'grid';
-    _extraSyncFields = {};
     _loaded = false;
   }
 }

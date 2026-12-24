@@ -20,7 +20,6 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'album_page.dart' show AlbumData;
-import 'api.dart' show Api;
 import 'client_catalog_utils.dart';
 import 'spotify_mode.dart' show spotifyActive, spotifySummary;
 import 'src/rust/api/core.dart' show Track, searchIn, trackFromLink;
@@ -37,9 +36,6 @@ typedef ClientAlbumTrackLinkFn = Future<Track> Function({
   required String artist,
   String? artwork,
 });
-typedef CustomAlbumResolveFn = Future<Map<String, dynamic>?> Function(
-  Track seed,
-);
 typedef ArtistAlbumsFetcher = Future<List<ArtistAlbumSummary>> Function(
   String artistName,
 );
@@ -57,9 +53,6 @@ ClientAlbumTrackSearchFn? debugClientAlbumSearch;
 
 @visibleForTesting
 ClientAlbumTrackLinkFn? debugClientAlbumTrackBuilder;
-
-@visibleForTesting
-CustomAlbumResolveFn? debugCustomAlbumResolver;
 
 @visibleForTesting
 ArtistAlbumsFetcher? debugArtistAlbumsFetcher;
@@ -480,7 +473,7 @@ Future<void> _writeDiskAlbumCache(Track seed, AlbumData album) async {
 
 // ───────────────────────── HTTP Helpers (iTunes, Deezer, YTM)
 
-Future<Map<String, dynamic>?> _catalogGetJson(
+Future<Map<String, dynamic>?> catalogGetJson(
   Uri uri, {
   Duration timeout = _kAlbumCatalogTimeout,
 }) async {
@@ -1233,7 +1226,7 @@ Future<List<ClientBridgeCandidate>> _discoverBridgeCandidates(
       'limit': '15',
       'q': q,
     });
-    final j = await _catalogGetJson(uri);
+    final j = await catalogGetJson(uri);
     if (j == null) return const [];
     return parseDeezerSearchCandidatesClient(
       j,
@@ -1256,7 +1249,7 @@ Future<List<ClientBridgeCandidate>> _discoverBridgeCandidates(
       'limit': '15',
       'term': q,
     });
-    final j = await _catalogGetJson(uri);
+    final j = await catalogGetJson(uri);
     if (j == null) return const [];
     return parseItunesSearchCandidatesClient(
       j,
@@ -1311,7 +1304,7 @@ Future<ClientCatalogAlbum?> _fetchCatalogAlbum(
   Future<ClientCatalogAlbum?> fetchDz() async {
     final did = cand.deezerAlbumId;
     if (did == null) return null;
-    final j = await _catalogGetJson(Uri.https('api.deezer.com', '/album/$did'));
+    final j = await catalogGetJson(Uri.https('api.deezer.com', '/album/$did'));
     return j == null ? null : parseDeezerAlbumJsonClient(did, j);
   }
 
@@ -1324,7 +1317,7 @@ Future<ClientCatalogAlbum?> _fetchCatalogAlbum(
       'limit': '200',
       if (cand.itunesCountry != null) 'country': cand.itunesCountry!,
     };
-    final j = await _catalogGetJson(
+    final j = await catalogGetJson(
       Uri.https('itunes.apple.com', '/lookup', params),
     );
     return j == null ? null : parseItunesAlbumLookupClient(cid, j);
@@ -1948,10 +1941,9 @@ Future<AlbumData?> resolveAlbumLocally(
   return resolved;
 }
 
-// ───────────────────────── Custom Curated Albums & Artist Discography
+// ───────────────────────── Artist Discography
 
-/// Summary card of an artist's album (either curated in Waveform's custom
-/// albums API or fetched directly from Deezer / iTunes official discography).
+/// Summary card of an artist's album, from the Deezer / iTunes / Spotify discography.
 class ArtistAlbumSummary {
   const ArtistAlbumSummary({
     required this.id,
@@ -1963,17 +1955,14 @@ class ArtistAlbumSummary {
     this.year,
     this.kind = 'album',
     this.trackCount,
-    this.custom = false,
-    this.rawPayload,
   });
 
-  /// Stable unique ID, e.g. `custom_...`, `deezer:850153162`, `itunes:12345`.
+  /// Stable unique ID, e.g. `deezer:850153162`, `itunes:12345`.
   final String id;
 
-  /// `'custom' | 'deezer' | 'itunes' | 'spotify'`
+  /// `'deezer' | 'itunes' | 'spotify'`
   final String source;
 
-  /// Numeric catalog ID for `'deezer'` / `'itunes'`, or custom album ID.
   final String catalogId;
   final String title;
   final String artist;
@@ -1983,11 +1972,6 @@ class ArtistAlbumSummary {
   /// `'album' | 'ep' | 'single'`, plus `'playlist' | 'artist'` from Spotify
   final String kind;
   final int? trackCount;
-  final bool custom;
-
-  /// Optional full custom album JSON payload (avoids an extra round-trip).
-  final Map<String, dynamic>? rawPayload;
-
   Track toSyntheticSeedTrack() => Track(
         source: '',
         id: '',
@@ -1999,44 +1983,6 @@ class ArtistAlbumSummary {
         url: '',
       );
 
-  static ArtistAlbumSummary? fromJson(Map<String, dynamic> j) {
-    final title = (j['title'] as String? ?? '').trim();
-    if (title.isEmpty) return null;
-    final id = (j['id'] as String? ?? '').trim();
-    final source = (j['source'] as String? ?? 'custom').trim().toLowerCase();
-    final catalogId = (j['catalog_id'] ?? j['catalogId'] ?? id).toString().trim();
-    final artist = (j['artist'] as String? ?? '').trim();
-    final rawArt = (j['artwork'] as String?)?.trim();
-    final artwork = (rawArt != null && rawArt.isNotEmpty) ? rawArt : null;
-    final yearRaw = j['year'];
-    final int? year = yearRaw is num
-        ? (yearRaw.toInt() > 0 ? yearRaw.toInt() : null)
-        : int.tryParse('$yearRaw');
-    final rawKind = (j['kind'] as String? ?? 'album').trim().toLowerCase();
-    final kind = (rawKind == 'ep' || rawKind == 'single') ? rawKind : 'album';
-    final rawTracks = j['tracks'];
-    final tcRaw = (j['track_count'] as num?)?.toInt() ??
-        (rawTracks is List ? rawTracks.length : null);
-    final custom = j['custom'] == true || source == 'custom';
-    final effectiveId = id.isNotEmpty
-        ? id
-        : (catalogId.isNotEmpty ? '$source:$catalogId' : '$source:${normName(title)}');
-    return ArtistAlbumSummary(
-      id: effectiveId,
-      source: source.isEmpty ? 'custom' : source,
-      catalogId: catalogId.isNotEmpty ? catalogId : effectiveId,
-      title: title,
-      artist: artist,
-      artwork: artwork,
-      year: year,
-      kind: kind,
-      trackCount: tcRaw,
-      custom: custom,
-      rawPayload: (rawTracks is List && rawTracks.isNotEmpty)
-          ? Map<String, dynamic>.from(j)
-          : null,
-    );
-  }
 }
 
 const int _kArtistAlbumsCacheTtlMs = 30 * 60 * 1000;
@@ -2057,162 +2003,13 @@ String _normArtistExactKey(String raw) => raw
     .replaceAll('ё', 'е')
     .replaceAll(RegExp(r'[^a-z0-9а-я]+'), '');
 
-/// Turns a custom album JSON payload from `/api/albums/resolve` or `/api/albums/{id}`
-/// into a playable [AlbumData], preserving pinned `(source, id)` tracks and
-/// locally resolving any catalog-only tracks via [assembleCatalogAlbumLocally].
-Future<AlbumData?> assembleCustomAlbumPayload(
-  Map<String, dynamic> albumJson, {
-  Track? seed,
-}) async {
-  final rawTracks = albumJson['tracks'];
-  if (rawTracks is! List || rawTracks.isEmpty) return null;
-
-  final title = (albumJson['title'] as String? ?? '').trim();
-  if (title.isEmpty) return null;
-  final artist = (albumJson['artist'] as String? ?? seed?.artist ?? '').trim();
-  final rawArt = (albumJson['artwork'] as String?)?.trim();
-  final artwork = (rawArt != null && rawArt.isNotEmpty) ? rawArt : seed?.artwork;
-  final yearRaw = albumJson['year'];
-  final int? year = yearRaw is num
-      ? (yearRaw.toInt() > 0 ? yearRaw.toInt() : null)
-      : int.tryParse('$yearRaw');
-  final rawKind = (albumJson['kind'] as String? ?? 'album').trim().toLowerCase();
-  final kind = (rawKind == 'ep' || rawKind == 'single') ? rawKind : 'album';
-  final id = (albumJson['id'] as String? ?? '').trim();
-  final rawSeedIdx = (albumJson['seed_index'] as num?)?.toInt();
-
-  final pinnedSlots = List<Track?>.filled(rawTracks.length, null);
-  final catalogTracks = <ClientCatalogTrack>[];
-  var unpinnedCount = 0;
-
-  for (var i = 0; i < rawTracks.length; i++) {
-    final item = rawTracks[i];
-    if (item is! Map) continue;
-    final m = Map<String, dynamic>.from(item);
-    final tt = (m['title'] as String? ?? '').trim();
-    if (tt.isEmpty) continue;
-    final ta = (m['artist'] as String? ?? '').trim();
-    final effArtist = ta.isNotEmpty ? ta : artist;
-    final dur = (m['duration_sec'] as num?)?.toDouble() ??
-        (m['duration'] as num?)?.toDouble() ??
-        0.0;
-    final src = (m['source'] as String? ?? '').trim();
-    final tid = (m['id'] as String? ?? '').trim();
-    final tart = (m['artwork'] as String?)?.trim();
-    final effArt = (tart != null && tart.isNotEmpty) ? tart : artwork;
-
-    catalogTracks.add(
-      ClientCatalogTrack(
-        title: tt,
-        artist: effArtist,
-        durationSec: dur > 0 ? dur : null,
-      ),
-    );
-
-    if (src.isNotEmpty && tid.isNotEmpty) {
-      final built = await _buildNativeTrack(
-        source: src,
-        id: tid,
-        title: tt,
-        artist: effArtist,
-        artwork: effArt,
-        durationSec: dur,
-      );
-      if (built != null) {
-        pinnedSlots[i] = built;
-        continue;
-      }
-    }
-    unpinnedCount++;
-  }
-
-  if (catalogTracks.isEmpty) return null;
-
-  // Fast path: all tracks already carry verified (source, id).
-  if (unpinnedCount == 0) {
-    final tracks = <Track>[for (final t in pinnedSlots) ?t];
-    if (tracks.isEmpty) return null;
-    final seedIndex = rawSeedIdx != null && rawSeedIdx >= 0 && rawSeedIdx < tracks.length
-        ? rawSeedIdx
-        : (seed != null ? computeSeedTrackIndex(tracks, seed) : null);
-    return AlbumData(
-      id: id.isNotEmpty ? id : 'custom:${normName(title)}',
-      source: 'custom',
-      title: title,
-      artist: artist,
-      artwork: artwork ?? tracks.first.artwork,
-      year: year,
-      kind: kind,
-      tracks: tracks,
-      seedIndex: seedIndex,
-    );
-  }
-
-  // Assemble unpinned catalog tracks locally on-device (preserving exact tracklist).
-  final effectiveSeed = seed ??
-      Track(
-        source: '',
-        id: '',
-        title: catalogTracks.first.title,
-        artist: artist,
-        artwork: artwork,
-        durationSec: catalogTracks.first.durationSec ?? 0.0,
-        url: '',
-      );
-  final cat = ClientCatalogAlbum(
-    catalogSource: 'custom',
-    catalogId: id.isNotEmpty ? id : normName(title),
-    title: title,
-    artist: artist,
-    artwork: artwork,
-    year: year,
-    kind: kind,
-    tracks: catalogTracks,
-  );
-  final assembled = await assembleCatalogAlbumLocally(cat, effectiveSeed);
-  if (assembled == null) {
-    final pinnedOnly = <Track>[for (final t in pinnedSlots) ?t];
-    if (pinnedOnly.isEmpty) return null;
-    return AlbumData(
-      id: id.isNotEmpty ? id : 'custom:${normName(title)}',
-      source: 'custom',
-      title: title,
-      artist: artist,
-      artwork: artwork ?? pinnedOnly.first.artwork,
-      year: year,
-      kind: kind,
-      tracks: pinnedOnly,
-      seedIndex: seed != null ? computeSeedTrackIndex(pinnedOnly, seed) : null,
-    );
-  }
-
-  final finalSeedIndex = seed != null
-      ? (computeSeedTrackIndex(assembled.tracks, seed) ??
-          (rawSeedIdx != null && rawSeedIdx >= 0 && rawSeedIdx < assembled.tracks.length
-              ? rawSeedIdx
-              : assembled.seedIndex))
-      : null;
-
-  return AlbumData(
-    id: id.isNotEmpty ? id : assembled.id,
-    source: 'custom',
-    title: title,
-    artist: artist.isNotEmpty ? artist : assembled.artist,
-    artwork: artwork ?? assembled.artwork,
-    year: year ?? assembled.year,
-    kind: kind,
-    tracks: assembled.tracks,
-    seedIndex: finalSeedIndex,
-  );
-}
-
 Future<List<ArtistAlbumSummary>> _fetchDeezerArtistAlbumsClient(
   String artistName,
 ) async {
   final targetKey = _normArtistExactKey(artistName);
   if (targetKey.isEmpty) return const [];
 
-  final searchJson = await _catalogGetJson(
+  final searchJson = await catalogGetJson(
     Uri.https('api.deezer.com', '/search/artist', {
       'q': artistName.trim(),
       'limit': '10',
@@ -2234,7 +2031,7 @@ Future<List<ArtistAlbumSummary>> _fetchDeezerArtistAlbumsClient(
   if (artistId == null) return const [];
   final canonicalArtist = (bestArtist?['name'] as String? ?? artistName).trim();
 
-  final albumsJson = await _catalogGetJson(
+  final albumsJson = await catalogGetJson(
     Uri.https('api.deezer.com', '/artist/$artistId/albums', {'limit': '50'}),
   );
   final list = (albumsJson?['data'] as List?)?.whereType<Map>().toList() ?? const [];
@@ -2268,7 +2065,6 @@ Future<List<ArtistAlbumSummary>> _fetchDeezerArtistAlbumsClient(
         artwork: rawArt.isNotEmpty ? rawArt : null,
         year: (year != null && year > 1900) ? year : null,
         kind: kind,
-        custom: false,
       ),
     );
   }
@@ -2280,7 +2076,7 @@ Future<List<ArtistAlbumSummary>> _fetchItunesArtistAlbumsClient(
 ) async {
   final targetKey = _normArtistExactKey(artistName);
   if (targetKey.isEmpty) return const [];
-  final j = await _catalogGetJson(
+  final j = await catalogGetJson(
     Uri.https('itunes.apple.com', '/search', {
       'term': artistName.trim(),
       'entity': 'album',
@@ -2320,7 +2116,6 @@ Future<List<ArtistAlbumSummary>> _fetchItunesArtistAlbumsClient(
         year: (year != null && year > 1900) ? year : null,
         kind: kind,
         trackCount: tc,
-        custom: false,
       ),
     );
   }
@@ -2328,7 +2123,6 @@ Future<List<ArtistAlbumSummary>> _fetchItunesArtistAlbumsClient(
 }
 
 int _albumKindRank(ArtistAlbumSummary a) {
-  if (a.custom) return 0;
   return switch (a.kind) {
     'album' => 1,
     'ep' => 2,
@@ -2337,9 +2131,7 @@ int _albumKindRank(ArtistAlbumSummary a) {
 }
 
 /// Fetches verified studio albums, EPs, and singles for [artistName].
-/// Merges Waveform's curated `/api/albums/artist` (higher priority) with
-/// direct client-first Deezer/iTunes discography so it works even when the
-/// home server is offline.
+/// From the Deezer and iTunes catalogs.
 Future<List<ArtistAlbumSummary>> fetchArtistAlbums(
   String artistName, {
   bool forceRefresh = false,
@@ -2367,27 +2159,12 @@ Future<List<ArtistAlbumSummary>> fetchArtistAlbums(
     }
   }
 
-  final serverFut = _isFlutterTestEnv()
-      ? Future<List<ArtistAlbumSummary>>.value(const [])
-      : Api.instance
-          .artistAlbums(clean, timeout: const Duration(milliseconds: 3000))
-          .then<List<ArtistAlbumSummary>>((r) {
-            final raw = (r['albums'] as List?)?.whereType<Map>() ?? const [];
-            return [
-              for (final item in raw)
-                ?ArtistAlbumSummary.fromJson(Map<String, dynamic>.from(item)),
-            ];
-          })
-          .catchError((_) => const <ArtistAlbumSummary>[]);
-
   final deezerFut = (_isFlutterTestEnv() && debugClientAlbumHttp == null)
       ? Future<List<ArtistAlbumSummary>>.value(const [])
       : _fetchDeezerArtistAlbumsClient(clean)
           .timeout(const Duration(seconds: 5), onTimeout: () => const []);
 
-  final results = await Future.wait([serverFut, deezerFut]);
-  final serverAlbums = results[0];
-  final deezerAlbums = results[1];
+  final deezerAlbums = await deezerFut;
 
   var merged = <ArtistAlbumSummary>[];
   final seenTitles = <String>{};
@@ -2400,9 +2177,6 @@ Future<List<ArtistAlbumSummary>> fetchArtistAlbums(
     }
   }
 
-  // Curated custom albums always come first, then verified official releases.
-  addAll(serverAlbums.where((a) => a.custom).toList());
-  addAll(serverAlbums.where((a) => !a.custom).toList());
   addAll(deezerAlbums);
 
   if (merged.isEmpty && (!_isFlutterTestEnv() || debugClientAlbumHttp != null)) {
@@ -2429,39 +2203,6 @@ Future<List<ArtistAlbumSummary>> fetchArtistAlbums(
     _artistAlbumsMemCache[key] = (merged, nowMs);
   }
   return merged;
-}
-
-/// Checks Waveform's curated custom albums API (`/api/albums/resolve`) for
-/// [seed] with a short timeout, returning `null` silently if not found or if
-/// the home server is offline.
-Future<AlbumData?> resolveCustomAlbumForSeed(
-  Track seed, {
-  Duration timeout = const Duration(milliseconds: 2200),
-}) async {
-  try {
-    Map<String, dynamic>? customRaw;
-    if (debugCustomAlbumResolver != null) {
-      customRaw = await debugCustomAlbumResolver!(seed);
-    } else if (!_isFlutterTestEnv()) {
-      final r = await Api.instance.resolveCustomAlbum(
-        artist: seed.artist,
-        title: seed.title,
-        source: seed.source,
-        id: seed.id,
-        timeout: timeout,
-      );
-      if (r['album'] is Map) {
-        customRaw = Map<String, dynamic>.from(r['album'] as Map);
-      }
-    }
-    if (customRaw != null) {
-      final customAlb = await assembleCustomAlbumPayload(customRaw, seed: seed);
-      if (customAlb != null && customAlb.tracks.isNotEmpty) {
-        return customAlb;
-      }
-    }
-  } catch (_) {}
-  return null;
 }
 
 AlbumData spotifyAlbumData(SpotifyCollection c, {Track? seed}) {
@@ -2492,22 +2233,6 @@ Future<AlbumData?> resolveAlbumBySummary(
     return debugCatalogAlbumSummaryResolver!(summary, forceRefresh: forceRefresh);
   }
 
-  if (summary.source == 'custom') {
-    Map<String, dynamic>? payload = summary.rawPayload;
-    if (payload == null || forceRefresh) {
-      try {
-        final r = await Api.instance.customAlbumById(summary.catalogId);
-        if (r['album'] is Map) {
-          payload = Map<String, dynamic>.from(r['album'] as Map);
-        }
-      } catch (_) {}
-    }
-    if (payload != null) {
-      return assembleCustomAlbumPayload(payload);
-    }
-    return null;
-  }
-
   if (summary.source == 'spotify') {
     return spotifyAlbumData(
       await spotifyOpen(kind: summary.kind, id: summary.catalogId),
@@ -2519,7 +2244,7 @@ Future<AlbumData?> resolveAlbumBySummary(
   if (summary.source == 'deezer') {
     final did = int.tryParse(summary.catalogId);
     if (did == null) return null;
-    final j = await _catalogGetJson(Uri.https('api.deezer.com', '/album/$did'));
+    final j = await catalogGetJson(Uri.https('api.deezer.com', '/album/$did'));
     if (j == null) return null;
     final cat = parseDeezerAlbumJsonClient(did, j);
     if (cat == null) return null;
@@ -2529,7 +2254,7 @@ Future<AlbumData?> resolveAlbumBySummary(
   if (summary.source == 'itunes') {
     final cid = int.tryParse(summary.catalogId);
     if (cid == null) return null;
-    final j = await _catalogGetJson(
+    final j = await catalogGetJson(
       Uri.https('itunes.apple.com', '/lookup', {
         'id': '$cid',
         'entity': 'song',

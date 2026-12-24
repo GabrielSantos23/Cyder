@@ -1,8 +1,6 @@
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:waveform/listen_sync.dart';
 import 'package:waveform/music_folder.dart'
     show isPlaceholderArtistName, isPlaceholderOfflineTrack, parseMirroredTrackFilename;
 import 'package:waveform/selection.dart' show TrackSelection;
@@ -11,79 +9,6 @@ import 'package:waveform/year_review_data.dart';
 import 'package:waveform/year_review_page.dart';
 
 void main() {
-  group('listen_sync mergeListeningBundles', () {
-    test('unions 35-day logs, keeps newest history, takes max buckets and merges year stats', () {
-      final now = DateTime(2026, 12, 7, 18, 0);
-      final t1 = now.subtract(const Duration(days: 2)).millisecondsSinceEpoch;
-      final t2 = now.subtract(const Duration(days: 1)).millisecondsSinceEpoch;
-      final oldTs = now.subtract(const Duration(days: 45)).millisecondsSinceEpoch;
-
-      final local = jsonEncode({
-        'v': 1,
-        'log': [
-          {'s': 'soundcloud', 'i': '1', 't': 'Track A', 'a': 'Artist 1', 'd': 180, 'at': t1},
-          {'s': 'soundcloud', 'i': 'old', 't': 'Expired', 'a': 'Old', 'd': 120, 'at': oldTs},
-        ],
-        'hist': [
-          {'s': 'soundcloud', 'i': '1', 't': 'Track A', 'a': 'Artist 1', 'd': 180, 'at': t1},
-        ],
-        'buckets': {
-          'days': {'2026-12-06': 1200.0},
-          'parts': [100.0, 200.0, 50.0, 400.0],
-        },
-        'year': {
-          '2026': {
-            'plays': 12,
-            'sec': 3600.0,
-            'days': ['2026-12-05', '2026-12-06'],
-            'months': {'12': 12},
-            'artists': {'Artist 1': 8},
-          },
-        },
-      });
-
-      final remote = jsonEncode({
-        'v': 1,
-        'log': [
-          {'s': 'youtube', 'i': '2', 't': 'Track B', 'a': 'Artist 2', 'd': 210, 'at': t2},
-        ],
-        'hist': [
-          {'s': 'soundcloud', 'i': '1', 't': 'Track A', 'a': 'Artist 1', 'd': 180, 'at': t2},
-          {'s': 'youtube', 'i': '2', 't': 'Track B', 'a': 'Artist 2', 'd': 210, 'at': t1},
-        ],
-        'buckets': {
-          'days': {'2026-12-06': 1800.0, '2026-12-07': 900.0},
-          'parts': [300.0, 150.0, 500.0, 200.0],
-        },
-        'year': {
-          '2026': {
-            'plays': 25,
-            'sec': 7200.0,
-            'days': ['2026-12-06', '2026-12-07'],
-            'months': {'12': 20, '11': 5},
-            'artists': {'Artist 1': 15, 'Artist 2': 10},
-          },
-        },
-      });
-
-      final merged = jsonDecode(mergeListeningBundles(local, remote, now: now))
-          as Map<String, dynamic>;
-      final log = merged['log'] as List;
-      expect(log.length, 2); // expired entry dropped, both recent kept
-      final hist = merged['hist'] as List;
-      expect(hist.length, 2);
-      expect((hist.first as Map)['at'], t2); // newest first
-      final buckets = merged['buckets'] as Map;
-      expect((buckets['days'] as Map)['2026-12-06'], 1800.0);
-      expect((buckets['days'] as Map)['2026-12-07'], 900.0);
-      expect(buckets['parts'], [300.0, 200.0, 500.0, 400.0]);
-      final y2026 = (merged['year'] as Map)['2026'] as Map;
-      expect(y2026['plays'], 25);
-      expect((y2026['days'] as List).length, 3);
-      expect((y2026['artists'] as Map)['Artist 1'], 15);
-      expect((y2026['artists'] as Map)['Artist 2'], 10);
-    });
-  });
 
   group('Year in Review 2026 window & analytics', () {
     test('opens automatically on Dec 31, 2026 through Jan 15, 2027', () {
@@ -93,18 +18,6 @@ void main() {
       expect(isYearReviewWindowOpen(DateTime(2027, 1, 15, 23, 59, 59)), isTrue);
       expect(isYearReviewWindowOpen(DateTime(2027, 1, 16, 0, 0, 0)), isFalse);
 
-      expect(
-        canOpenYearReview(now: DateTime(2026, 12, 7), isTesterOverride: false),
-        isFalse,
-      );
-      expect(
-        canOpenYearReview(now: DateTime(2026, 12, 7), isTesterOverride: true),
-        isTrue,
-      );
-      expect(
-        canOpenYearReview(now: DateTime(2026, 12, 31, 0, 1), isTesterOverride: false),
-        isTrue,
-      );
     });
 
     test('computes consecutive listening streak accurately', () {

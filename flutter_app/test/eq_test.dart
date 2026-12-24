@@ -7,7 +7,6 @@ import 'package:just_audio/just_audio.dart';
 import 'package:waveform/audio.dart';
 import 'package:waveform/eq_ui.dart';
 import 'package:waveform/src/rust/api/core.dart';
-import 'package:waveform/together.dart' show TogetherLobbyHero;
 
 class _FakeEqBand implements AndroidEqualizerBand {
   _FakeEqBand(this.index, this.centerFrequency);
@@ -411,81 +410,4 @@ void main() {
     );
   });
 
-  group('Redesigned TogetherLobbyHero', () {
-    testWidgets('renders spatial wave stage, unified dock, and code join without overflow', (
-      tester,
-    ) async {
-      var created = 0;
-      String? joinedCode;
-
-      // Desktop modal dialog width (460px)
-      await tester.binding.setSurfaceSize(const Size(460, 560));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData.dark(useMaterial3: true),
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 460,
-                child: TogetherLobbyHero(
-                  busy: false,
-                  inDialog: true,
-                  onCreate: () => created++,
-                  onJoinCode: (code) => joinedCode = code,
-                  onClose: () {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Ouvir junto'), findsOneWidget);
-      expect(find.text('Sincronizado'), findsOneWidget);
-      expect(find.text('Fila'), findsOneWidget);
-      expect(find.text('Chat ao vivo'), findsOneWidget);
-      expect(find.text('Criar sala'), findsOneWidget);
-
-      // Verify all three dock items sit on the exact same horizontal row.
-      final y1 = tester.getTopLeft(find.text('Sincronizado')).dy;
-      final y2 = tester.getTopLeft(find.text('Fila')).dy;
-      final y3 = tester.getTopLeft(find.text('Chat ao vivo')).dy;
-      expect((y1 - y2).abs(), lessThan(1.0));
-      expect((y2 - y3).abs(), lessThan(1.0));
-
-      await tester.tap(find.text('Criar sala'));
-      await tester.pump();
-      expect(created, 1);
-
-      await tester.enterText(find.byType(TextField), 'ab12cd');
-      await tester.tap(find.text('Entrar'));
-      await tester.pump();
-      expect(joinedCode, 'AB12CD');
-      expect(tester.takeException(), isNull);
-
-      // Narrow mobile sheet width (340px)
-      await tester.binding.setSurfaceSize(const Size(340, 680));
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData.dark(useMaterial3: true),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: TogetherLobbyHero(
-                busy: false,
-                inDialog: false,
-                onCreate: () => created++,
-                onJoinCode: (code) => joinedCode = code,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    });
-  });
 }

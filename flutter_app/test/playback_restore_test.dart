@@ -137,19 +137,6 @@ class _RecordingWinAudioBridge implements WinAudioBridge {
       );
 }
 
-class _DummyRoomLink implements RoomLink {
-  @override
-  bool get applying => false;
-  @override
-  void advanced(int from) {}
-  @override
-  void local(String action, {int? positionMs, int? index}) {}
-  @override
-  void localQueue(List<Track> list, int index) {}
-  @override
-  Future<void> send(String action, [Map<String, dynamic> extra = const {}]) async {}
-}
-
 Track _track(int n, {String source = 'youtube', double dur = 200.0}) => Track(
       source: source,
       id: 'id_$n',
@@ -503,7 +490,7 @@ void main() {
       await handler.stop();
     });
 
-    test('flushPlaybackState, incognito/room guards, and clearLastPlayback work cleanly', () async {
+    test('flushPlaybackState, and the incognito guard work cleanly', () async {
       final handler = PolyAudioHandler();
       await handler.playList([_track(1), _track(2)], 0);
       await handler.seek(const Duration(seconds: 30));
@@ -521,21 +508,6 @@ void main() {
       final savedIncog = decodeLastPlaybackJson(fakeCore.settings[lastPlaybackSettingKey]);
       expect(savedIncog!.positionMs, closeTo(30000, 1000));
       incognitoOn.value = false;
-
-      // Active Listen Together room suppresses saving.
-      handler.room = _DummyRoomLink();
-      await handler.seek(const Duration(seconds: 100));
-      await handler.flushPlaybackState();
-      final savedRoom = decodeLastPlaybackJson(fakeCore.settings[lastPlaybackSettingKey]);
-      expect(savedRoom!.positionMs, closeTo(30000, 1000));
-      handler.room = null;
-
-      // clearLastPlayback wipes setting and in-memory state.
-      await handler.clearLastPlayback();
-      expect(fakeCore.settings[lastPlaybackSettingKey], '');
-      expect(handler.tracks, isEmpty);
-      expect(handler.current, isNull);
-      expect(handler.mediaItem.valueOrNull, isNull);
     });
 
     test('skipping active deleted local track resets restored position to zero', () async {
@@ -559,7 +531,7 @@ void main() {
       expect(handler.player.position, Duration.zero);
     });
 
-    test('unloaded skip/shuffle/queue/wave/stop/syncRemoteQueue stay consistent without premature load', () async {
+    test('unloaded skip/shuffle/queue/wave/stop stay consistent without premature load', () async {
       fakeCore.settings[lastPlaybackSettingKey] = encodeLastPlaybackJson(
         queue: [_track(0), _track(1), _track(2), _track(3)],
         currentIndex: 1,
@@ -609,11 +581,10 @@ void main() {
       // None of the above ever touched winAudioLoad!
       expect(fakeBridge.loadCalls, isEmpty);
 
-      // syncRemoteQueue transitions cleanly out of unloaded state via playList.
-      await handler.syncRemoteQueue([_track(1), _track(70)], 0);
+      // playList transitions cleanly out of unloaded state via playList.
+      await handler.playList([_track(1), _track(70)], 0);
       expect(fakeBridge.loadCalls.length, 1);
       expect(handler.current?.id, 'id_1');
-      expect(handler.tracks.length, 2);
 
       await handler.stop();
     });

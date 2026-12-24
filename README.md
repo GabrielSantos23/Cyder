@@ -2,7 +2,7 @@
 
 A modern music player for **Windows**, built with **Flutter + Rust**.
 
-Ad-free music listening with offline caching, synchronized lyrics, personalized discovery, shared listening, and playlist transfers.
+Ad-free music listening with offline caching, synchronized lyrics, personalized discovery, and playlist transfers.
 
 ![Waveform](docs/screenshots/desktop.jpg)
 
@@ -14,7 +14,6 @@ Ad-free music listening with offline caching, synchronized lyrics, personalized 
 - **Music sources:** SoundCloud, YouTube Music, Spotify, Bandcamp, and local audio files, with a customizable search provider.
 - **Playlist transfers:** Yandex Music, VK Music, Spotify, Apple Music, YouTube Music, and SoundCloud.
 - **Lyrics and albums:** Synchronized lyrics (LRC) and artist pages with discographies.
-- **Optional account:** Synchronizes your library, listening history, and personalized discovery through `music.polyhrome.online`.
 
 ## Project Structure
 

@@ -6,6 +6,8 @@ import 'dart:ui' show BlurStyle, ImageFilter, MaskFilter, lerpDouble;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture, TargetPlatform, ValueListenable;
 import 'package:flutter/material.dart';
+import 'local_profile.dart';
+import 'new_releases.dart' show startNewReleaseChecks;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode;
@@ -14,7 +16,6 @@ import 'package:path_provider/path_provider.dart';
 import 'album_page.dart';
 import 'ambient_pulse.dart';
 import 'anim_settings.dart';
-import 'api.dart';
 import 'app_gradient.dart';
 import 'art.dart';
 import 'artist_avatars.dart';
@@ -22,13 +23,8 @@ import 'artist_page.dart';
 import 'audio.dart';
 import 'color_pipette.dart' show appScreenBoundaryKey, screenPipetteArmed;
 import 'confirm_dialog.dart';
-import 'desktop/desktop_history_view.dart' show resetDesktopHistoryMemoryCache;
 import 'desktop/desktop_home_view.dart' show resetDesktopHomeMemoryCache;
-import 'desktop/desktop_library_view.dart' show resetDesktopLibraryMemoryCache;
-import 'desktop/desktop_profile_view.dart' show resetDesktopProfileMemoryCache;
 import 'desktop/desktop_shell.dart';
-import 'desktop/desktop_week_view.dart' show resetDesktopWeekMemoryCache;
-import 'desktop/poly_connect.dart';
 import 'desktop/audio_devices.dart' show initAudioOutput;
 import 'desktop/soloist.dart';
 import 'desktop/updater.dart';
@@ -39,10 +35,8 @@ import 'i18n.dart';
 import 'lava_glass.dart';
 import 'library_page.dart';
 import 'marquee.dart';
-import 'notifications.dart';
 import 'offline_manager.dart';
 import 'player_extras.dart';
-import 'profile_page.dart';
 import 'responsive.dart';
 import 'selection.dart';
 import 'flow_surface.dart'
@@ -56,17 +50,13 @@ import 'poly_minimal_icons.dart' show PolyIconKind, PolyMinimalIcon;
 import 'settings_page.dart';
 import 'smart_wave.dart';
 import 'spotify_mode.dart';
-import 'social.dart';
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart';
 import 'src/rust/frb_generated.dart';
 import 'stats_tiles.dart' show artistAvatarLookup;
-import 'sync.dart';
 import 'theme.dart';
-import 'together.dart';
 import 'wave_collections.dart' show clearDailyMixMemoryCache;
 import 'wave_sheet.dart';
-import 'ws_client.dart';
 
 late PolyAudioHandler audio;
 
@@ -81,37 +71,31 @@ Future<void> main() async {
       });
   await timed('rust', RustLib.init());
   registerWindowsJustAudio();
-  // Wire session hooks before restoring session so early 401/account switches are safe.
-  onResetUiMemoryCaches = _resetAllUiMemoryCaches;
-  wireAccountSyncHooks();
   // Independent steps run side by side; only the library waits for its folder.
   await Future.wait([
     timed('proxy', start()),
-    timed('account', Api.instance.restore()),
     timed('library', () async {
       final support = (await getApplicationSupportDirectory()).path;
-        await initLibrary(dataDir: support);
-        await setOfflineDir(dir: '$support/offline');
+      await initLibrary(dataDir: support);
+      await setOfflineDir(dir: '$support/offline');
       await loadSettings();
     }()),
     timed(
       'audio',
       AudioService.init(
         builder: PolyAudioHandler.new,
-        config: const AudioServiceConfig(
-        ),
+        config: const AudioServiceConfig(),
       ).then((h) => audio = h),
     ),
   ]);
   artistAvatarLookup = lookupArtistAvatar;
-  final restoredId = Api.instance.signedIn ? (Api.instance.account.value?.id ?? 0) : 0;
   await Future.wait<void>([
     getSetting(key: 'audio_fade').then((v) {
       audio.fadeSec = int.tryParse(v ?? '') ?? 0;
     }).catchError((_) {}),
     audio.loadAudioSettings(),
     initWaveSettings(),
-    if (restoredId > 0) ensureLocalAccountOwnership(restoredId),
+    loadLocalProfile().catchError((_) {}),
   ]);
   await initAudioOutput().catchError((_) {});
   await SoloistService.instance.init().catchError((_) {});
@@ -127,11 +111,8 @@ Future<void> main() async {
   unawaited(OfflineManager.instance.init());
   startupReport = marks.join(' · ');
   WidgetsBinding.instance.addPostFrameCallback((_) => startupReport = '$startupReport · quadro ${sw.elapsedMilliseconds}');
-  _startSync();
-  _startPresence();
   WidgetsBinding.instance.addObserver(_playbackLifecycleObserver);
   unawaited(WinPlatformService.instance.init());
-  unawaited(PolyConnectService.instance.init());
   configureArtCache();
   runApp(const PolyApp());
   // The audio handler lives outside the widget tree; give it a messenger so it
@@ -142,6 +123,7 @@ Future<void> main() async {
   });
   unawaited(checkForUpdate());
   Timer.periodic(const Duration(hours: 6), (_) => checkForUpdate());
+  unawaited(startNewReleaseChecks().catchError((_) {}));
 }
 
 class _PlaybackLifecycleObserver with WidgetsBindingObserver {
@@ -169,124 +151,6 @@ final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 /// A context that survives the whole app lifetime, for services that need to
 /// reach the root ScaffoldMessenger (the audio handler is not a widget).
 BuildContext? rootContext;
-
-/// «Online» / «Ouvindo …» for friends: a ping every 90 s while the app is open or
-/// playing, and on every track change. Incognito sends no track.
-void _startPresence() {
-  Map<String, dynamic>? playing() {
-    final t = audio.current;
-    if (t == null || !audio.player.playing || incognitoOn.value) return null;
-    final art = t.artwork;
-    final safeId = t.source == 'local' ? 'local' : t.id;
-    return {'source': t.source, 'id': safeId, 'title': t.title, 'artist': t.artist, 'artwork': art != null && art.startsWith('https://') ? art : null};
-  }
-
-  Future<void> ping() async {
-    if (!Api.instance.signedIn) return;
-    final lc = WidgetsBinding.instance.lifecycleState;
-    final open = WinPlatformService.instance.isWindowVisible &&
-            (lc == null ||
-                lc == AppLifecycleState.resumed ||
-                lc == AppLifecycleState.inactive);
-    if (!open && !audio.player.playing) return;
-    try {
-      await Api.instance.presence(playing());
-    } catch (_) {}
-  }
-
-  String? last;
-  audio.mediaItem.listen((m) {
-    if (m?.id == last) return;
-    last = m?.id;
-    ping();
-  });
-  audio.player.playingStream.distinct().listen((_) => ping());
-  WinPlatformService.instance.hiddenToTray.addListener(() {
-      if (!WinPlatformService.instance.hiddenToTray.value) {
-        ping();
-      }
-    });
-  Timer.periodic(const Duration(seconds: 90), (_) => ping());
-  ping();
-}
-
-void _resetAllUiMemoryCaches() {
-  unreadNotifications.value = 0;
-  clearArtistAvatarsCache();
-  invalidateProfileCache();
-  resetOwnProfileMemoryCache();
-  resetDesktopProfileMemoryCache();
-  resetLibraryMemoryCaches();
-  resetDesktopHomeMemoryCache();
-  resetDesktopLibraryMemoryCache();
-  resetDesktopHistoryMemoryCache();
-  resetDesktopWeekMemoryCache();
-  OfflineManager.instance.resetForAccountSwitch();
-}
-
-/// Account sync: instant push/pull via WebSocket + reactive local hooks, plus a
-/// 10-minute fallback poll; screens reload when a sync changed something.
-void _startSync() {
-  onResetUiMemoryCaches = _resetAllUiMemoryCaches;
-  ensureSyncHooks();
-  WsClient.instance.isAudioPlaying = () => audio.player.playing;
-  WsClient.instance.start();
-  var wasIn = Api.instance.signedIn;
-  var prevAccountId = Api.instance.account.value?.id ?? 0;
-  void run() => syncNow().catchError((_) {});
-  void onLocalMutation() {
-    if (!isApplyingRemote) scheduleSync();
-  }
-
-  void teardownSession({required bool reconnectWs}) {
-    cancelScheduledSync();
-    WsClient.instance.disconnect();
-    if (Together.instance.active) {
-      unawaited(Together.instance.leave());
-    }
-    _resetAllUiMemoryCaches();
-    unawaited(audio.stop().catchError((_) {}));
-    unawaited(audio.clearLastPlayback().catchError((_) {}));
-    waveBans.value = const [];
-    waveStreak.value = const WaveStreakState();
-    if (reconnectWs) {
-      unawaited(WsClient.instance.connect());
-    }
-  }
-
-  Api.instance.account.addListener(() {
-    final nowIn = Api.instance.signedIn;
-    final curId = Api.instance.account.value?.id ?? 0;
-    final switchedAccount =
-        nowIn && wasIn && curId > 0 && prevAccountId > 0 && curId != prevAccountId;
-    if (switchedAccount) {
-      teardownSession(reconnectWs: true);
-    }
-    if ((nowIn && !wasIn) || switchedAccount) {
-      run();
-      refreshWaveState();
-    }
-    if (!nowIn && wasIn) {
-      teardownSession(reconnectWs: false);
-    }
-    wasIn = nowIn;
-    prevAccountId = nowIn ? curId : 0;
-  });
-  favoritesVersion.addListener(onLocalMutation);
-  playlistsVersion.addListener(onLocalMutation);
-  profileVersion.addListener(onLocalMutation);
-  syncVersion.addListener(() {
-    runApplyingRemoteSync(() {
-      favoritesVersion.value++;
-      playlistsVersion.value++;
-      profileVersion.value++;
-    });
-  });
-  if (wasIn) {
-    run();
-  }
-  Timer.periodic(const Duration(minutes: 10), (_) => run());
-}
 
 class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
   const _InstantPageTransitionsBuilder();
@@ -344,14 +208,7 @@ class PolyApp extends StatelessWidget {
             debugShowCheckedModeBanner: false,
             // With the gradient on, the pages are see-through and it shows behind them all.
             theme: theme,
-            // Signing in is optional for now: the account page still offers it.
-            home: ValueListenableBuilder<Account?>(
-              valueListenable: Api.instance.account,
-              builder: (context, _, _) {
-                final shellKey = ValueKey('shell_gen_${Api.instance.sessionGeneration}');
-                return DesktopShell(key: shellKey);
-              },
-            ),
+            home: const DesktopShell(),
             builder: (context, child) {
               rootContext = context;
               try {
@@ -729,7 +586,7 @@ String friendlyError(Object e) {
   if (lower.contains('bloqueio geográfico') ||
       lower.contains('indisponível na sua rede') ||
       RegExp(r'\b(403|451)\b').hasMatch(lower)) {
-    return tr('O Spotify não está disponível na sua rede — entre na conta para buscar pelo servidor ou ligue a VPN');
+    return tr('O Spotify não está disponível na sua rede — ligue a VPN');
   }
   if (RegExp(r'error sending request|network|timed out|connect|dns|sem rede|tempo esgotado', caseSensitive: false).hasMatch(m)) {
     return tr('Sem conexão com o serviço — verifique a internet e tente de novo');
@@ -2780,33 +2637,6 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                       child: Align(
                                         alignment: Alignment.centerRight,
                                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                          ValueListenableBuilder<Map<String, dynamic>?>(
-                                            valueListenable: Together.instance.room,
-                                            builder: (context, room, _) => room == null
-                                                ? IconButton(
-                                                    style: topBtnStyle,
-                                                    tooltip: tr('Ouvir junto'),
-                                                    onPressed: () => showTogetherSheet(context),
-                                                    icon: const Icon(Icons.groups_rounded),
-                                                  )
-                                                : ValueListenableBuilder<int>(
-                                                    valueListenable: Together.instance.unreadChat,
-                                                    builder: (context, unread, _) {
-                                                      final membersCount = (room['members'] as List? ?? const []).length;
-                                                      return IconButton.filledTonal(
-                                                        style: topBtnStyle,
-                                                        tooltip: tr('Ouvir junto'),
-                                                        onPressed: () => showTogetherSheet(context),
-                                                        icon: Badge(
-                                                          backgroundColor: unread > 0 ? s.primary : null,
-                                                          textColor: unread > 0 ? s.onPrimary : null,
-                                                          label: Text(unread > 0 ? (unread > 99 ? '99+' : '$unread') : '$membersCount'),
-                                                          child: const Icon(Icons.groups_rounded),
-                                                        ),
-                                                      );
-                                                    },
-                                                  ),
-                                          ),
                                           if (audio.isWave)
                                             const Flexible(
                                               child: Padding(

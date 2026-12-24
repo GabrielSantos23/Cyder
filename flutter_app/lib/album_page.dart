@@ -11,11 +11,11 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'library_page.dart' show tracksWord;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' show ClientException;
 
-import 'api.dart' show Api, ApiException;
 import 'art.dart' show artImage;
 import 'artist_page.dart'
     show ArtistTheme, downloadsVersion, openArtist, showTrackMenu;
@@ -25,8 +25,7 @@ import 'client_album_resolver.dart'
         ArtistAlbumSummary,
         resolveAlbumBySummary,
         spotifyAlbumData,
-        resolveAlbumLocally,
-        resolveCustomAlbumForSeed;
+        resolveAlbumLocally;
 import 'desktop/desktop_theme_tokens.dart'
     show DesktopNavController, DesktopNavScope;
 import 'flow_surface.dart'
@@ -41,14 +40,11 @@ import 'main.dart' show MiniPlayer, TrackGroup, audio;
 import 'offline_manager.dart' show OfflineManager;
 import 'selection.dart' show TrackSelection, WithSelection;
 import 'settings_page.dart' show tick;
-import 'shared_playlist_page.dart' show tracksWordShare;
-import 'smart_wave.dart' show trackFromServerJson;
 import 'spotify_mode.dart' show spotifyActive;
 import 'src/rust/api/core.dart' show Track;
 import 'src/rust/api/library.dart'
     show addTracksToPlaylist, createPlaylist, playlists;
 import 'src/rust/api/spotify.dart' show spotifyTrackAlbum;
-import 'sync.dart' show scheduleSync;
 import 'theme.dart' show isFlowSurfacePreset;
 
 /// Resolved album / EP / single payload returned by `GET /api/music/album`.
@@ -256,41 +252,8 @@ void seedTrackAlbumCache(Track seed, AlbumData? album) {
   _putAlbumCache(_albumCacheKey(seed), album);
 }
 
-bool _isNotFoundAlbumError(ApiException error) {
-  final code = error.code.trim().toLowerCase();
-  return code == 'not_found' || code == 'http_404';
-}
-
 bool _isTransientAlbumError(Object error) {
   if (error is TimeoutException) return true;
-  if (error is ApiException) {
-    final code = error.code.trim().toLowerCase();
-    if (_isNotFoundAlbumError(error) ||
-        code == 'cancelled' ||
-        code == 'canceled') {
-      return false;
-    }
-    if (code == 'network' ||
-        code == 'timeout' ||
-        code == 'socket' ||
-        code == 'http_408' ||
-        code.contains('timeout') ||
-        code.contains('network') ||
-        code.contains('socket')) {
-      return true;
-    }
-    if (code.startsWith('http_5') && code.length == 8) {
-      final status = int.tryParse(code.substring(5));
-      if (status != null && status >= 500 && status <= 599) return true;
-    }
-    return code == 'internal_error' ||
-        code == 'server_error' ||
-        code == 'bad_gateway' ||
-        code == 'service_unavailable' ||
-        code == 'gateway_timeout' ||
-        code == 'upstream_error' ||
-        code == 'upstream_timeout';
-  }
   if (error is SocketException ||
       error is HttpException ||
       error is HandshakeException ||
@@ -311,110 +274,6 @@ bool _isTransientAlbumError(Object error) {
       msg.contains('timed out');
 }
 
-Future<AlbumData?> _fetchAlbumFromServer(
-  Track seed, {
-  required bool forceRefresh,
-  required Duration timeout,
-}) async {
-  final path = Uri(
-    path: '/api/music/album',
-    queryParameters: {
-      if (seed.source.isNotEmpty) 'source': seed.source,
-      if (seed.id.isNotEmpty) 'id': seed.id,
-      if (seed.title.trim().isNotEmpty) 'title': seed.title.trim(),
-      if (seed.artist.trim().isNotEmpty) 'artist': seed.artist.trim(),
-      if (seed.durationSec > 0) 'dur': '${seed.durationSec.round()}',
-    },
-  ).toString();
-
-  final r = await Api.instance.get(
-    path,
-    noCache: forceRefresh,
-    timeout: timeout,
-  );
-  final rawAlbum = r['album'];
-  if (rawAlbum is! Map) {
-    return null;
-  }
-  return _parseAlbumPayload(
-    Map<String, dynamic>.from(rawAlbum),
-    seed,
-  );
-}
-
-int? _parseYear(dynamic raw) {
-  if (raw is num) {
-    final y = raw.toInt();
-    return y > 0 ? y : null;
-  }
-  if (raw is String) {
-    final y = int.tryParse(raw.trim());
-    return (y != null && y > 0) ? y : null;
-  }
-  return null;
-}
-
-Future<AlbumData?> _parseAlbumPayload(
-  Map<String, dynamic> albumMap,
-  Track seed,
-) async {
-  final rawTracks = albumMap['tracks'];
-  if (rawTracks is! List || rawTracks.isEmpty) return null;
-
-  final rawMaps = <Map<String, dynamic>>[
-    for (final item in rawTracks)
-      if (item is Map) Map<String, dynamic>.from(item),
-  ];
-  if (rawMaps.isEmpty) return null;
-
-  final built = await Future.wait<Track?>([
-    for (final m in rawMaps) trackFromServerJson(m).catchError((_) => null),
-  ]);
-
-  final rawSeedIndex = (albumMap['seed_index'] as num?)?.toInt();
-  final tracks = <Track>[];
-  int? mappedSeedIndex;
-  for (var i = 0; i < built.length; i++) {
-    final t = built[i];
-    if (t == null) continue;
-    if (rawSeedIndex != null && i == rawSeedIndex) {
-      mappedSeedIndex = tracks.length;
-    }
-    tracks.add(t);
-  }
-  if (tracks.isEmpty) return null;
-
-  final rawTitle = (albumMap['title'] as String? ?? '').trim();
-  final title = rawTitle.isNotEmpty ? rawTitle : seed.title.trim();
-  if (title.isEmpty) return null;
-
-  final rawArtist = (albumMap['artist'] as String? ?? '').trim();
-  final artist = rawArtist.isNotEmpty ? rawArtist : seed.artist.trim();
-
-  final rawArt = (albumMap['artwork'] as String?)?.trim();
-  final artwork = (rawArt != null && rawArt.isNotEmpty)
-      ? rawArt
-      : (tracks.first.artwork ?? seed.artwork);
-
-  final rawSource = (albumMap['source'] as String? ?? '').trim();
-  final source = rawSource.isNotEmpty ? rawSource : seed.source;
-
-  final rawKind = (albumMap['kind'] as String? ?? 'album').trim().toLowerCase();
-  final kind = (rawKind == 'ep' || rawKind == 'single') ? rawKind : 'album';
-
-  return AlbumData(
-    id: (albumMap['id'] as String? ?? '').trim(),
-    source: source,
-    title: title,
-    artist: artist,
-    artwork: artwork,
-    year: _parseYear(albumMap['year']),
-    kind: kind,
-    tracks: tracks,
-    seedIndex: mappedSeedIndex,
-  );
-}
-
 Future<AlbumData?> _fetchAlbumClientFirst(
   Track seed, {
   required bool forceRefresh,
@@ -431,13 +290,6 @@ Future<AlbumData?> _fetchAlbumClientFirst(
     if (found != null) return spotifyAlbumData(found, seed: seed);
   }
 
-  // Priority 0: Curated custom albums API on Waveform server (fast 2.2s
-  // timeout; silently skipped if home server is offline/unreachable).
-  final customAlb = await resolveCustomAlbumForSeed(seed);
-  if (customAlb != null && customAlb.tracks.isNotEmpty) {
-    return customAlb;
-  }
-
   Object? localError;
   try {
     final local = await resolveAlbumLocally(
@@ -450,33 +302,14 @@ Future<AlbumData?> _fetchAlbumClientFirst(
     localError = e;
   }
 
-  // Fallback to the Waveform server ONLY when local discovery missed/failed
-  // and the user has an active session.
-  if (Api.instance.signedIn) {
-    try {
-      return await _fetchAlbumFromServer(
-        seed,
-        forceRefresh: forceRefresh,
-        timeout: const Duration(seconds: 8),
-      );
-    } catch (_) {
-      // Server offline/unreachable must not hide a clean local miss or crash UI.
-      if (localError != null && _isTransientAlbumError(localError)) {
-        throw localError;
-      }
-      return null;
-    }
-  }
-
   if (localError != null && _isTransientAlbumError(localError)) {
     throw localError;
   }
   return null;
 }
 
-/// Resolves the album / EP / single containing [seed] Client-First on native
-/// devices (`resolveAlbumLocally` -> optional `GET /api/music/album` fallback)
-/// and server-first on Web (`kIsWeb`).
+/// Resolves the album / EP / single containing [seed] with
+/// `resolveAlbumLocally`.
 ///
 /// Uses a 128-entry client LRU cache keyed by `${seed.source}:${seed.id}` +
 /// normalized `${seed.artist}|${seed.title}` (also caching every sibling track
@@ -528,18 +361,6 @@ Future<AlbumData?> fetchTrackAlbum(Track seed, {bool forceRefresh = false}) {
             return null;
           }
           return _cacheResolvedAlbum(cacheKey, parsed);
-        } on ApiException catch (e) {
-          if (epoch != _albumCacheEpoch) return null;
-          if (_isNotFoundAlbumError(e)) {
-            _putAlbumCache(cacheKey, null);
-            return null;
-          }
-          if (attempt == 0 && _isTransientAlbumError(e)) {
-            await Future<void>.delayed(_albumRetryDelay);
-            if (epoch != _albumCacheEpoch) return null;
-            continue;
-          }
-          return null;
         } catch (e) {
           if (epoch != _albumCacheEpoch) return null;
           if (attempt == 0 && _isTransientAlbumError(e)) {
@@ -563,7 +384,7 @@ Future<AlbumData?> fetchTrackAlbum(Track seed, {bool forceRefresh = false}) {
 }
 
 /// Proactively warms the RAM album cache for the active [track] after a short
-/// 1200ms debounce so rapid track-skipping never wastes server requests.
+/// 1200ms debounce so rapid track-skipping never wastes requests.
 ///
 /// Shares [_albumInFlight] with [fetchTrackAlbum], so tapping the track title
 /// mid-prefetch awaits the exact same request instead of duplicating it.
@@ -959,7 +780,6 @@ class _AlbumPageState extends State<AlbumPage> {
           playlistName: p.name,
         ),
       );
-      scheduleSync();
       if (!mounted) return;
       setState(() => _savedPlaylistId = p.id);
       messenger?.showSnackBar(
@@ -1283,7 +1103,7 @@ class _AlbumPageState extends State<AlbumPage> {
   ) {
     final durStr = _formatAlbumDuration(album.tracks);
     final metaLine = [
-      tracksWordShare(album.tracks.length),
+      tracksWord(album.tracks.length),
       if (durStr.isNotEmpty) durStr,
     ].join(' · ');
 
@@ -1866,7 +1686,7 @@ class _AlbumPageState extends State<AlbumPage> {
                                     final durStr =
                                         _formatAlbumDuration(album.tracks);
                                     final metaLine = [
-                                      tracksWordShare(album.tracks.length),
+                                      tracksWord(album.tracks.length),
                                       if (durStr.isNotEmpty) durStr,
                                     ].join(' · ');
                                     final hasArtist =

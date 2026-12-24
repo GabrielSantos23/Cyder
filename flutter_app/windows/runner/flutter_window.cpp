@@ -11,7 +11,6 @@
 #include <flutter/standard_method_codec.h>
 
 #include <algorithm>
-#include <cstring>
 #include <cwctype>
 #include <optional>
 #include <set>
@@ -61,27 +60,8 @@ constexpr UINT kAllowedWinModMask =
 constexpr int kMinWindowWidthLogical = 920;
 constexpr int kMinWindowHeightLogical = 600;
 constexpr size_t kMaxTrayTooltipChars = 127;
-constexpr DWORD kMaxDeepLinkCopyDataBytes = 4096;
-constexpr size_t kMaxDeepLinkChars = 2048;
 constexpr const wchar_t kPolyHiddenToTrayProp[] = L"CyderHiddenToTray";
 constexpr const wchar_t kPolyWasMinimizedProp[] = L"CyderWasMinimized";
-
-bool IsDeepLinkArg(const std::string& arg) {
-  if (arg.empty() || arg.size() > kMaxDeepLinkChars) {
-    return false;
-  }
-  std::string lower;
-  lower.reserve(arg.size());
-  for (unsigned char c : arg) {
-    if (c <= 0x20 || c == 0x7F) {
-      return false;
-    }
-    lower.push_back(
-        static_cast<char>((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c));
-  }
-  return lower.rfind("polymusic://", 0) == 0 ||
-         lower.rfind("https://music.polyhrome.online/", 0) == 0;
-}
 
 std::wstring NormalizeWinPathLower(std::wstring path) {
   for (wchar_t& ch : path) {
@@ -736,12 +716,6 @@ void FlutterWindow::HandleMethodCall(
     tray_initialized_ = true;
     InitTray(tooltip);
     result->Success();
-    if (!pending_deep_link_.empty()) {
-      std::string link = std::move(pending_deep_link_);
-      pending_deep_link_.clear();
-      InvokeChannelMethod("onDeepLink",
-                          std::make_unique<flutter::EncodableValue>(link));
-    }
     return;
   }
 
@@ -1634,36 +1608,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       break;
     }
 
-    case WM_COPYDATA: {
-      const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
-      if (cds != nullptr && cds->dwData == kPolyDeepLinkCopyDataId) {
-        if (cds->lpData == nullptr || cds->cbData == 0 ||
-            cds->cbData > kMaxDeepLinkCopyDataBytes) {
-          return FALSE;
-        }
-        const auto* raw = static_cast<const char*>(cds->lpData);
-        const void* nul_ptr = std::memchr(raw, '\0', cds->cbData);
-        if (nul_ptr == nullptr) {
-          return FALSE;
-        }
-        const size_t link_len =
-            static_cast<size_t>(static_cast<const char*>(nul_ptr) - raw);
-        std::string link(raw, link_len);
-        if (!IsDeepLinkArg(link)) {
-          return FALSE;
-        }
-        if (tray_initialized_ && windows_channel_ && !quitting_) {
-          InvokeChannelMethod(
-              "onDeepLink",
-              std::make_unique<flutter::EncodableValue>(std::move(link)));
-        } else if (!quitting_) {
-          pending_deep_link_ = std::move(link);
-        }
-        ShowAndFocusWindow();
-        return TRUE;
-      }
-      break;
-    }
   }
 
   const LRESULT base_result =

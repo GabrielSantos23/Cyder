@@ -131,7 +131,7 @@ class OfflineManager {
       playlistsVersion.removeListener(_onPlaylistsChanged);
       _inited = false;
     }
-    resetForAccountSwitch();
+    stopAutoDownloads();
     autoOfflineFavs.value = false;
     autoOfflinePlaylists.value = false;
     autoOfflinePlaylistIds.value = const <String>{};
@@ -283,7 +283,7 @@ class OfflineManager {
       }
 
       // Merge any device-local `.audio` files whose `flutter_downloads_v1` record
-      // was cleared on logout / account switch.
+      // was cleared.
       for (final item in diskItems) {
         final source = ((item['source'] as String?) ?? '').trim();
         final id = ((item['id'] as String?) ?? '').trim();
@@ -951,18 +951,6 @@ class OfflineManager {
         playlistId: playlistId,
       );
 
-  /// Alias matching per-playlist auto-download trigger naming.
-  Future<void> maybeAutoDownloadPlaylistTrack(
-    Track track, {
-    String? playlistId,
-    String? playlistName,
-  }) =>
-      onTrackAddedToPlaylist(
-        track,
-        playlistId: playlistId,
-        playlistName: playlistName,
-      );
-
   /// Fast direct hook when one or more tracks are added to a user playlist.
   Future<void> onTracksAddedToPlaylist(
     List<Track> tracks, {
@@ -1059,8 +1047,8 @@ class OfflineManager {
     batch.value = null;
   }
 
-  /// Stops pending auto-download timers/batches on sign-out or account switch.
-  void resetForAccountSwitch() {
+  /// Stops pending auto-download timers and batches.
+  void stopAutoDownloads() {
     _startupTimer?.cancel();
     _startupTimer = null;
     _favDebounce?.cancel();

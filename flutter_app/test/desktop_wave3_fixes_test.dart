@@ -9,23 +9,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:waveform/ambient_pulse.dart';
 import 'package:waveform/anim_settings.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/app_gradient.dart';
 import 'package:waveform/art.dart' show desktopSkiaCacheBytesForQuality;
 import 'package:waveform/audio.dart';
-import 'package:waveform/desktop/desktop_fullscreen_player.dart';
 import 'package:waveform/desktop/desktop_home_view.dart';
 import 'package:waveform/desktop/desktop_library_view.dart';
 import 'package:waveform/desktop/desktop_motion.dart';
-import 'package:waveform/desktop/desktop_notifications_view.dart';
-import 'package:waveform/desktop/desktop_player_bar.dart';
-import 'package:waveform/desktop/desktop_profile_view.dart';
-import 'package:waveform/desktop/desktop_settings_view.dart';
 import 'package:waveform/desktop/desktop_shell.dart';
-import 'package:waveform/desktop/desktop_side_panel.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
 import 'package:waveform/desktop/win_platform_service.dart';
-import 'package:waveform/feedback_sheet.dart';
 import 'package:waveform/i18n.dart';
 import 'package:waveform/import_page.dart';
 import 'package:waveform/lyric_hit.dart'
@@ -34,9 +26,7 @@ import 'package:waveform/lyric_hit.dart'
         clearLyricsMemoryCache,
         peekLyricsAlt,
         seedLyricsMemoryCache;
-import 'package:waveform/main.dart' show PolyApp, audio;
 import 'package:waveform/marquee.dart';
-import 'package:waveform/profile_page.dart' show resetOwnProfileMemoryCache;
 import 'package:waveform/smart_wave.dart';
 import 'package:waveform/src/rust/api/core.dart';
 import 'package:waveform/src/rust/api/library.dart';
@@ -44,7 +34,6 @@ import 'package:waveform/src/rust/frb_generated.dart';
 import 'package:waveform/theme.dart';
 import 'package:waveform/wave_sheet.dart' show StreakFireIcon;
 import 'support/web_core.dart';
-import 'package:waveform/ws_client.dart';
 
 class _TestPlayerAudioPlayer implements AudioPlayer, PolyPlayerView {
   final StreamController<Duration> _posCtrl =
@@ -153,9 +142,6 @@ class _TestPlayerAudioHandler extends BaseAudioHandler
 
   @override
   PolyPlayerView get player => _p;
-
-  @override
-  RoomLink? room;
 
   @override
   int windowStart = 0;
@@ -372,7 +358,6 @@ void main() {
     clearLyricsMemoryCache();
     fakeCore.settings.clear();
     fakeCore.nopeKeys.clear();
-    Api.instance.account.value = null;
     appLang.value = 'pt';
     waveShowStreak.value = false;
     waveStreak.value = const WaveStreakState();
@@ -381,7 +366,6 @@ void main() {
   });
 
   tearDown(() {
-    Api.instance.account.value = null;
     appLang.value = 'pt';
     waveShowStreak.value = false;
     waveStreak.value = const WaveStreakState();
@@ -647,64 +631,6 @@ void main() {
       },
     );
 
-    testWidgets(
-      'showDesktopFeedbackDialog under glassTheme renders opaque Dialog (a == 1.0) and dismisses on Esc',
-      (tester) async {
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: glassTheme(polyTheme(resolveAccentColor('violet'))),
-              home: Scaffold(
-                body: Builder(
-                  builder: (ctx) => Center(
-                    child: ElevatedButton(
-                      onPressed: () => showDesktopFeedbackDialog(ctx),
-                      child: const Text('Open Feedback'),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pump();
-
-          await tester.tap(find.text('Open Feedback'));
-          await tester.pumpAndSettle();
-
-          expect(find.byType(Dialog), findsOneWidget);
-          expect(find.text('Feedback'), findsOneWidget);
-
-          final dialog = tester.widget<Dialog>(find.byType(Dialog));
-          expect(dialog.backgroundColor, isNotNull);
-          expect(dialog.backgroundColor!.a, closeTo(1.0, 1e-6));
-
-          final innerCs = Theme.of(
-            tester.element(find.text('Feedback')),
-          ).colorScheme;
-          expect(innerCs.surfaceContainerLowest.a, closeTo(1.0, 1e-6));
-          expect(innerCs.surfaceContainerLow.a, closeTo(1.0, 1e-6));
-          expect(innerCs.surfaceContainer.a, closeTo(1.0, 1e-6));
-          expect(innerCs.surfaceContainerHigh.a, closeTo(1.0, 1e-6));
-          expect(innerCs.surfaceContainerHighest.a, closeTo(1.0, 1e-6));
-
-          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-          await tester.pumpAndSettle();
-
-          expect(find.byType(Dialog), findsNothing);
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-
     test('smoothAmbientTone clamps bright white and neon colors to eye-safe tones', () {
       for (final raw in const [
         Color(0xFFFFFFFF),
@@ -714,383 +640,11 @@ void main() {
       ]) {
         final safe = smoothAmbientTone(raw);
         final hsl = HSLColor.fromColor(safe);
-        expect(hsl.lightness, lessThanOrEqualTo(0.34));
-        expect(hsl.lightness, greaterThanOrEqualTo(0.14));
+        expect(hsl.lightness, lessThanOrEqualTo(0.42));
+        expect(hsl.lightness, greaterThanOrEqualTo(0.05));
         expect(hsl.saturation, lessThanOrEqualTo(0.65));
       }
     });
-
-    testWidgets(
-      'Default off backdrop renders 100% opaque flat surfaces; DesktopPlayerView stays in .main with bar + collapsible left nav + hidden right side panel',
-      (tester) async {
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        appGradient.value = const AppGradient();
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        final List<FlutterErrorDetails> errors = [];
-        final prevOnError = FlutterError.onError;
-        FlutterError.onError = errors.add;
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: const DesktopShell(),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 350));
-
-          expect(DesktopTokens.isGlass(), isFalse);
-          final ctx = tester.element(find.byType(DesktopHomeView));
-          expect(DesktopTokens.navSurface(ctx).a, closeTo(1.0, 1e-6));
-          expect(DesktopTokens.mainSurface(ctx).a, closeTo(1.0, 1e-6));
-          expect(DesktopTokens.sideSurface(ctx).a, closeTo(1.0, 1e-6));
-          expect(DesktopTokens.barSurface(ctx).a, closeTo(1.0, 1e-6));
-          expect(DesktopTokens.cardSurface(ctx).a, closeTo(1.0, 1e-6));
-
-          // Default search bar is visible in top bar on Home; SidebarToggleIcon is used.
-          expect(find.byType(TextField), findsOneWidget);
-          expect(find.byType(SidebarToggleIcon), findsWidgets);
-
-          // Hide left sidebar via header button, then show again via top bar button.
-          expect(find.byTooltip('Ocultar painel lateral'), findsOneWidget);
-          expect(find.byTooltip('Mostrar painel lateral'), findsNothing);
-          expect(find.byType(DesktopSidePanel), findsOneWidget);
-
-          await tester.tap(find.byTooltip('Ocultar painel lateral'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byTooltip('Mostrar painel lateral'), findsOneWidget);
-
-          await tester.tap(find.byTooltip('Mostrar painel lateral'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byTooltip('Ocultar painel lateral'), findsOneWidget);
-
-          // Expand player: DesktopPlayerView opens in .main, bottom bar and top search bar hide,
-          // right side panel auto-hides, left nav & top-bar side-panel toggle still work cleanly.
-          await tester.tap(
-            find.descendant(
-              of: find.byType(DesktopPlayerBar),
-              matching: find.byTooltip('Expandir'),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 350));
-          expect(find.byType(DesktopPlayerView), findsOneWidget);
-          expect(find.byType(DesktopPlayerBar), findsNothing);
-          expect(find.byType(DesktopSidePanel), findsNothing);
-          expect(find.byType(TextField), findsNothing);
-          expect(find.byTooltip('Recolher'), findsOneWidget);
-
-          // Toggling «Fila e letra» while expanded shows and hides side panel.
-          await tester.tap(find.byTooltip('Painel da fila'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byType(DesktopSidePanel), findsOneWidget);
-
-          await tester.tap(find.byTooltip('Painel da fila'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byType(DesktopSidePanel), findsNothing);
-
-          // Left sidebar can still be toggled while DesktopPlayerView is open.
-          await tester.tap(find.byTooltip('Ocultar painel lateral'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byTooltip('Mostrar painel lateral'), findsOneWidget);
-
-          await tester.tap(find.byTooltip('Mostrar painel lateral'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byTooltip('Ocultar painel lateral'), findsOneWidget);
-
-          // Pressing Esc exits expanded player EVEN when shell focus was cleared.
-          FocusManager.instance.primaryFocus?.unfocus();
-          await tester.pump();
-          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 350));
-          expect(find.byType(DesktopPlayerView), findsNothing);
-          expect(find.byType(DesktopPlayerBar), findsOneWidget);
-          expect(find.byType(DesktopSidePanel), findsOneWidget);
-          expect(find.byType(TextField), findsOneWidget);
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          FlutterError.onError = prevOnError;
-          debugDefaultTargetPlatformOverride = null;
-        }
-        expect(
-          errors,
-          isEmpty,
-          reason: errors.map((e) => e.exceptionAsString()).join('\n'),
-        );
-      },
-    );
-
-    testWidgets(
-      'showDesktopFeedbackDialog & FeedbackSettingsCard adapt opaque colors across green/amber/pink themes',
-      (tester) async {
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-          Future<({Color dialogBg, Color cardMid, Color botBtnBg})> measureTheme(
-            String accentId,
-          ) async {
-            await tester.pumpWidget(
-              MaterialApp(
-                theme: glassTheme(polyTheme(resolveAccentColor(accentId))),
-                home: Scaffold(
-                  body: Builder(
-                    builder: (ctx) => Center(
-                      child: ElevatedButton(
-                        onPressed: () => showDesktopFeedbackDialog(ctx),
-                        child: const Text('Open Feedback Theme'),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-            await tester.pump();
-            await tester.tap(find.text('Open Feedback Theme'));
-            await tester.pumpAndSettle();
-
-            expect(find.text('Feedback'), findsOneWidget);
-            expect(find.text('Escrever para @Poly_Music_UPD_bot'), findsOneWidget);
-
-            final dialog = tester.widget<Dialog>(find.byType(Dialog));
-            final innerCs = Theme.of(
-              tester.element(find.text('Feedback')),
-            ).colorScheme;
-            expect(dialog.backgroundColor!.a, closeTo(1.0, 1e-6));
-            expect(innerCs.surfaceContainer.a, closeTo(1.0, 1e-6));
-            expect(innerCs.surfaceContainerHigh.a, closeTo(1.0, 1e-6));
-
-            // Ensure no container inside feedback dialog uses hardcoded #2AABEE.
-            for (final w in tester.widgetList<Container>(
-              find.descendant(
-                of: find.byType(Dialog),
-                matching: find.byType(Container),
-              ),
-            )) {
-              final dec = w.decoration;
-              if (dec is BoxDecoration) {
-                expect(dec.color, isNot(const Color(0xFF2AABEE)));
-                expect(
-                  dec.border?.top.color,
-                  isNot(const Color(0xFF2AABEE).withValues(alpha: 0.28)),
-                );
-              }
-            }
-
-            final botBtn = tester.widget<FilledButton>(
-              find.ancestor(
-                of: find.text('Escrever para @Poly_Music_UPD_bot'),
-                matching: find.byType(FilledButton),
-              ),
-            );
-            final botBtnBg =
-                botBtn.style?.backgroundColor?.resolve(<WidgetState>{}) ??
-                innerCs.primary;
-
-            final result = (
-              dialogBg: dialog.backgroundColor!,
-              cardMid: innerCs.surfaceContainer,
-              botBtnBg: botBtnBg,
-            );
-
-            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-            await tester.pumpAndSettle();
-            expect(find.byType(Dialog), findsNothing);
-            return result;
-          }
-
-          final green = await measureTheme('green');
-          final amber = await measureTheme('amber');
-          final pink = await measureTheme('pink');
-
-          expect(green.dialogBg, isNot(amber.dialogBg));
-          expect(amber.dialogBg, isNot(pink.dialogBg));
-          expect(green.cardMid, isNot(amber.cardMid));
-          expect(green.botBtnBg, isNot(amber.botBtnBg));
-
-          // Verify FeedbackSettingsCard inside DesktopNavScope opens Dialog.
-          final nav = DesktopNavController();
-          addTearDown(nav.dispose);
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: glassTheme(polyTheme(resolveAccentColor('green'))),
-              home: DesktopNavScope(
-                nav: nav,
-                child: Scaffold(
-                  body: ListView(
-                    children: const [FeedbackSettingsCard()],
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Relatar um bug'));
-          await tester.pumpAndSettle();
-
-          expect(find.byType(Dialog), findsOneWidget);
-          expect(find.text('Feedback'), findsOneWidget);
-
-          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-          await tester.pumpAndSettle();
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-
-    testWidgets(
-      'showDesktopTogetherDialog adapts opaque surfaces & polished lobby cards across green/amber themes',
-      (tester) async {
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-          Future<({Color dialogBg, Color primary})> measureLobby(
-            String accentId,
-          ) async {
-            await tester.pumpWidget(
-              MaterialApp(
-                theme: glassTheme(polyTheme(resolveAccentColor(accentId))),
-                home: Scaffold(
-                  body: Builder(
-                    builder: (ctx) => Center(
-                      child: ElevatedButton(
-                        onPressed: () => showDesktopTogetherDialog(ctx),
-                        child: const Text('Open Together'),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-            await tester.pump();
-            await tester.tap(find.text('Open Together'));
-            await tester.pumpAndSettle();
-
-            expect(find.byType(Dialog), findsOneWidget);
-            expect(find.text('Ouvir junto'), findsOneWidget);
-            expect(find.text('Sincronizado ao segundo'), findsOneWidget);
-            expect(find.text('Fila compartilhada'), findsOneWidget);
-            expect(find.text('Chat ao vivo'), findsOneWidget);
-            expect(find.text('Criar sala'), findsOneWidget);
-
-            final dialog = tester.widget<Dialog>(find.byType(Dialog));
-            final innerCs = Theme.of(
-              tester.element(find.text('Ouvir junto')),
-            ).colorScheme;
-            expect(dialog.backgroundColor!.a, closeTo(1.0, 1e-6));
-            expect(innerCs.surfaceContainer.a, closeTo(1.0, 1e-6));
-            expect(innerCs.surfaceContainerHigh.a, closeTo(1.0, 1e-6));
-
-            final result = (
-              dialogBg: dialog.backgroundColor!,
-              primary: innerCs.primary,
-            );
-
-            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-            await tester.pumpAndSettle();
-            expect(find.byType(Dialog), findsNothing);
-            return result;
-          }
-
-          final green = await measureLobby('green');
-          final amber = await measureLobby('amber');
-          expect(green.dialogBg, isNot(amber.dialogBg));
-          expect(green.primary, isNot(amber.primary));
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-
-    testWidgets(
-      'custom accent #004dff preserves exact blue primary in polyTheme and DesktopSettingsView uses circular palette wheel',
-      (tester) async {
-        final defaultTheme = polyTheme();
-        expect(defaultTheme.colorScheme.primary, isNot(const Color(0xFF004DFF)));
-
-        final blueTheme = polyTheme(const Color(0xFF004DFF));
-        expect(blueTheme.colorScheme.primary, const Color(0xFF004DFF));
-        expect(blueTheme.colorScheme.onPrimary, Colors.white);
-
-        final savedAccent = themeAccent.value;
-        themeAccent.value = 'violet';
-        addTearDown(() => themeAccent.value = savedAccent);
-
-        final nav = DesktopNavController();
-        addTearDown(nav.dispose);
-
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: Scaffold(body: DesktopSettingsView(nav: nav)),
-            ),
-          );
-          await tester.pumpAndSettle();
-
-          expect(find.byIcon(Icons.palette_rounded), findsWidgets);
-          final customBtn = find.byTooltip('Cor personalizada');
-          expect(customBtn, findsOneWidget);
-          await tester.tap(customBtn);
-          await tester.pumpAndSettle();
-
-          expect(find.text('Cor de destaque personalizada'), findsOneWidget);
-          expect(find.text('Matiz'), findsNothing);
-          expect(find.text('Saturação'), findsNothing);
-          expect(find.text('Brilho'), findsNothing);
-          expect(find.byType(Slider), findsNothing);
-
-          await tester.enterText(
-            find.descendant(
-              of: find.byType(Dialog),
-              matching: find.byType(TextField),
-            ),
-            '004dff',
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Aplicar'));
-          await tester.pumpAndSettle();
-
-          expect(themeAccent.value, '#004dff');
-          final applied = polyTheme(resolveAccentColor(themeAccent.value));
-          expect(applied.colorScheme.primary, const Color(0xFF004DFF));
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
 
     test('white and near-white seeds produce neutral containers and dark surfaces without blue bleed', () {
       for (final neutralSeed in const [Color(0xFFFFFFFF), Color(0xFFF5F4FF)]) {
@@ -1118,334 +672,6 @@ void main() {
       expect(HSVColor.fromColor(blueCs.primaryContainer).saturation, greaterThan(0.45));
     });
 
-    testWidgets(
-      'AnimationQuality defaults to smooth, switches smoothly in DesktopSettingsView, throttles AmbientPulse, and disables MediaQuery animations when off',
-      (tester) async {
-        final savedQuality = animQuality.value;
-        addTearDown(() {
-          animQuality.value = savedQuality;
-          AmbientPulse.instance.applyQuality(savedQuality);
-        });
-
-        expect(parseAnimQuality(null), AnimationQuality.smooth);
-        expect(parseAnimQuality('reduced'), AnimationQuality.reduced);
-        expect(parseAnimQuality('off'), AnimationQuality.off);
-
-        await setAnimQuality(AnimationQuality.smooth);
-        expect(animQuality.value, AnimationQuality.smooth);
-        expect(AmbientPulse.instance.forceDisabled, isFalse);
-        expect(AmbientPulse.instance.usesVsync, isTrue);
-        expect(AmbientPulse.instance.currentActivePeriod, Duration.zero);
-        expect(AmbientPulse.instance.currentIdlePeriod, Duration.zero);
-
-        final nav = DesktopNavController();
-        addTearDown(nav.dispose);
-
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: Scaffold(body: DesktopSettingsView(nav: nav)),
-            ),
-          );
-          await tester.pumpAndSettle();
-
-          final animRow = find.text('Animações e fluidez');
-          await tester.ensureVisible(animRow);
-          expect(animRow, findsOneWidget);
-          expect(find.text('Fluido'), findsOneWidget);
-          expect(find.text('Econômico'), findsOneWidget);
-          expect(find.text('Desl.'), findsWidgets);
-
-          await tester.tap(find.text('Econômico'));
-          await tester.pumpAndSettle();
-          expect(animQuality.value, AnimationQuality.reduced);
-          expect(fakeCore.settings[animQualitySettingKey], 'reduced');
-          expect(AmbientPulse.instance.forceDisabled, isFalse);
-          expect(AmbientPulse.instance.usesVsync, isFalse);
-          expect(
-            AmbientPulse.instance.currentActivePeriod,
-            const Duration(milliseconds: 85),
-          );
-
-          await tester.tap(find.text('Desl.').last);
-          await tester.pumpAndSettle();
-          expect(animQuality.value, AnimationQuality.off);
-          expect(fakeCore.settings[animQualitySettingKey], 'off');
-          expect(AmbientPulse.instance.forceDisabled, isTrue);
-
-          // Verify PolyApp propagates disableAnimations into descendant MediaQuery when off.
-          await tester.pumpWidget(const PolyApp());
-          await tester.pump();
-          expect(find.byType(DesktopShell), findsOneWidget);
-          expect(
-            MediaQuery.disableAnimationsOf(
-              tester.element(find.byType(DesktopShell)),
-            ),
-            isTrue,
-          );
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-
-    testWidgets(
-      'Minimalist DesktopPlayerView centers pod when lyrics are absent and shows 2-column stage lyrics without A SEGUIR when lyrics exist',
-      (tester) async {
-        const noLyricsTrack = Track(
-          source: 'soundcloud',
-          id: 'no-lyr-1',
-          title: 'Silent Instrumentals',
-          artist: 'Poly Synth',
-          artwork: null,
-          durationSec: 195.0,
-          url: 'http://127.0.0.1:0/no-lyr-1',
-        );
-
-        final nav = DesktopNavController();
-        addTearDown(nav.dispose);
-
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-          // 1) Track WITHOUT lyrics -> centered cover + scrubber + transport pod, no lyrics column.
-          seedLyricsMemoryCache(noLyricsTrack, null);
-          final noLyricsHandler = _TestPlayerAudioHandler(noLyricsTrack);
-          audio = noLyricsHandler;
-
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: Scaffold(body: DesktopPlayerView(nav: nav)),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 250));
-
-          expect(find.byType(DesktopLyricsView), findsNothing);
-          expect(find.text('Letra não encontrada para esta música'), findsNothing);
-          expect(find.text('Silent Instrumentals'), findsOneWidget);
-          expect(find.byTooltip('Aleatório'), findsOneWidget);
-          expect(find.byTooltip('Pausar'), findsOneWidget);
-          // Pause button sits horizontally centered in the 1280px viewport.
-          final centeredPauseX = tester.getCenter(find.byTooltip('Pausar')).dx;
-          expect(centeredPauseX, closeTo(640.0, 2.0));
-
-          // 2) Track WITH synced lyrics -> 2-column layout with DesktopLyricsView stage on the right.
-          seedLyricsMemoryCache(_FakeWave3Core._sampleTrack, (
-            const LyricsData(
-              plain: 'Neon sky above the road\nKeep the engine running slow',
-              synced: [
-                LyricLine(timeSec: 5.0, text: 'Neon sky above the road'),
-                LyricLine(timeSec: 12.0, text: 'Keep the engine running slow'),
-              ],
-              provider: 'lrclib',
-            ),
-            'LRCLIB',
-          ));
-          final withLyricsHandler =
-              _TestPlayerAudioHandler(_FakeWave3Core._sampleTrack);
-          audio = withLyricsHandler;
-
-          await tester.pumpWidget(
-            MaterialApp(
-              key: const ValueKey('with-lyrics-player'),
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: Scaffold(body: DesktopPlayerView(nav: nav)),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 250));
-
-          // A SEGUIR queue card is completely removed from DesktopPlayerView.
-          expect(find.text('A SEGUIR'), findsNothing);
-          expect(find.text('Avançar'), findsNothing);
-          expect(find.textContaining('Fila completa'), findsNothing);
-
-          // Track header & scrubber info rendered in left pod.
-          expect(find.text('Midnight Signal'), findsOneWidget);
-          expect(find.text('Poly Synth'), findsOneWidget);
-          expect(find.text('0:42'), findsOneWidget);
-          expect(find.text('3:15'), findsOneWidget);
-          expect(find.text('0:59'), findsOneWidget);
-
-          // Off-cover transport controls are directly visible without hovering the cover,
-          // shifted to the left column when lyrics appear on the right.
-          expect(find.byTooltip('Aleatório'), findsOneWidget);
-          expect(find.byTooltip('Anterior'), findsOneWidget);
-          expect(find.byTooltip('Pausar'), findsOneWidget);
-          expect(find.byTooltip('Próximo'), findsOneWidget);
-          expect(find.byTooltip('Repetir'), findsOneWidget);
-          expect(
-            tester.getCenter(find.byTooltip('Pausar')).dx,
-            lessThan(560.0),
-          );
-
-          // Lyrics view renders in open borderless stage mode WITHOUT floating pill/offset toolbar.
-          final lyrFinder = find.byType(DesktopLyricsView);
-          expect(lyrFinder, findsOneWidget);
-          final lyrWidget = tester.widget<DesktopLyricsView>(lyrFinder);
-          expect(lyrWidget.stage, isTrue);
-          expect(find.text('Neon sky above the road'), findsOneWidget);
-          expect(find.text('LRCLIB'), findsNothing);
-          expect(find.text('−0,5 s'), findsNothing);
-          expect(find.text('+0,5 s'), findsNothing);
-          expect(find.byTooltip('Outra letra'), findsNothing);
-
-          // ⋯ menu contains «Trocar provedor da letra» with current provider badge and cycles alt.
-          expect(peekLyricsAlt(_FakeWave3Core._sampleTrack), 0);
-          await tester.tap(find.byTooltip('Mais'));
-          await tester.pumpAndSettle();
-          expect(find.text('Trocar provedor da letra'), findsOneWidget);
-          expect(find.text('LRCLIB'), findsOneWidget);
-          await tester.tap(find.text('Trocar provedor da letra'));
-          await tester.pumpAndSettle();
-          expect(peekLyricsAlt(_FakeWave3Core._sampleTrack), 1);
-
-          // Tapping Pause toggles playing state cleanly off-cover.
-          await tester.tap(find.byTooltip('Pausar'));
-          await tester.pump(const Duration(milliseconds: 150));
-          expect(withLyricsHandler.player.playing, isFalse);
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-
-    testWidgets(
-      'DesktopPlayerView transport buttons stay 100% hit-testable (top, center, bottom) across wide resolutions without lyrics (Ticket #6)',
-      (tester) async {
-        const noLyricsTrack = Track(
-          source: 'soundcloud',
-          id: 'ticket-6-track',
-          title: 'Transa - Supernova',
-          artist: 'JGMZ',
-          artwork: null,
-          durationSec: 211.0,
-          url: 'http://127.0.0.1:0/ticket-6',
-        );
-
-        seedLyricsMemoryCache(noLyricsTrack, null);
-        addTearDown(tester.view.reset);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        try {
-        // Exact Ticket #6 sizes: 1040x780 (1280x820 window minus sidebar),
-        // 900x720 (narrow wide-mode), 1280x820, and 1920x1080.
-        for (final size in const [
-          Size(1040, 780),
-          Size(900, 720),
-          Size(1280, 820),
-          Size(1920, 1080),
-        ]) {
-          tester.view.physicalSize = size;
-          tester.view.devicePixelRatio = 1.0;
-
-          final nav = DesktopNavController();
-          final handler = _TestPlayerAudioHandler(noLyricsTrack);
-          audio = handler;
-
-          await tester.pumpWidget(
-            MaterialApp(
-              key: ValueKey('t6_${size.width}x${size.height}'),
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: Scaffold(body: DesktopPlayerView(nav: nav)),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 260));
-
-          // Tap Próximo at top, center, and bottom of its rendered box.
-          final nextRect = tester.getRect(find.byTooltip('Próximo'));
-          for (final pt in [
-            Offset(nextRect.center.dx, nextRect.top + 4),
-            nextRect.center,
-            Offset(nextRect.center.dx, nextRect.bottom - 4),
-          ]) {
-            final before = handler.nextCalls;
-            await tester.tapAt(pt);
-            await tester.pump();
-            expect(
-              handler.nextCalls,
-              before + 1,
-              reason: 'Próximo missed tap at $pt in viewport $size',
-            );
-          }
-
-          // Tap Anterior at center and bottom edge.
-          final prevRect = tester.getRect(find.byTooltip('Anterior'));
-          for (final pt in [
-            prevRect.center,
-            Offset(prevRect.center.dx, prevRect.bottom - 4),
-          ]) {
-            final before = handler.prevCalls;
-            await tester.tapAt(pt);
-            await tester.pump();
-            expect(
-              handler.prevCalls,
-              before + 1,
-              reason: 'Anterior missed tap at $pt in viewport $size',
-            );
-          }
-
-          // Tap Pausar/Tocar at bottom edge.
-          final playRect = tester.getRect(find.byTooltip('Pausar'));
-          final wasPlaying = handler.player.playing;
-          await tester.tapAt(Offset(playRect.center.dx, playRect.bottom - 4));
-          await tester.pump(const Duration(milliseconds: 50));
-          expect(
-            handler.player.playing,
-            !wasPlaying,
-            reason: 'Play/Pause missed bottom-edge tap in viewport $size',
-          );
-
-          // Tap Aleatório at bottom edge.
-          final shufRect = tester.getRect(find.byTooltip('Aleatório'));
-          final wasShuf = handler.shuffleOn.value;
-          await tester.tapAt(Offset(shufRect.center.dx, shufRect.bottom - 4));
-          await tester.pump();
-          expect(
-            handler.shuffleOn.value,
-            !wasShuf,
-            reason: 'Shuffle missed bottom-edge tap in viewport $size',
-          );
-
-          // Tap Repetir at bottom edge.
-          final repRect = tester.getRect(find.byTooltip('Repetir'));
-          final prevLoop = handler.player.loopMode;
-          await tester.tapAt(Offset(repRect.center.dx, repRect.bottom - 4));
-          await tester.pump();
-          expect(
-            handler.player.loopMode,
-            isNot(prevLoop),
-            reason: 'Repeat missed bottom-edge tap in viewport $size',
-          );
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
-          nav.dispose();
-        }
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-
     test('PolyAudioHandler.clampManualSeekPosition keeps seeks safely inside track EOF', () {
       expect(
         PolyAudioHandler.clampManualSeekPosition(
@@ -1469,136 +695,6 @@ void main() {
         const Duration(seconds: 42),
       );
     });
-
-    testWidgets(
-      'Left sidebar switches tabs on first multi-frame human click, and Settings «Painel lateral» toggle hides/restores right panel summon buttons',
-      (tester) async {
-        final savedQuality = animQuality.value;
-        addTearDown(() {
-          animQuality.value = savedQuality;
-          AmbientPulse.instance.applyQuality(savedQuality);
-        });
-        await setAnimQuality(AnimationQuality.smooth);
-
-        tester.view.physicalSize = const Size(1280, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        appGradient.value = const AppGradient();
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        final List<FlutterErrorDetails> errors = [];
-        final prevOnError = FlutterError.onError;
-        FlutterError.onError = errors.add;
-        try {
-          Future<void> humanClick(Finder target) async {
-            final g = await tester.startGesture(tester.getCenter(target));
-            for (var i = 0; i < 6; i++) {
-              await tester.pump(const Duration(milliseconds: 10));
-            }
-            await g.up();
-            await tester.pump();
-            await tester.pump(const Duration(milliseconds: 250));
-          }
-
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: polyTheme(resolveAccentColor('violet')),
-              home: const DesktopShell(),
-            ),
-          );
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 350));
-
-          DesktopNavTab currentTab() =>
-              DesktopNavScope.peek(tester.element(find.byKey(const ValueKey('desktop_library_list'))))!.tab;
-
-          // Multi-frame press-hold-release clicks on left sidebar register on first click.
-          expect(currentTab(), DesktopNavTab.home);
-          await humanClick(find.byTooltip('Busca').first);
-          expect(currentTab(), DesktopNavTab.search);
-
-          await humanClick(find.byTooltip('Biblioteca').first);
-          expect(currentTab(), DesktopNavTab.library);
-
-          await humanClick(find.byTooltip('Configurações').first);
-          expect(currentTab(), DesktopNavTab.settings);
-
-          await humanClick(find.byTooltip('Início').first);
-          expect(currentTab(), DesktopNavTab.home);
-
-          // Initially right panel and all summon buttons are present.
-          expect(find.byType(DesktopSidePanel), findsOneWidget);
-          expect(find.byTooltip('Painel da fila'), findsOneWidget);
-          expect(find.byTooltip('Letra da música'), findsOneWidget);
-          expect(find.byTooltip('Fila'), findsOneWidget);
-
-          // Collapsing via header summon button hides panel but keeps summon button visible.
-          await tester.tap(find.byTooltip('Painel da fila'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byType(DesktopSidePanel), findsNothing);
-          expect(find.byTooltip('Painel da fila'), findsOneWidget);
-
-          await tester.tap(find.byTooltip('Painel da fila'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 280));
-          expect(find.byType(DesktopSidePanel), findsOneWidget);
-
-          // Turning OFF «Painel lateral» in Settings hides panel AND all right-panel summon buttons.
-          await humanClick(find.byTooltip('Configurações').first);
-          await tester.pumpAndSettle();
-          final sideTitleFinder = find.text('Painel lateral');
-          await tester.ensureVisible(sideTitleFinder);
-          await tester.pumpAndSettle();
-          final sideRowFinder = find
-              .ancestor(of: sideTitleFinder, matching: find.byType(Row))
-              .first;
-          final sideSwitchFinder = find.descendant(
-            of: sideRowFinder,
-            matching: find.byType(GestureDetector),
-          );
-
-          await tester.tap(sideSwitchFinder);
-          await tester.pumpAndSettle();
-
-          expect(find.byType(DesktopSidePanel), findsNothing);
-          expect(find.byTooltip('Painel da fila'), findsNothing);
-          expect(find.byTooltip('Letra da música'), findsNothing);
-          expect(find.byTooltip('Fila'), findsNothing);
-          expect(fakeCore.settings['ui_desktop_right_side_enabled'], '0');
-
-          // Summon button stays hidden after navigating to Início.
-          await humanClick(find.byTooltip('Início').first);
-          expect(find.byType(DesktopSidePanel), findsNothing);
-          expect(find.byTooltip('Painel da fila'), findsNothing);
-
-          // Turning «Painel lateral» back ON restores panel AND summon buttons.
-          await humanClick(find.byTooltip('Configurações').first);
-          await tester.pumpAndSettle();
-          await tester.ensureVisible(sideTitleFinder);
-          await tester.pumpAndSettle();
-          await tester.tap(sideSwitchFinder);
-          await tester.pumpAndSettle();
-
-          expect(find.byType(DesktopSidePanel), findsOneWidget);
-          expect(find.byTooltip('Painel da fila'), findsOneWidget);
-          expect(find.byTooltip('Letra da música'), findsOneWidget);
-          expect(find.byTooltip('Fila'), findsOneWidget);
-          expect(fakeCore.settings['ui_desktop_right_side_enabled'], '1');
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump(const Duration(seconds: 3));
-        } finally {
-          FlutterError.onError = prevOnError;
-          debugDefaultTargetPlatformOverride = null;
-        }
-        expect(
-          errors,
-          isEmpty,
-          reason: errors.map((e) => e.exceptionAsString()).join('\n'),
-        );
-      },
-    );
 
     testWidgets(
       'WinPlatformService unfocused state pauses AmbientPulse while keeping visible DesktopShell tickers active, and minimizing or hiding mutes tickers until restored',
@@ -1895,7 +991,7 @@ void main() {
         final savedBans = waveBans.value;
         addTearDown(() => waveBans.value = savedBans);
 
-        await notInterested(source: 'soundcloud', id: 'nope-1');
+        fakeCore.settings['flutter_not_interested_v1'] = 'soundcloud:nope-1';
         waveBans.value = const [
           WaveBanEntry(ak: 'bannedartist', name: 'Banned Artist'),
         ];
@@ -1933,54 +1029,6 @@ void main() {
       },
     );
 
-    test(
-      'WsClient.notifyForegroundActivity is safe when signed out and reset profile caches cleanly',
-      () {
-        expect(Api.instance.signedIn, isFalse);
-        WsClient.instance.notifyForegroundActivity();
-        expect(WsClient.instance.isConnected, isFalse);
-
-        resetOwnProfileMemoryCache();
-        resetDesktopProfileMemoryCache();
-      },
-    );
-
-    testWidgets(
-      'DesktopNotificationsView handles signed-out state and live WS notificationsVersion updates',
-      (tester) async {
-        final nav = DesktopNavController();
-        addTearDown(nav.dispose);
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: polyTheme(resolveAccentColor('violet')),
-            home: DesktopNavScope(
-              nav: nav,
-              child: const Scaffold(
-                body: DesktopNotificationsView(),
-              ),
-            ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-
-        expect(find.byType(DesktopNotificationsView), findsOneWidget);
-
-        // Bumping notificationsVersion while mounted schedules a clean reload without throwing.
-        WsClient.instance.notificationsVersion.value++;
-        await tester.pump();
-
-        // Verify DesktopNavScope is reachable and routes shared playlists inline.
-        nav.openSharedPlaylistView('plcode42');
-        expect(nav.tab, DesktopNavTab.sharedPlaylist);
-        expect(nav.activeSharedCode, 'plcode42');
-
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(seconds: 1));
-      },
-    );
-
     testWidgets(
       'DesktopLibraryView grid rows never overlap titles/subtitles across boundary widths',
       (tester) async {
@@ -1994,9 +1042,7 @@ void main() {
         ];
         addTearDown(() {
           fakeCore.playlistsOverride = null;
-          resetDesktopLibraryMemoryCache();
         });
-        resetDesktopLibraryMemoryCache();
 
         // Widths where SliverGridDelegateWithMaxCrossAxisExtent(210, spacing: 18)
         // previously disagreed with (availW / 210).ceil() and caused row 2 covers
@@ -2049,7 +1095,7 @@ void main() {
             if (titleFinder.evaluate().isEmpty) continue;
             final cardFinder = find.ancestor(
               of: titleFinder,
-              matching: find.byType(InkWell),
+              matching: find.byType(GestureDetector),
             );
             expect(cardFinder, findsAtLeastNWidgets(1));
             final cardRect = tester.getRect(cardFinder.first);

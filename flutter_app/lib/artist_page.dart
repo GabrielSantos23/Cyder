@@ -1,9 +1,7 @@
 // Perfil do artista (SoundCloud / YouTube Music) and the track menu sheet.
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 import 'album_page.dart' show openCatalogAlbum;
-import 'api.dart';
 import 'art.dart';
 import 'client_album_resolver.dart' show ArtistAlbumSummary, fetchArtistAlbums;
 import 'confirm_dialog.dart';
@@ -11,6 +9,7 @@ import 'desktop/desktop_theme_tokens.dart' show DesktopNavScope;
 import 'flow_surface.dart'
     show FlowPlasmaTarget, FlowSurfaceCanvas, FlowSurfaceMode;
 import 'i18n.dart';
+import 'local_profile.dart' show toggleArtistFollow;
 import 'music_folder.dart';
 import 'offline_manager.dart';
 import 'package:flutter/material.dart';
@@ -24,7 +23,7 @@ import 'player_extras.dart' show PillSwitch;
 import 'search_source_preset.dart'
     show
         artistSearchOrderForSource,
-        loadArtistWithServerFallback,
+        loadArtist,
         normalizeArtistSource;
 import 'search_source_wheel.dart'
     show SearchSourceOption, SearchSourceWheelPicker;
@@ -34,9 +33,7 @@ import 'selection.dart';
 import 'smart_wave.dart' show banWaveArtist, matchesArtistName, smartWave;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart';
-import 'sync.dart' show syncVersion, toggleArtistFollowWithServer;
 import 'theme.dart' show isFlowSurfacePreset;
-import 'together.dart' show Together;
 import 'track_source_switch.dart' show showTrackSourceSwitchSheet;
 
 void openArtist(BuildContext context, Track t) {
@@ -140,7 +137,6 @@ class _ArtistPageState extends State<ArtistPage> {
   @override
   void initState() {
     super.initState();
-    syncVersion.addListener(_onRemoteSync);
     unawaited(_loadAlbums(widget.name));
   }
 
@@ -155,24 +151,16 @@ class _ArtistPageState extends State<ArtistPage> {
 
   @override
   void dispose() {
-    syncVersion.removeListener(_onRemoteSync);
     super.dispose();
   }
 
-  void _onRemoteSync() {
-    if (!mounted) return;
-    setState(() => following = _isFollowing(source));
-  }
-
   Future<bool> _isFollowing(String src) async {
-    if (!Api.instance.signedIn) return false;
     final l = await followed();
     final target = widget.name.trim().toLowerCase();
     return l.any((a) => a.name.trim().toLowerCase() == target);
   }
 
   Future<void> _toggleFollow(String? avatar) async {
-    if (!Api.instance.signedIn) return;
     final bool cur;
     try {
       cur = await _isFollowing(source);
@@ -184,7 +172,7 @@ class _ArtistPageState extends State<ArtistPage> {
       following = Future.value(!cur);
     });
     try {
-      await toggleArtistFollowWithServer(
+      await toggleArtistFollow(
         source: source,
         name: widget.name,
         avatar: avatar,
@@ -199,7 +187,7 @@ class _ArtistPageState extends State<ArtistPage> {
     }
   }
 
-  Future<Artist> _load() => loadArtistWithServerFallback(
+  Future<Artist> _load() => loadArtist(
         source: source,
         name: widget.name,
         seedId: source == widget.seedSource ? widget.seedId : null,
@@ -312,8 +300,7 @@ class _ArtistPageState extends State<ArtistPage> {
                               ),
                             ],
                             const SizedBox(height: 14),
-                            if (Api.instance.signedIn)
-                              Padding(
+                            Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: FutureBuilder<bool>(
                                   future: following,
@@ -842,8 +829,7 @@ class _ArtistPageState extends State<ArtistPage> {
                                       ),
                                     ),
                                   ),
-                                  if (Api.instance.signedIn)
-                                    FutureBuilder<bool>(
+                                  FutureBuilder<bool>(
                                       future: following,
                                       builder: (context, fSnap) {
                                         final on = fSnap.data ?? false;
@@ -1141,7 +1127,7 @@ Future<(Artist, String)?> findArtist(String query, String source) async {
   final order = artistSearchOrderForSource(source);
   for (final src in order) {
     try {
-      final a = await loadArtistWithServerFallback(
+      final a = await loadArtist(
         source: src,
         name: query,
         seedId: null,
@@ -1160,34 +1146,9 @@ String? sourceLink(Track t) {
   return null;
 }
 
-/// Share link: opens Waveform on this track (Android App Link); without the app
-/// the page offers to install it or listen on the original service.
-/// `https://music.polyhrome.online/t/<source>/<base64url id>?t=<title>&a=<artist>&i=<art>`
-String? trackLink(Track t) {
-  if (sourceLink(t) == null) return null; // files imported from the phone
-  final id = base64Url.encode(utf8.encode(t.id)).replaceAll('=', '');
-  return Uri.https('music.polyhrome.online', '/t/${t.source}/$id', {
-    't': t.title,
-    if (t.artist.isNotEmpty) 'a': t.artist,
-    if (t.artwork != null) 'i': t.artwork!,
-  }).toString();
-}
-
-/// The short link from the server (music.polyhrome.online/s/<code>); the long one
-/// when the server can't be reached.
-Future<String?> shareLink(Track t) async {
-  final long = trackLink(t);
-  if (long == null) return null;
-  try {
-    return await Api.instance.shortLink(t.source, t.id, t.title, t.artist, t.artwork);
-  } catch (_) {
-    return long;
-  }
-}
-
 /// System share sheet (Telegram etc.) with "Artist — Title" and the link.
 Future<void> shareTrack(Track t) async {
-  final link = await shareLink(t);
+  final link = sourceLink(t);
   if (link == null) return;
   final name = [t.artist, t.title].where((s) => s.trim().isNotEmpty).join(' — ');
   await SharePlus.instance.share(ShareParams(text: '$name\n$link'));
@@ -1293,7 +1254,6 @@ void showTrackMenu(
     builder: (ctx) {
       final cs = Theme.of(ctx).colorScheme;
       final compact = MediaQuery.sizeOf(ctx).width < 360;
-      final inRoom = Together.instance.active;
       return SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.82),
@@ -1351,7 +1311,7 @@ void showTrackMenu(
                 tileColor: Colors.transparent,
                 leading: const Icon(Icons.queue_play_next_rounded),
                 title: Text(
-                  inRoom ? tr('Depois da próxima na sala') : tr('Tocar em seguida'),
+                  tr('Tocar em seguida'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1359,19 +1319,8 @@ void showTrackMenu(
                   Navigator.pop(ctx);
                   final m = ScaffoldMessenger.of(context);
                   try {
-                    if (inRoom) {
-                      await audio.addToQueue([t], afterNextInRoom: true);
-                      m.showSnackBar(SnackBar(
-                        content: Text(
-                          t.source == 'local'
-                              ? tr('Arquivos do dispositivo não podem ser adicionados à sala')
-                              : tr('Depois da próxima na sala: «{t}»').replaceAll('{t}', t.title),
-                        ),
-                      ));
-                    } else {
-                      await audio.playNext([t]);
+                    await audio.playNext([t]);
                       m.showSnackBar(SnackBar(content: Text(tr('Toca em seguida: «{t}»').replaceAll('{t}', t.title))));
-                    }
                   } catch (_) {
                     m.showSnackBar(SnackBar(content: Text(tr('Não deu certo'))));
                   }
@@ -1388,9 +1337,7 @@ void showTrackMenu(
                     await audio.addToQueue([t]);
                     m.showSnackBar(SnackBar(
                       content: Text(
-                        inRoom && t.source == 'local'
-                            ? tr('Arquivos do dispositivo não podem ser adicionados à sala')
-                            : tr('Adicionado à fila: «{t}»').replaceAll('{t}', t.title),
+                        tr('Adicionado à fila: «{t}»').replaceAll('{t}', t.title),
                       ),
                     ));
                   } catch (_) {
@@ -1421,7 +1368,7 @@ void showTrackMenu(
                     onRemove();
                   },
                 ),
-              if (trackLink(t) != null) ...[
+              if (sourceLink(t) != null) ...[
                 ListTile(tileColor: Colors.transparent, leading: const Icon(Icons.share_rounded), title: Text(tr('Compartilhar'), maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () {
                   Navigator.pop(ctx);
                   shareTrack(t);
@@ -1429,18 +1376,15 @@ void showTrackMenu(
                 ListTile(tileColor: Colors.transparent, leading: const Icon(Icons.link_rounded), title: Text(tr('Copiar link'), maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () {
                   Navigator.pop(ctx);
                   final m = ScaffoldMessenger.of(context);
-                  shareLink(t).then((link) {
-                    if (link == null) return;
-                    Clipboard.setData(ClipboardData(text: link));
-                    m.showSnackBar(SnackBar(content: Text(tr('Link copiado'))));
-                  });
+                  Clipboard.setData(ClipboardData(text: sourceLink(t)!));
+                  m.showSnackBar(SnackBar(content: Text(tr('Link copiado'))));
                 }),
               ],
               ListTile(tileColor: Colors.transparent, leading: const Icon(Icons.radio_rounded), title: Text(tr('Rádio da faixa'), maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () async {
                 Navigator.pop(ctx);
                 Future<List<Track>> moreSeeded() async {
                   try {
-                    final next = Api.instance.signedIn ? await smartWave(seed: t) : const <Track>[];
+                    final next = await smartWave(seed: t);
                     final base = next.isNotEmpty ? next : await related(source: t.source, id: t.id);
                     return base.where((x) => x.source != t.source || x.id != t.id).toList();
                   } catch (_) {
@@ -1449,7 +1393,7 @@ void showTrackMenu(
                 }
                 var l = const <Track>[];
                 try {
-                  final w = Api.instance.signedIn ? await smartWave(seed: t) : const <Track>[];
+                  final w = await smartWave(seed: t);
                   l = w.isNotEmpty
                       ? w.where((x) => x.source != t.source || x.id != t.id).toList()
                       : await related(source: t.source, id: t.id);
@@ -1552,8 +1496,7 @@ void showTrackMenu(
                   Navigator.pop(ctx);
                   openArtist(context, t);
                 }),
-                if (Api.instance.signedIn)
-                  ListTile(
+                ListTile(
                     tileColor: Colors.transparent,
                     leading: Icon(
                       Icons.person_off_rounded,
@@ -1728,36 +1671,21 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
   List<_TrackDropdownEntry> _buildEntries() {
     final t = widget.track;
     final ctx = widget.hostContext;
-    final inRoom = Together.instance.active;
     final out = <_TrackDropdownEntry>[
       _TrackDropdownEntry.item(
         icon: Icons.queue_play_next_rounded,
-        label: inRoom
-            ? tr('Depois da próxima na sala')
-            : tr('Tocar em seguida'),
+        label: tr('Tocar em seguida'),
         onTap: () async {
           widget.onDismiss();
           if (!ctx.mounted) return;
           final m = ScaffoldMessenger.of(ctx);
           try {
-            if (inRoom) {
-              await audio.addToQueue([t], afterNextInRoom: true);
-              m.showSnackBar(SnackBar(
-                content: Text(
-                  t.source == 'local'
-                      ? tr('Arquivos do dispositivo não podem ser adicionados à sala')
-                      : tr('Depois da próxima na sala: «{t}»')
-                          .replaceAll('{t}', t.title),
-                ),
-              ));
-            } else {
-              await audio.playNext([t]);
+            await audio.playNext([t]);
               m.showSnackBar(SnackBar(
                 content: Text(
                   tr('Toca em seguida: «{t}»').replaceAll('{t}', t.title),
                 ),
               ));
-            }
           } catch (_) {
             m.showSnackBar(SnackBar(content: Text(tr('Não deu certo'))));
           }
@@ -1774,9 +1702,7 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
             await audio.addToQueue([t]);
             m.showSnackBar(SnackBar(
               content: Text(
-                inRoom && t.source == 'local'
-                    ? tr('Arquivos do dispositivo não podem ser adicionados à sala')
-                    : tr('Adicionado à fila: «{t}»')
+                tr('Adicionado à fila: «{t}»')
                         .replaceAll('{t}', t.title),
               ),
             ));
@@ -1810,7 +1736,7 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
       ));
     }
 
-    if (trackLink(t) != null) {
+    if (sourceLink(t) != null) {
       out.add(const _TrackDropdownEntry.divider());
       out.add(_TrackDropdownEntry.item(
         icon: Icons.share_outlined,
@@ -1827,11 +1753,8 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
           widget.onDismiss();
           if (!ctx.mounted) return;
           final m = ScaffoldMessenger.of(ctx);
-          shareLink(t).then((link) {
-            if (link == null) return;
-            Clipboard.setData(ClipboardData(text: link));
-            m.showSnackBar(SnackBar(content: Text(tr('Link copiado'))));
-          });
+          Clipboard.setData(ClipboardData(text: sourceLink(t)!));
+          m.showSnackBar(SnackBar(content: Text(tr('Link copiado'))));
         },
       ));
     }
@@ -1844,9 +1767,7 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
         widget.onDismiss();
         Future<List<Track>> moreSeeded() async {
           try {
-            final next = Api.instance.signedIn
-                ? await smartWave(seed: t)
-                : const <Track>[];
+            final next = await smartWave(seed: t);
             final base =
                 next.isNotEmpty ? next : await related(source: t.source, id: t.id);
             return base.where((x) => x.source != t.source || x.id != t.id).toList();
@@ -1856,9 +1777,7 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
         }
         var l = const <Track>[];
         try {
-          final w = Api.instance.signedIn
-              ? await smartWave(seed: t)
-              : const <Track>[];
+          final w = await smartWave(seed: t);
           l = w.isNotEmpty
               ? w.where((x) => x.source != t.source || x.id != t.id).toList()
               : await related(source: t.source, id: t.id);
@@ -1963,8 +1882,7 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
           if (ctx.mounted) openArtist(ctx, t);
         },
       ));
-      if (Api.instance.signedIn) {
-        out.add(_TrackDropdownEntry.item(
+      out.add(_TrackDropdownEntry.item(
           icon: Icons.block_rounded,
           label: tr('Não sugerir este artista'),
           danger: true,
@@ -1998,7 +1916,6 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
             }
           },
         ));
-      }
     }
 
     return out;

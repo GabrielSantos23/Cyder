@@ -256,34 +256,6 @@ void main() {
   });
 
   group('Transfer pure helpers: Apple Music, double-paste, & deduplication', () {
-    test('shouldTryServerImportFallback and parseServerImportList support Apple Music', () {
-      expect(
-        shouldTryServerImportFallback(
-          'https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb',
-          Exception('network timeout'),
-        ),
-        isTrue,
-      );
-      expect(
-        shouldTryServerImportFallback(
-          'https://itunes.apple.com/us/album/after-hours/1499378108',
-          Exception('timeout'),
-        ),
-        isTrue,
-      );
-      final parsed = parseServerImportList({
-        'service': 'apple',
-        'name': 'After Hours',
-        'items': [
-          {'title': 'Blinding Lights', 'artist': 'The Weeknd', 'duration_sec': 200.0},
-          {'title': 'Save Your Tears', 'artist': 'The Weeknd', 'duration_sec': 215.6},
-        ],
-      });
-      expect(parsed.service, 'apple');
-      expect(parsed.name, 'After Hours');
-      expect(parsed.items.length, 2);
-      expect(parsed.items.first.title, 'Blinding Lights');
-    });
 
     test('sanitizeTransferInput collapses double-pasted concatenated, spaced, and multi-line URLs', () {
       const url = 'https://music.apple.com/us/playlist/todays-hits/pl.12345';

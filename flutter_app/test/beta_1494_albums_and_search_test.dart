@@ -11,7 +11,6 @@ import 'package:waveform/album_page.dart'
         debugAlbumFetcher,
         fetchTrackAlbum;
 import 'package:waveform/anim_settings.dart' show AnimationQuality, animQuality;
-import 'package:waveform/api.dart';
 import 'package:waveform/artist_page.dart' show ArtistPage;
 import 'package:waveform/audio.dart';
 import 'package:waveform/client_album_resolver.dart'
@@ -22,7 +21,6 @@ import 'package:waveform/client_album_resolver.dart'
         debugCatalogAlbumSummaryResolver,
         debugClientAlbumSearch,
         debugClientAlbumTrackBuilder,
-        debugCustomAlbumResolver,
         debugDisableClientAlbumDiskCache;
 import 'package:waveform/client_catalog_utils.dart' show tokenSafeSim;
 import 'package:waveform/desktop/desktop_search_and_detail_views.dart'
@@ -198,8 +196,6 @@ class _StubAudioHandler extends BaseAudioHandler
   @override
   int? sleepAfterTracks;
   @override
-  RoomLink? room;
-  @override
   Track? get current => null;
   @override
   PolyPlayerView get player => _player;
@@ -229,19 +225,16 @@ void main() {
     clearTrackAlbumCache();
     clearClientAlbumResolverState();
     debugAlbumFetcher = null;
-    debugCustomAlbumResolver = null;
     debugArtistAlbumsFetcher = null;
     debugCatalogAlbumSummaryResolver = null;
     debugClientAlbumSearch = null;
     debugClientAlbumTrackBuilder = null;
-    Api.instance.account.value = null;
     desktopUiZoom.value = 1.0;
   });
 
   tearDown(() {
     animQuality.value = prevAnim;
     debugAlbumFetcher = null;
-    debugCustomAlbumResolver = null;
     debugArtistAlbumsFetcher = null;
     debugCatalogAlbumSummaryResolver = null;
     debugClientAlbumSearch = null;
@@ -262,72 +255,6 @@ void main() {
     expect(tokenSafeSim('Linkin Park', 'Linkin Park'), equals(1.0));
   });
 
-  test('Custom curated album API takes priority over automated resolver',
-      () async {
-    const seed = Track(
-      source: 'soundcloud',
-      id: 'sc_face_liza',
-      title: 'Лиза',
-      artist: 'FACE',
-      artwork: 'https://cdn-images.dzcdn.net/images/cover/face/500x500.jpg',
-      durationSec: 165,
-      url: 'https://soundcloud.com/face/liza',
-    );
-
-    debugCustomAlbumResolver = (Track s) async => {
-          'id': 'custom_face_hatelove',
-          'source': 'custom',
-          'title': 'HATE LOVE',
-          'artist': 'FACE',
-          'year': 2017,
-          'kind': 'album',
-          'artwork': 'https://cdn-images.dzcdn.net/images/cover/face/500x500.jpg',
-          'seed_index': 0,
-          'tracks': [
-            {
-              'title': 'Лиза',
-              'artist': 'FACE',
-              'duration_sec': 165.0,
-              'source': 'soundcloud',
-              'id': 'sc_face_liza',
-            },
-            {
-              'title': 'Антидепрессант',
-              'artist': 'FACE',
-              'duration_sec': 120.0,
-              'source': 'soundcloud',
-              'id': 'sc_face_anti',
-            },
-          ],
-        };
-
-    debugClientAlbumTrackBuilder = ({
-      required String source,
-      required String id,
-      required String title,
-      required String artist,
-      String? artwork,
-    }) async =>
-        Track(
-          source: source,
-          id: id,
-          title: title,
-          artist: artist,
-          artwork: artwork,
-          durationSec: 150,
-          url: 'https://soundcloud.com/$id',
-        );
-
-    final resolved = await fetchTrackAlbum(seed, forceRefresh: true);
-    expect(resolved, isNotNull);
-    expect(resolved!.title, 'HATE LOVE');
-    expect(resolved.artist, 'FACE');
-    expect(resolved.source, 'custom');
-    expect(resolved.tracks.length, 2);
-    expect(resolved.tracks[0].title, 'Лиза');
-    expect(resolved.tracks[1].title, 'Антидепрессант');
-  });
-
   testWidgets('DesktopShell search bar expands full-width beyond old 560px cap',
       (tester) async {
     _installDesktopChannelMock();
@@ -345,6 +272,8 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 350));
 
+      await tester.tap(find.byTooltip('Busca').first);
+      await tester.pump(const Duration(milliseconds: 400));
       final searchPill = find.byKey(const ValueKey('top_search_visible'));
       expect(searchPill, findsOneWidget);
       final size = tester.getSize(searchPill);
@@ -373,7 +302,6 @@ void main() {
             artist: 'FACE',
             year: 2017,
             kind: 'album',
-            custom: true,
           ),
           ArtistAlbumSummary(
             id: 'deezer:999',
@@ -476,7 +404,6 @@ void main() {
             artist: 'FACE',
             year: 2017,
             kind: 'album',
-            custom: true,
           ),
         ];
 

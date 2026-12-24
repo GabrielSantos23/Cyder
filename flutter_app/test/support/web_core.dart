@@ -1,17 +1,6 @@
-// Web / PWA implementation of [RustLibApi] (activated via `RustLib.initMock` on `kIsWeb`).
-//
-// In a browser, `poly_core` cannot open a local `127.0.0.1` TCP proxy, run native
-// SQLite, or send cross-origin requests with custom `User-Agent` headers to
-// YouTube / SoundCloud / Bandcamp. Instead, this implementation talks to
-// `/api/music/*` on `music.polyhrome.online` and keeps the local library state
-// (favorites, playlists, stats, history, settings) in browser storage using the
-// exact same wire formats as `poly_core` so `sync.dart` works unchanged.
-import 'dart:convert';
+// The Rust core for tests: the library lives in memory with the same formats as `poly_core`,
+// and everything that needs the internet fails.
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
-
-import 'package:waveform/api.dart';
 import 'package:waveform/art.dart' show sanitizeRemoteArtUrl;
 import 'package:waveform/lyric_hit.dart' show LyricsData, alignLyrics;
 import 'package:waveform/src/rust/api/core.dart';
@@ -24,8 +13,6 @@ class WebRustCore extends RustLibApi {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
-  static const _store = FlutterSecureStorage();
-  static const _prefix = 'poly_web_setting_';
   static const _favKey = 'favorites_v1';
   static const _favOrderKey = 'fav_order_v1';
   static const _playlistsKey = 'flutter_playlists_v1';
@@ -49,35 +36,12 @@ class WebRustCore extends RustLibApi {
     _knownTrackIds[_metaKey(title, artist)] = (source, id);
   }
 
-  Future<String?> _get(String key) async {
-    if (_mem.containsKey(key)) return _mem[key];
-    try {
-      final v = await _store.read(key: '$_prefix$key');
-      if (v != null) _mem[key] = v;
-      return v;
-    } catch (_) {
-      return _mem[key];
-    }
-  }
+  Future<String?> _get(String key) async => _mem[key];
 
-  Future<void> _set(String key, String value) async {
-    _mem[key] = value;
-    try {
-      await _store.write(key: '$_prefix$key', value: value);
-    } catch (_) {}
-  }
+  Future<void> _set(String key, String value) async => _mem[key] = value;
 
-  String _streamUrl(String source, String id, String title, String artist, double durationSec) {
-    final ticket = Api.instance.streamTicket ?? '';
-    return Uri.parse('$apiBase/api/music/stream').replace(queryParameters: {
-      'source': source,
-      'id': id,
-      if (ticket.isNotEmpty) 't': ticket,
-      if (title.isNotEmpty) 'title': title,
-      if (artist.isNotEmpty) 'artist': artist,
-      if (durationSec > 0) 'dur': durationSec.toString(),
-    }).toString();
-  }
+  String _streamUrl(String source, String id, String title, String artist, double durationSec) =>
+      'http://127.0.0.1/$source/$id';
 
   Track _trackFromJson(Map<String, dynamic> j) {
     final source = (j['source'] as String?) ?? 'soundcloud';
@@ -123,16 +87,8 @@ class WebRustCore extends RustLibApi {
     );
   }
 
-  Future<Map<String, dynamic>> _apiGet(String path, [Map<String, String>? params]) async {
-    final uri = Uri.parse('$apiBase$path').replace(queryParameters: params);
-    final res = await http
-        .get(uri, headers: Api.instance.authHeaders)
-        .timeout(const Duration(seconds: 20));
-    if (res.statusCode >= 400) {
-      throw Exception('HTTP ${res.statusCode}');
-    }
-    return jsonDecode(res.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> _apiGet(String path, [Map<String, String>? params]) =>
+      Future.error(Exception('sem rede'));
 
   List<PlaylistInfo> _parsePlaylists(String raw) {
     final out = <PlaylistInfo>[];
@@ -164,14 +120,6 @@ class WebRustCore extends RustLibApi {
   @override
   Future<void> crateApiSimpleInitApp() async {}
 
-  // No APK updates on the web.
-  @override
-  Future<void> crateApiUpdateApplyApkPatch({required String old, required String patch, required String out}) =>
-      Future.error(UnsupportedError('APK patches are Android-only'));
-
-  @override
-  String crateApiSimpleGreet({required String name}) => 'Hello, $name!';
-
   @override
   Future<int> crateApiCoreStart() async => 0;
 
@@ -192,7 +140,6 @@ class WebRustCore extends RustLibApi {
     required String query,
     required String source,
   }) async {
-    await Api.instance.ensureStreamTicket();
     final r = await _apiGet('/api/music/search', {'q': query, 'source': source});
     final list = [
       for (final item in (r['tracks'] as List? ?? const []))
@@ -210,7 +157,6 @@ class WebRustCore extends RustLibApi {
 
   @override
   Future<List<Track>> crateApiCoreTrending() async {
-    await Api.instance.ensureStreamTicket();
     final r = await _apiGet('/api/music/trending');
     return [
       for (final item in (r['tracks'] as List? ?? const []))
@@ -223,7 +169,6 @@ class WebRustCore extends RustLibApi {
 
   @override
   Future<List<Track>> crateApiLibraryMyWave() async {
-    await Api.instance.ensureStreamTicket();
     final r = await _apiGet('/api/music/wave');
     return [
       for (final item in (r['tracks'] as List? ?? const []))
@@ -236,7 +181,6 @@ class WebRustCore extends RustLibApi {
     required String source,
     required String id,
   }) async {
-    await Api.instance.ensureStreamTicket();
     final r = await _apiGet('/api/music/related', {'source': source, 'id': id});
     return [
       for (final item in (r['tracks'] as List? ?? const []))
@@ -250,7 +194,6 @@ class WebRustCore extends RustLibApi {
     required String name,
     String? seedId,
   }) async {
-    await Api.instance.ensureStreamTicket();
     final r = await _apiGet('/api/music/artist', {
       'source': source,
       'name': name,
@@ -447,7 +390,6 @@ class WebRustCore extends RustLibApi {
     final safeArt = sanitizeRemoteArtUrl(artwork);
     final cleanTitle = _clipMeta(title);
     final cleanArtist = _clipMeta(artist);
-    await Api.instance.ensureStreamTicket();
     return Track(
       source: source,
       id: id,
@@ -462,7 +404,6 @@ class WebRustCore extends RustLibApi {
   // ── Favorites
 
   Future<List<Track>> _loadRawFavorites() async {
-    await Api.instance.ensureStreamTicket();
     final raw = await _get(_favKey) ?? '';
     return [
       for (final line in raw.split('\n'))
@@ -550,7 +491,6 @@ class WebRustCore extends RustLibApi {
 
   @override
   Future<List<PlaylistInfo>> crateApiLibraryPlaylists() async {
-    await Api.instance.ensureStreamTicket();
     return _parsePlaylists(await _get(_playlistsKey) ?? '');
   }
 
@@ -568,6 +508,16 @@ class WebRustCore extends RustLibApi {
     list.add(p);
     await _savePlaylists(list);
     return p;
+  }
+
+  @override
+  Future<bool> crateApiLibraryRenamePlaylist({required String id, required String name}) async {
+    final list = await crateApiLibraryPlaylists();
+    final i = list.indexWhere((p) => p.id == id);
+    if (i < 0) return false;
+    list[i] = PlaylistInfo(id: id, name: name.trim(), tracks: list[i].tracks);
+    await _set(_playlistsKey, _playlistsRaw(list));
+    return true;
   }
 
   @override
@@ -794,95 +744,6 @@ class WebRustCore extends RustLibApi {
     list.removeWhere((a) => a.source == source && a.name == name);
     await _saveFollowed(list);
     return list.length != before;
-  }
-
-  // ── Sync Export / Import / Merge
-
-  @override
-  Future<String> crateApiLibrarySyncExport({required String key}) async =>
-      switch (key) {
-        'favorites' => await _get(_favKey) ?? '',
-        'playlists' => await _get(_playlistsKey) ?? '',
-        'stats' => await _get(_statsKey) ?? '',
-        'history' => await _get(_historyKey) ?? '',
-        'nope' => await _get(_nopeKey) ?? '',
-        'followed' => await _get(_followedKey) ?? '',
-        'banner' => await _get(_bannerKey) ?? '',
-        _ => '',
-      };
-
-  @override
-  Future<void> crateApiLibrarySyncImport({
-    required String key,
-    required String value,
-  }) async {
-    switch (key) {
-      case 'favorites':
-        await _set(_favKey, value);
-      case 'playlists':
-        await _set(_playlistsKey, value);
-      case 'stats':
-        await _set(_statsKey, value);
-      case 'history':
-        await _set(_historyKey, value);
-      case 'nope':
-        await _set(_nopeKey, value);
-      case 'followed':
-        await _set(_followedKey, value);
-      case 'banner':
-        await _set(_bannerKey, value);
-    }
-  }
-
-  @override
-  Future<String> crateApiLibrarySyncMerge({
-    required String key,
-    required String local,
-    required String remote,
-  }) async {
-    switch (key) {
-      case 'favorites':
-      case 'nope':
-      case 'followed':
-        final seen = <String>{};
-        final out = <String>[];
-        for (final l in [...remote.split('\n'), ...local.split('\n')]) {
-          if (l.trim().isEmpty) continue;
-          final id = switch (key) {
-            'favorites' => l.split('\x1f').take(2).join(':'),
-            'followed' => l.split('\x1f').take(2).join('\x1f'),
-            _ => l,
-          };
-          if (seen.add(id)) out.add(l);
-        }
-        return out.join('\n');
-      case 'playlists':
-        final out = _parsePlaylists(remote);
-        for (final p in _parsePlaylists(local)) {
-          final idx = out.indexWhere((o) => o.id == p.id);
-          if (idx < 0) {
-            out.add(p);
-          } else {
-            final merged = List<Track>.of(out[idx].tracks);
-            for (final t in p.tracks) {
-              if (!merged.any((x) => x.source == t.source && x.id == t.id)) {
-                merged.add(t);
-              }
-            }
-            out[idx] = PlaylistInfo(id: out[idx].id, name: out[idx].name, tracks: merged);
-          }
-        }
-        return _playlistsRaw(out);
-      case 'history':
-        final out = <String>[];
-        for (final q in [...local.split('\n'), ...remote.split('\n')]) {
-          if (q.trim().isEmpty) continue;
-          if (!out.any((x) => x.toLowerCase() == q.toLowerCase())) out.add(q);
-        }
-        return out.take(15).join('\n');
-      default:
-        return remote;
-    }
   }
 
   // ── Downloads / Cache / Local files (no-ops on Web)

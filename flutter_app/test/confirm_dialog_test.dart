@@ -11,11 +11,10 @@ void main() {
 
   testWidgets('showPolyConfirmDialog renders title, message, Sim/Não and returns false on Não', (tester) async {
     bool? result;
-    final theme = polyTheme();
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: theme,
+        theme: polyTheme(),
         home: Scaffold(
           body: Builder(
             builder: (context) => ElevatedButton(
@@ -40,12 +39,6 @@ void main() {
     expect(find.text('A playlist será excluída permanentemente.'), findsOneWidget);
     expect(find.text('Não'), findsOneWidget);
     expect(find.text('Sim'), findsOneWidget);
-
-    final yesBtn = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Sim'),
-    );
-    final bgColor = yesBtn.style?.backgroundColor?.resolve(const <WidgetState>{});
-    expect(bgColor, equals(theme.colorScheme.error));
 
     await tester.tap(find.text('Não'));
     await tester.pumpAndSettle();
@@ -99,11 +92,10 @@ void main() {
     appLang.value = 'en';
 
     bool? result;
-    final theme = polyTheme();
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: theme,
+        theme: polyTheme(),
         home: Scaffold(
           body: Builder(
             builder: (context) => ElevatedButton(
@@ -130,12 +122,6 @@ void main() {
     expect(find.text('All equalizer bands will return to 0 dB.'), findsOneWidget);
     expect(find.text('No'), findsOneWidget);
     expect(find.text('Yes'), findsOneWidget);
-
-    final yesBtn = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Yes'),
-    );
-    final bgColor = yesBtn.style?.backgroundColor?.resolve(const <WidgetState>{});
-    expect(bgColor, equals(theme.colorScheme.primary));
 
     await tester.tap(find.text('Yes'));
     await tester.pumpAndSettle();

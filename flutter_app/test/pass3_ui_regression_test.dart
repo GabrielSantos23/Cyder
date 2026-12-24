@@ -6,13 +6,9 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode, ProcessingState;
-import 'package:waveform/api.dart' show Account, Api;
 import 'package:waveform/app_gradient.dart' show AppGradient, appGradient;
 import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView;
-import 'package:waveform/avatar.dart' show AccountAvatar;
 import 'package:waveform/desktop/desktop_home_view.dart' show DesktopHomeView;
-import 'package:waveform/desktop/desktop_library_view.dart'
-    show renameDesktopPlaylistSafely;
 import 'package:waveform/desktop/desktop_player_bar.dart' show DesktopPlayerBar;
 import 'package:waveform/desktop/desktop_search_and_detail_views.dart'
     show DesktopArtistView;
@@ -305,30 +301,6 @@ void main() {
   });
 
   group('Pass-3 UI Regression Suite (#649)', () {
-    test('C2: renameDesktopPlaylistSafely preserves local tracks across all playlists', () async {
-      final localA = _track('local', 'C:\\Music\\track_a.mp3', 'Local A');
-      final remoteA = _track('youtube', 'yt_1', 'Remote A');
-      final localB = _track('local', 'C:\\Music\\track_b.flac', 'Local B');
-
-      mockCore.mockPlaylists = [
-        PlaylistInfo(id: 'pl_1', name: 'Old Mix', tracks: [localA, remoteA]),
-        PlaylistInfo(id: 'pl_2', name: 'Other', tracks: [localB]),
-      ];
-
-      final ok = await renameDesktopPlaylistSafely('pl_1', 'Renamed Mix');
-      expect(ok, isTrue);
-
-      final pl1 = mockCore.mockPlaylists.firstWhere((p) => p.id == 'pl_1');
-      final pl2 = mockCore.mockPlaylists.firstWhere((p) => p.id == 'pl_2');
-      expect(pl1.name, 'Renamed Mix');
-      expect(pl1.tracks.map((t) => '${t.source}:${t.id}').toList(), [
-        'local:C:\\Music\\track_a.mp3',
-        'youtube:yt_1',
-      ]);
-      expect(pl2.tracks.map((t) => '${t.source}:${t.id}').toList(), [
-        'local:C:\\Music\\track_b.flac',
-      ]);
-    });
 
     test('H21: normalizeDesktopStreamKbps maps legacy 128 -> 160 and aligns to 0/160/64', () {
       expect(normalizeDesktopStreamKbps('128'), '160');
@@ -378,26 +350,6 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 500));
-    });
-
-    testWidgets('L4: AccountAvatar handles empty/whitespace displayName without StateError', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Row(
-              children: [
-                AccountAvatar(account: Account({'id': 1, 'display_name': ''})),
-                AccountAvatar(account: Account({'id': 2, 'display_name': '   '})),
-                const AccountAvatar(account: null),
-              ],
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('?'), findsNWidgets(3));
     });
 
     testWidgets('H28: Flow 1.5.59+ guards (barSurface #000000/#F4F3EE, no Lava mis-detect, no flame on Flow Home, no dual timers)', (tester) async {
@@ -580,7 +532,6 @@ void main() {
 
       expect(find.text('Track From B'), findsOneWidget);
       expect(find.text('Stale Track From A'), findsNothing);
-      expect(Api.instance.sessionGeneration, isA<int>());
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 300));

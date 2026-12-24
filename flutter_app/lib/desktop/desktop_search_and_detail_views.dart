@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import '../library_page.dart' show tracksWord;
+import '../local_profile.dart' show profileVersion, toggleArtistFollow;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 
 import '../album_page.dart'
@@ -12,7 +14,6 @@ import '../album_page.dart'
         fetchTrackAlbum,
         peekCachedCatalogAlbum,
         peekCachedTrackAlbum;
-import '../api.dart' show Api;
 import '../apple_artist_art.dart' show AppleArtistArt, appleArtistArt;
 import '../art.dart' show artImage, artProvider, sanitizeRemoteArtUrl;
 import '../artist_page.dart'
@@ -30,12 +31,9 @@ import '../search_source_preset.dart'
         activeSearchSource,
         customSearchPreset,
         ensureSearchSourcePrefsLoaded,
-        fetchArtistServerFallback,
         isSearchSourcePrefsLoaded,
-        kCustomSearchSourceId,
-        loadArtistWithServerFallback,
+        loadArtist,
         normalizeArtistSource,
-        normalizeSearchSourceId,
         searchWithSelectedSource,
         setActiveSearchSource,
         showCustomSearchPresetSheet;
@@ -50,15 +48,12 @@ import '../main.dart'
         resolveAmbientCoverGlow;
 import '../offline_manager.dart' show OfflineManager;
 import '../player_extras.dart' show favoritesVersion;
-import '../profile_page.dart' show profileVersion;
 import '../search_extras.dart' show LyricHitCard, SearchSpotlightCard;
 import '../settings_page.dart' show incognitoOn, tick;
-import '../shared_playlist_page.dart' show tracksWordShare;
 import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
-import '../social.dart' show parseProfileUser;
 import '../spotify_mode.dart' show spotifyActive, spotifySummary;
 import '../src/rust/api/core.dart'
-    show Artist, Track, trackFromLink;
+    show Artist, Track;
 import '../src/rust/api/library.dart'
     show
         addTracksToPlaylist,
@@ -71,8 +66,6 @@ import '../src/rust/api/library.dart'
         searchHistory;
 import '../src/rust/api/spotify.dart'
     show SpotifyItem, SpotifySearch, spotifySearch;
-import '../sync.dart' show scheduleSync, syncVersion, toggleArtistFollowWithServer;
-import '../ws_client.dart' show WsClient;
 import 'desktop_motion.dart' show DesktopCascadeItem;
 import 'desktop_theme_tokens.dart';
 import 'library_shelf.dart' show ShelfItem, noteRecent;
@@ -293,7 +286,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
 
   List<Track> _recentTracks = const [];
   List<String> _recentQueries = const [];
-  List<Map<String, dynamic>> _activeFriends = const [];
 
   Future<List<Track>>? _resultsFuture;
   Future<(Artist, String)?>? _artistFuture;
@@ -309,8 +301,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
 
     widget.nav.addListener(_onNavChanged);
     historyVersion.addListener(_loadIdleData);
-    syncVersion.addListener(_onRemoteSearchSync);
-    profileVersion.addListener(_onRemoteFriendsChanged);
     customSearchPreset.addListener(_onPresetChanged);
     activeSearchSource.addListener(_onActiveSourceChanged);
     _initTrackAudioAndFavs();
@@ -371,31 +361,10 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
   void dispose() {
     widget.nav.removeListener(_onNavChanged);
     historyVersion.removeListener(_loadIdleData);
-    syncVersion.removeListener(_onRemoteSearchSync);
-    profileVersion.removeListener(_onRemoteFriendsChanged);
     customSearchPreset.removeListener(_onPresetChanged);
     activeSearchSource.removeListener(_onActiveSourceChanged);
     _disposeTrackAudioAndFavs();
     super.dispose();
-  }
-
-  void _onRemoteSearchSync() {
-    if (!mounted) return;
-    unawaited(_reloadRecentQueries());
-  }
-
-  Future<void> _reloadRecentQueries() async {
-    try {
-      final queries = await searchHistory().catchError((_) => <String>[]);
-      if (mounted) {
-        setState(() => _recentQueries = queries);
-      }
-    } catch (_) {}
-  }
-
-  void _onRemoteFriendsChanged() {
-    if (!mounted || !Api.instance.signedIn || _isWidgetTest()) return;
-    unawaited(_loadFriends());
   }
 
   void _onNavChanged() {
@@ -439,47 +408,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
         });
       }
     } catch (_) {}
-
-    if (Api.instance.signedIn && !_isWidgetTest()) {
-      unawaited(_loadFriends());
-    }
-  }
-
-  Future<void> _loadFriends() async {
-    void applyFriends(Map<String, dynamic>? r) {
-      if (r == null || !mounted) return;
-      final list = (r['friends'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .where((f) {
-            final act = f['activity'];
-            final kind = act is Map ? act['kind'] as String? : null;
-            final hasTr =
-                (kind == 'listening' && act?['track'] != null) ||
-                f['current_track'] != null;
-            return hasTr || f['online'] == true || kind == 'online';
-          })
-          .toList();
-      list.sort((a, b) {
-        bool isListening(Map<String, dynamic> m) {
-          final act = m['activity'];
-          return (act is Map &&
-                  act['kind'] == 'listening' &&
-                  act['track'] != null) ||
-              m['current_track'] != null;
-        }
-
-        return (isListening(b) ? 1 : 0) - (isListening(a) ? 1 : 0);
-      });
-      setState(() => _activeFriends = list.take(12).toList());
-    }
-
-    try {
-      applyFriends(await Api.instance.cachedFriends());
-    } catch (_) {}
-    try {
-      applyFriends(await Api.instance.friends());
-    } catch (_) {}
   }
 
   void _onPresetChanged() {
@@ -504,19 +432,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
     }
   }
 
-  Future<(Artist, String)?> _findArtistWithFallback(String q, String src) async {
-    final local = await findArtist(q, src).catchError((_) => null);
-    if (local != null) return local;
-    final norm = normalizeSearchSourceId(src);
-    final wantsSpotify = norm == 'spotify' ||
-        (norm == kCustomSearchSourceId &&
-            customSearchPreset.value.sources.contains('spotify'));
-    if (wantsSpotify && Api.instance.signedIn) {
-      return fetchArtistServerFallback(q, source: 'spotify');
-    }
-    return null;
-  }
-
   void _runSearch(String q) {
     final words = q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
     final src = _source;
@@ -530,7 +445,7 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
     setState(() {
       _lastResultCount = null;
       _resultsFuture = fut;
-      _artistFuture = _findArtistWithFallback(q, src);
+      _artistFuture = findArtist(q, src);
       _spotifyFuture = spotifyActive.value ? spotifySearch(query: q) : null;
       _spotifyTab = _SpotifyTab.tracks;
       _lyricFuture =
@@ -539,7 +454,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
     if (!incognitoOn.value) {
       rememberSearch(query: q)
           .then((_) {
-            scheduleSync();
             return searchHistory();
           })
           .then((queries) {
@@ -564,7 +478,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
     tick();
     try {
       await forgetSearch(query: q);
-      scheduleSync();
       final next = await searchHistory().catchError((_) => <String>[]);
       if (mounted) setState(() => _recentQueries = next);
     } catch (_) {}
@@ -583,7 +496,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
       for (final q in _recentQueries.toList()) {
         await forgetSearch(query: q);
       }
-      scheduleSync();
       if (mounted) setState(() => _recentQueries = const []);
     } catch (_) {}
   }
@@ -708,8 +620,7 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
     ThemeData t,
     ColorScheme cs,
   ) {
-    final emptyAll = _activeFriends.isEmpty &&
-        _recentTracks.isEmpty &&
+    final emptyAll = _recentTracks.isEmpty &&
         _recentQueries.isEmpty;
 
     if (emptyAll) {
@@ -742,41 +653,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
     }
 
     return [
-      if (_activeFriends.isNotEmpty) ...[
-        DesktopCascadeItem(
-          index: 1,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                tr('Ouvindo agora'),
-                style: t.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 6),
-              SizedBox(
-                height: 102 + MediaQuery.textScalerOf(context).scale(24),
-                child: ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(3, 4, 3, 4),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _activeFriends.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 14),
-                  itemBuilder: (context, i) => _FriendListeningTile(
-                    friendJson: _activeFriends[i],
-                    onOpenProfile: (handle) {
-                      tick();
-                      widget.nav.openUserProfileView(handle);
-                    },
-                    onPlayTrack: (rawTr) => unawaited(_playFriendTrack(rawTr)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-            ],
-          ),
-        ),
-      ],
       if (_recentTracks.isNotEmpty) ...[
         DesktopCascadeItem(
           index: 2,
@@ -860,20 +736,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
           ),
         ),
     ];
-  }
-
-  Future<void> _playFriendTrack(Map<String, dynamic> rawTr) async {
-    tick();
-    try {
-      final t = await trackFromLink(
-        source: rawTr['source'] as String? ?? '',
-        id: rawTr['id'] as String? ?? '',
-        title: rawTr['title'] as String? ?? '',
-        artist: rawTr['artist'] as String? ?? '',
-        artwork: rawTr['artwork'] as String?,
-      );
-      _safeAudio()?.playList([t], 0);
-    } catch (_) {}
   }
 
   List<Widget> _buildResultsSlivers(
@@ -1115,176 +977,6 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
   }
 }
 
-class _FriendListeningTile extends StatelessWidget {
-  const _FriendListeningTile({
-    required this.friendJson,
-    required this.onOpenProfile,
-    required this.onPlayTrack,
-  });
-
-  final Map<String, dynamic> friendJson;
-  final void Function(String handle) onOpenProfile;
-  final void Function(Map<String, dynamic> rawTrack) onPlayTrack;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final user = parseProfileUser(friendJson);
-    final act = friendJson['activity'];
-    final Map<String, dynamic>? rawTr = (act is Map &&
-            act['kind'] == 'listening' &&
-            act['track'] is Map)
-        ? Map<String, dynamic>.from(act['track'] as Map)
-        : (friendJson['current_track'] is Map
-            ? Map<String, dynamic>.from(friendJson['current_track'] as Map)
-            : null);
-
-    final isListening = rawTr != null &&
-        ((rawTr['title'] as String?)?.trim().isNotEmpty ?? false);
-    final trArt = rawTr?['artwork'] as String?;
-    final sub = isListening
-        ? (rawTr['title'] as String? ?? '')
-        : tr('Online');
-
-    final canAv = _canLoadArtUrl(user.avatarUrl);
-    final canCov = _canLoadArtUrl(trArt);
-
-    return SizedBox(
-      width: 82,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Tooltip(
-                message: user.name,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: user.handle.isEmpty
-                      ? null
-                      : () => onOpenProfile(user.handle),
-                  child: Container(
-                    width: 58,
-                    height: 58,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: cs.primaryContainer,
-                    ),
-                    foregroundDecoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isListening
-                            ? cs.primary.withValues(alpha: 0.72)
-                            : Colors.white.withValues(alpha: 0.10),
-                        width: 2,
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: canAv
-                        ? Padding(
-                            padding: const EdgeInsets.all(1.5),
-                            child: ClipOval(
-                              child: SizedBox.expand(
-                                child: artImage(user.avatarUrl!, size: 58),
-                              ),
-                            ),
-                          )
-                        : Center(
-                            child: Text(
-                              user.name.isNotEmpty
-                                  ? user.name.characters.first.toUpperCase()
-                                  : '?',
-                              style: TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w800,
-                                color: cs.onPrimaryContainer,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-              ),
-              if (isListening && canCov)
-                Positioned(
-                  right: -2,
-                  bottom: -2,
-                  child: Tooltip(
-                    message:
-                        '${tr('Ouvir')}: ${rawTr['title'] ?? ''}',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => onPlayTrack(rawTr),
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          color: DesktopTokens.s1,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: SizedBox.expand(
-                            child: artImage(trArt!, size: 24),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                )
-              else
-                Positioned(
-                  right: 1,
-                  bottom: 1,
-                  child: Container(
-                    width: 13,
-                    height: 13,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isListening ? cs.primary : DesktopTokens.ok,
-                      border: Border.all(
-                        color: DesktopTokens.s1,
-                        width: 2,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          GestureDetector(
-            onTap: user.handle.isEmpty
-                ? null
-                : () => onOpenProfile(user.handle),
-            child: Text(
-              user.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: cs.onSurface,
-              ),
-            ),
-          ),
-          Text(
-            sub,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              color: isListening ? cs.primary : cs.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _RecentQueryRow extends StatefulWidget {
   const _RecentQueryRow({
     required this.query,
@@ -1436,8 +1128,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     super.initState();
     _source = _normalizeArtistSource(widget.source);
     _initTrackAudioAndFavs();
-    syncVersion.addListener(_onFollowsSyncChanged);
-    profileVersion.addListener(_onFollowsSyncChanged);
+    profileVersion.addListener(_refreshFollowState);
     unawaited(_loadArtist(allowFallback: true));
     unawaited(_loadAlbums(widget.artistName));
     unawaited(_loadApple(widget.artistName));
@@ -1474,8 +1165,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     _scrollCtrl.dispose();
     _albumsScrollCtrl.dispose();
     _tracksScrollCtrl.dispose();
-    syncVersion.removeListener(_onFollowsSyncChanged);
-    profileVersion.removeListener(_onFollowsSyncChanged);
+    profileVersion.removeListener(_refreshFollowState);
     _disposeTrackAudioAndFavs();
     super.dispose();
   }
@@ -1547,11 +1237,6 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     }).catchError((_) {});
   }
 
-  void _onFollowsSyncChanged() {
-    if (!mounted || !Api.instance.signedIn) return;
-    unawaited(_refreshFollowState());
-  }
-
   Future<void> _refreshFollowState() async {
     try {
       final list = await followed();
@@ -1579,7 +1264,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     Artist? info;
     String usedSrc = requestedSrc;
     try {
-      info = await loadArtistWithServerFallback(
+      info = await loadArtist(
         source: requestedSrc,
         name: name,
       );
@@ -1593,7 +1278,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
           return;
         }
         try {
-          final alt = await loadArtistWithServerFallback(
+          final alt = await loadArtist(
             source: altSrc,
             name: name,
           );
@@ -1611,8 +1296,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     }
 
     bool flw = false;
-    if (Api.instance.signedIn) {
-      try {
+    try {
         final list = await followed();
         if (!mounted || seq != _artistReqSeq || widget.artistName != name) {
           return;
@@ -1624,7 +1308,6 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
           return norm == primary || norm == fallback;
         });
       } catch (_) {}
-    }
 
     if (!mounted || seq != _artistReqSeq || widget.artistName != name) return;
     setState(() {
@@ -1644,7 +1327,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
   }
 
   Future<void> _toggleFollow() async {
-    if (!Api.instance.signedIn || (_loading && _artist == null)) return;
+    if ((_loading && _artist == null)) return;
     tick();
     final targetSeq = _artistReqSeq;
     final targetArtist = _artist?.name ?? widget.artistName;
@@ -1653,7 +1336,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     final want = !_followed;
     setState(() => _followed = want);
     try {
-      await toggleArtistFollowWithServer(
+      await toggleArtistFollow(
         source: targetSource,
         name: targetArtist,
         avatar: targetAvatar,
@@ -2006,7 +1689,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
                             _safeAudio()?.playList(tracks, 0, shuffle: false);
                           },
                   ),
-                  if (Api.instance.signedIn) ...[
+                  ...[
                     const SizedBox(width: 16),
                     _ArtistHeroButton(
                       tooltip: _followed ? tr('Seguindo') : tr('Seguir'),
@@ -2608,569 +2291,6 @@ class _DesktopArtistAlbumCardState extends State<DesktopArtistAlbumCard> {
 // DesktopSharedPlaylistView (`V.shared`)
 // ═══════════════════════════════════════════════════════════════════════════
 
-class DesktopSharedPlaylistView extends StatefulWidget {
-  const DesktopSharedPlaylistView({
-    super.key,
-    required this.nav,
-    required this.code,
-  });
-
-  final DesktopNavController nav;
-  final String code;
-
-  @override
-  State<DesktopSharedPlaylistView> createState() =>
-      _DesktopSharedPlaylistViewState();
-}
-
-class _DesktopSharedPlaylistViewState extends State<DesktopSharedPlaylistView>
-    with _TrackAudioFavoritesMixin<DesktopSharedPlaylistView> {
-  bool _loading = true;
-  bool _notFound = false;
-  String _name = '';
-  String _owner = '';
-  List<Track> _tracks = const [];
-  bool _saving = false;
-  String? _savedPlaylistId;
-  bool _liked = false;
-  int _likes = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    WsClient.instance.subscribeTopic('playlist:${widget.code}');
-    WsClient.instance.lastPlaylistLikeEvent.addListener(_onWsPlaylistLike);
-    _initTrackAudioAndFavs();
-    unawaited(_load());
-  }
-
-  @override
-  void didUpdateWidget(covariant DesktopSharedPlaylistView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.code != widget.code) {
-      WsClient.instance.unsubscribeTopic('playlist:${oldWidget.code}');
-      WsClient.instance.subscribeTopic('playlist:${widget.code}');
-      _savedPlaylistId = null;
-      _liked = false;
-      _likes = 0;
-      unawaited(_load());
-    }
-  }
-
-  @override
-  void dispose() {
-    WsClient.instance.lastPlaylistLikeEvent.removeListener(_onWsPlaylistLike);
-    WsClient.instance.unsubscribeTopic('playlist:${widget.code}');
-    _disposeTrackAudioAndFavs();
-    super.dispose();
-  }
-
-  void _onWsPlaylistLike() {
-    final ev = WsClient.instance.lastPlaylistLikeEvent.value;
-    if (!mounted || ev == null || ev['code'] != widget.code) return;
-    final likesN = (ev['likes'] as num?)?.toInt();
-    final likedBy = (ev['liked_by'] as num?)?.toInt();
-    final meId = Api.instance.account.value?.id;
-    setState(() {
-      if (likesN != null) _likes = likesN;
-      if (meId != null && likedBy == meId && ev['liked'] is bool) {
-        _liked = ev['liked'] == true;
-      }
-    });
-  }
-
-  Future<void> _load() async {
-    final code = widget.code;
-    setState(() {
-      _loading = true;
-      _notFound = false;
-    });
-    try {
-      final r = await Api.instance.sharedPlaylist(code);
-      final rawList = (r['tracks'] as List? ?? const []).whereType<Map>();
-      final built = await Future.wait([
-        for (final raw in rawList)
-          trackFromLink(
-            source: raw['source'] as String? ?? '',
-            id: raw['id'] as String? ?? '',
-            title: raw['title'] as String? ?? '',
-            artist: raw['artist'] as String? ?? '',
-            artwork: raw['artwork'] as String?,
-          ).then<Track?>((t) {
-            final dur = (raw['duration_sec'] as num?)?.toDouble() ??
-                (raw['duration'] as num?)?.toDouble() ??
-                0.0;
-            if (dur > 0 && t.durationSec <= 0) {
-              return Track(
-                source: t.source,
-                id: t.id,
-                title: t.title,
-                artist: t.artist,
-                artwork: t.artwork,
-                durationSec: dur,
-                url: t.url,
-              );
-            }
-            return t;
-          }, onError: (_) => null),
-      ]);
-      final tracks = <Track>[for (final t in built) ?t];
-      final name = (r['name'] as String? ?? '').trim();
-      final owner = (r['owner'] as String? ?? '').trim();
-
-      String? existingId;
-      if (tracks.isNotEmpty) {
-        try {
-          final sig = [for (final t in tracks) '${t.source}:${t.id}'].join('|');
-          for (final p in await playlists()) {
-            if (p.name.trim() == name && p.tracks.length == tracks.length) {
-              final pSig =
-                  [for (final t in p.tracks) '${t.source}:${t.id}'].join('|');
-              if (pSig == sig) {
-                existingId = p.id;
-                break;
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (!mounted || widget.code != code) return;
-      setState(() {
-        _name = name.isNotEmpty ? name : tr('Playlist');
-        _owner = owner;
-        _tracks = tracks;
-        _savedPlaylistId = existingId;
-        _loading = false;
-        _notFound = false;
-      });
-
-      if (Api.instance.signedIn && !_isWidgetTest()) {
-        Api.instance.playlistLikes(code).then((lr) {
-          if (!mounted || widget.code != code) return;
-          setState(() {
-            _liked = lr['liked'] == true;
-            _likes = math.max(0, (lr['likes'] as num?)?.toInt() ?? 0);
-          });
-        }).catchError((_) {});
-      }
-    } catch (_) {
-      if (!mounted || widget.code != code) return;
-      setState(() {
-        _loading = false;
-        _notFound = true;
-      });
-    }
-  }
-
-  Future<void> _savePlaylist() async {
-    if (_savedPlaylistId != null) {
-      tick();
-      widget.nav.openPlaylist(_savedPlaylistId!);
-      return;
-    }
-    if (_saving || _tracks.isEmpty) return;
-    tick();
-    setState(() => _saving = true);
-    final m = ScaffoldMessenger.of(context);
-    try {
-      final p = await createPlaylist(name: _name);
-      await addTracksToPlaylist(id: p.id, tracks: _tracks);
-      playlistsVersion.value++;
-      unawaited(
-        OfflineManager.instance.onTracksAddedToPlaylist(
-          _tracks,
-          playlistId: p.id,
-          playlistName: p.name,
-        ),
-      );
-      scheduleSync();
-      if (mounted) setState(() => _savedPlaylistId = p.id);
-      m.showSnackBar(
-        SnackBar(
-          content: Text(
-            tr('Playlist «{name}» salva na biblioteca')
-                .replaceAll('{name}', _name),
-          ),
-          action: SnackBarAction(
-            label: tr('Abrir'),
-            onPressed: () => widget.nav.openPlaylist(p.id),
-          ),
-        ),
-      );
-    } catch (_) {
-      m.showSnackBar(
-        SnackBar(content: Text(tr('Não foi possível salvar'))),
-      );
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _togglePlaylistLike() async {
-    if (!Api.instance.signedIn) return;
-    tick();
-    final was = _liked;
-    setState(() {
-      _liked = !was;
-      _likes = math.max(0, _likes + (was ? -1 : 1));
-    });
-    try {
-      final r = await Api.instance.togglePlaylistLike(widget.code);
-      if (mounted) {
-        setState(() {
-          _liked = r['liked'] == true;
-          _likes = math.max(0, (r['likes'] as num?)?.toInt() ?? _likes);
-        });
-      }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _liked = was;
-        _likes = math.max(0, _likes + (was ? 1 : -1));
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('Não deu certo — verifique a internet'))),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final cs = t.colorScheme;
-
-    if (_loading) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(22, 8, 22, DesktopTokens.pageEndPadding),
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: _DesktopBackPill(onTap: () {
-              tick();
-              widget.nav.goBack();
-            }),
-          ),
-          const Padding(
-            padding: EdgeInsets.all(64),
-            child: Center(child: PolyLiquidLoader()),
-          ),
-        ],
-      );
-    }
-
-    if (_notFound) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(22, 8, 22, DesktopTokens.pageEndPadding),
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: _DesktopBackPill(onTap: () {
-              tick();
-              widget.nav.goBack();
-            }),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 64),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.link_off_rounded, size: 46, color: cs.outline),
-                  const SizedBox(height: 12),
-                  Text(
-                    tr('Playlist não encontrada — talvez tenha sido excluída.'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: cs.onSurfaceVariant),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    final durStr = _formatTotalDuration(_tracks);
-    final metaLine = [
-      tracksWordShare(_tracks.length),
-      if (durStr.isNotEmpty) durStr,
-    ].join(' · ');
-    final firstArt = _tracks.isNotEmpty ? _tracks.first.artwork : null;
-    final canArt = _canLoadArtUrl(firstArt);
-    final kick = _owner.isNotEmpty
-        ? '${tr('Playlist')} · ${tr('de {name}').replaceAll('{name}', _owner)}'
-        : tr('Playlist');
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(22, 8, 22, DesktopTokens.pageEndPadding),
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: _DesktopBackPill(onTap: () {
-            tick();
-            widget.nav.goBack();
-          }),
-        ),
-        const SizedBox(height: 16),
-        LayoutBuilder(
-          builder: (context, c) {
-            final compact = c.maxWidth < 600;
-            final coverDim = compact ? 128.0 : 156.0;
-            final coverRadius = BorderRadius.circular(12);
-            final coverWidget = Container(
-              width: coverDim,
-              height: coverDim,
-              decoration: BoxDecoration(
-                borderRadius: coverRadius,
-                color: canArt ? DesktopTokens.elevatedSurface(context) : null,
-                gradient: canArt
-                    ? null
-                    : LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [cs.primary, cs.tertiaryContainer],
-                      ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.36),
-                    blurRadius: 26,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: canArt
-                  ? ClipRRect(
-                      borderRadius: coverRadius,
-                      child: SizedBox.expand(
-                        child: artImage(firstArt!, size: coverDim),
-                      ),
-                    )
-                  : Center(
-                      child: Icon(
-                        Icons.queue_music_rounded,
-                        size: coverDim * 0.42,
-                        color: cs.onPrimary,
-                      ),
-                    ),
-            );
-
-            final body = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FlowTextVeil(
-                  padX: 26,
-                  padY: 14,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        kick.toUpperCase(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.0,
-                          color: cs.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.textTheme.headlineLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.8,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        metaLine,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _HeroPlayCircleButton(
-                      enabled: _tracks.isNotEmpty,
-                      onPressed: () {
-                        tick();
-                        _safeAudio()?.playList(_tracks, 0, shuffle: false);
-                      },
-                    ),
-                    _HeroTonalIconButton(
-                      tooltip: tr('Embaralhar'),
-                      icon: Icons.shuffle_rounded,
-                      enabled: _tracks.isNotEmpty,
-                      onPressed: () {
-                        tick();
-                        _safeAudio()?.playList(_tracks, 0, shuffle: true);
-                      },
-                    ),
-                    FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        shape: const StadiumBorder(),
-                        backgroundColor: _savedPlaylistId != null
-                            ? cs.primaryContainer
-                            : null,
-                        foregroundColor: _savedPlaylistId != null
-                            ? cs.onPrimaryContainer
-                            : null,
-                      ),
-                      onPressed: _tracks.isEmpty || _saving ? null : _savePlaylist,
-                      icon: _saving
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: PolyLiquidLoader(strokeWidth: 2),
-                            )
-                          : Icon(
-                              _savedPlaylistId != null
-                                  ? Icons.check_rounded
-                                  : Icons.library_add_rounded,
-                              size: 18,
-                            ),
-                      label: Text(
-                        _saving
-                            ? tr('Salvando…')
-                            : (_savedPlaylistId != null
-                                ? '${tr('Salvo')} · ${tr('Abrir')}'
-                                : tr('Salvar para mim')),
-                      ),
-                    ),
-                    Tooltip(
-                      message: tr('Curtida'),
-                      child: Material(
-                        color: _liked
-                            ? cs.secondaryContainer
-                            : cs.onSurface.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(999),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: _togglePlaylistLike,
-                          child: SizedBox(
-                            height: 44,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    _liked
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
-                                    size: 20,
-                                    color: _liked
-                                        ? cs.primary
-                                        : cs.onSurfaceVariant,
-                                  ),
-                                  if (_likes > 0) ...[
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      '$_likes',
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: _liked
-                                            ? cs.onSecondaryContainer
-                                            : cs.onSurface,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-
-            if (compact) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  coverWidget,
-                  const SizedBox(height: 16),
-                  body,
-                ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                coverWidget,
-                const SizedBox(width: 24),
-                Expanded(child: body),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 22),
-        if (_tracks.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 42),
-            child: Center(
-              child: Text(
-                tr('A playlist não tem faixas'),
-                style: TextStyle(color: cs.onSurfaceVariant),
-              ),
-            ),
-          )
-        else ...[
-          _DesktopTrackTableHeader(cs: cs),
-          const SizedBox(height: 2),
-          for (var i = 0; i < _tracks.length; i++)
-            _cascadeTrackRow(
-              i,
-              _DesktopTrackRow(
-                displayNumber: i + 1,
-                track: _tracks[i],
-                isCurrent: _isTrackCurrent(_tracks[i]),
-                isPlaying: _isTrackPlaying(_tracks[i]),
-                isLiked: _isTrackLiked(_tracks[i]),
-                onPlay: () => _playListAt(_tracks, i),
-                onPlayPause: () => _togglePlayOrStart(_tracks, i),
-                onToggleLike: () => _toggleFav(_tracks[i]),
-                onArtistTap: () {
-                  tick();
-                  widget.nav.openArtistView(
-                    _tracks[i].artist,
-                    source: _tracks[i].source,
-                  );
-                },
-                onMenu: () {
-                  tick();
-                  showTrackMenu(context, _tracks[i]);
-                },
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // DesktopAlbumView (`DesktopNavTab.album`)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3335,7 +2455,6 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
           playlistName: p.name,
         ),
       );
-      scheduleSync();
       if (mounted) setState(() => _savedPlaylistId = p.id);
       messenger.showSnackBar(
         SnackBar(
@@ -3636,7 +2755,7 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
     final tracks = album.tracks;
     final durStr = _formatTotalDuration(tracks);
     final metaLine = [
-      tracksWordShare(tracks.length),
+      tracksWord(tracks.length),
       if (durStr.isNotEmpty) durStr,
     ].join(' · ');
     final artUrl = album.artwork ??

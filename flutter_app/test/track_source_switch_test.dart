@@ -21,8 +21,6 @@ import 'package:waveform/main.dart' as app_main;
 import 'package:waveform/player_extras.dart' show favoritesVersion;
 import 'package:waveform/search_source_preset.dart'
     show
-        debugIsSignedInOverride,
-        debugServerSearchOverride,
         resetSearchSourcePresetForTest;
 import 'package:waveform/src/rust/api/core.dart' show Track;
 import 'package:waveform/src/rust/api/library.dart'
@@ -293,7 +291,6 @@ void main() {
 
   setUp(() {
     appLang.value = 'pt';
-    resetTrackSourceSwitchForTest();
     resetSearchSourcePresetForTest();
     fakeCore.resetState();
     fakeAudio.isWave = true;
@@ -307,7 +304,6 @@ void main() {
   });
 
   tearDown(() {
-    resetTrackSourceSwitchForTest();
     resetSearchSourcePresetForTest();
   });
 
@@ -416,56 +412,6 @@ void main() {
         'external:audius:aud1',
         'external:archive-flac:other/symphony.flac',
       ]);
-    });
-
-    test('searchAlternativeTrackSources merges server external Archive.org FLAC & Spotify fallback with deduplication', () async {
-      final orig = _track('youtube', 'yt-1', 'Nightcall', artist: 'Kavinsky', durationSec: 258);
-      fakeCore.failingSources = {'spotify'};
-      fakeCore.resultsBySource = {
-        'soundcloud': [_track('soundcloud', 'sc-1', 'Nightcall', artist: 'Kavinsky', durationSec: 258)],
-        'external': [
-          _track('external', 'audius:dup1', 'Nightcall', artist: 'Kavinsky', durationSec: 258),
-        ],
-      };
-
-      debugIsSignedInOverride = () => true;
-      debugServerSearchOverride = ({required String query, required String source}) async {
-        if (source == 'spotify') {
-          return [
-            {
-              'source': 'spotify',
-              'id': 'spServer12345678901234',
-              'title': 'Nightcall',
-              'artist': 'Kavinsky',
-              'duration_sec': 258.0,
-            },
-          ];
-        }
-        return const [];
-      };
-      debugExternalSignedInOverride = () => true;
-      debugExternalServerSearchOverride = ({required String query}) async => [
-            {
-              'source': 'external',
-              'id': 'archive-flac:kavinsky/nightcall.flac',
-              'title': 'Nightcall',
-              'artist': 'Kavinsky',
-              'duration_sec': 258.0,
-            },
-            {
-              'source': 'external',
-              'id': 'audius:dup1',
-              'title': 'Nightcall',
-              'artist': 'Kavinsky',
-              'duration_sec': 258.0,
-            },
-          ];
-
-      final res = await searchAlternativeTrackSources(orig);
-      final keys = res.map((t) => '${t.source}:${t.id}').toList();
-      expect(keys.first, 'external:archive-flac:kavinsky/nightcall.flac');
-      expect(keys, contains('spotify:spServer12345678901234'));
-      expect(keys.where((k) => k == 'external:audius:dup1').length, 1);
     });
 
     test('rankAlternativeSourceTracks excludes exact original, deduplicates, and prefers alt provider + matching meta', () {

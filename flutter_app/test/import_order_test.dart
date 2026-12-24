@@ -246,27 +246,6 @@ void main() {
   });
 
   group('Ticket #33: Yandex Music & cross-service import track ordering', () {
-    test(
-      'parseServerImportList preserves exact [Newest, Middle, Oldest] order from Yandex',
-      () {
-        final parsed = parseServerImportList({
-          'service': 'yandex',
-          'name': 'Мне нравится',
-          'items': [
-            {'title': 'Newest Liked', 'artist': 'Artist 1', 'duration_sec': 180},
-            {'title': 'Middle Liked', 'artist': 'Artist 2', 'duration_sec': 200},
-            {'title': 'Oldest Liked', 'artist': 'Artist 3', 'duration_sec': 220},
-          ],
-        });
-
-        expect(parsed.service, 'yandex');
-        expect(parsed.name, 'Мне нравится');
-        expect(
-          parsed.items.map((it) => it.title).toList(),
-          ['Newest Liked', 'Middle Liked', 'Oldest Liked'],
-        );
-      },
-    );
 
     test(
       'likeTracks preserves [Newest, Middle, Oldest] at top of Favorites above pre-existing likes',

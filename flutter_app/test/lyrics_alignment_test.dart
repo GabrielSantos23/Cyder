@@ -1,11 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:waveform/brand_icons.dart';
 import 'package:waveform/i18n.dart';
 import 'package:waveform/lyric_hit.dart';
-import 'package:waveform/settings_page.dart' show SettingsIcon;
 import 'package:waveform/src/rust/api/core.dart';
 
 Track _track({
@@ -468,64 +465,4 @@ Untimed bridge B
     });
   });
 
-  group('Canonical Google & Telegram sign-in brand icons', () {
-    test('parses canonical 48x48 Google G and 24x24 Telegram paper-plane geometry accurately', () {
-      final combinedGoogle = Path()
-        ..addPath(googleRedPath, Offset.zero)
-        ..addPath(googleBluePath, Offset.zero)
-        ..addPath(googleYellowPath, Offset.zero)
-        ..addPath(googleGreenPath, Offset.zero);
-      final gb = combinedGoogle.getBounds();
-      expect(gb.left, closeTo(0.0, 0.05));
-      expect(gb.top, closeTo(0.0, 0.05));
-      expect(gb.right, closeTo(46.98, 0.05));
-      expect(gb.bottom, closeTo(48.0, 0.05));
-
-      final tb = telegramPlanePath.getBounds();
-      expect(tb.left, closeTo(4.53, 0.15));
-      expect(tb.top, closeTo(7.22, 0.15));
-      expect(tb.right, closeTo(17.56, 0.15));
-      expect(tb.bottom, closeTo(18.02, 0.15));
-    });
-
-    testWidgets('SettingsBrandIcon aligns identically with 38x38 SettingsIcon rows', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Column(
-              children: const [
-                ListTile(
-                  leading: SettingsBrandIcon(child: TelegramBrandIcon(size: 22)),
-                  title: Text('Telegram'),
-                ),
-                ListTile(
-                  leading: SettingsBrandIcon(child: GoogleBrandIcon(size: 20)),
-                  title: Text('Google'),
-                ),
-                ListTile(
-                  leading: SettingsIcon(Icons.lock_rounded),
-                  title: Text('Senha'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      final brandBoxes = find.byType(SettingsBrandIcon);
-      expect(brandBoxes, findsNWidgets(2));
-      final tgBox = tester.getRect(brandBoxes.at(0));
-      final gBox = tester.getRect(brandBoxes.at(1));
-      final lockBox = tester.getRect(find.byType(SettingsIcon));
-
-      expect(tgBox.size, const Size(38, 38));
-      expect(gBox.size, const Size(38, 38));
-      expect(lockBox.size, const Size(38, 38));
-      expect(tgBox.left, closeTo(lockBox.left, 0.01));
-      expect(gBox.left, closeTo(lockBox.left, 0.01));
-
-      expect(tester.getSize(find.byType(TelegramBrandIcon)), const Size(22, 22));
-      expect(tester.getSize(find.byType(GoogleBrandIcon)), const Size(20, 20));
-    });
-  });
 }

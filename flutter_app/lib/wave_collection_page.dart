@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'library_page.dart' show tracksWord;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 
 import 'art.dart' show artImage;
@@ -21,7 +22,6 @@ import 'responsive.dart' show ScreenLayout;
 import 'selection.dart' show WithSelection;
 import 'settings_page.dart' show tick;
 import 'silk_wave.dart' show PolySilkWave;
-import 'shared_playlist_page.dart' show tracksWordShare;
 import 'smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
 import 'src/rust/api/core.dart' show Track;
 import 'src/rust/api/library.dart' show favorites;
@@ -290,7 +290,7 @@ class _WaveCollectionPageState extends State<WaveCollectionPage> {
     final col = widget.collection;
     final durStr = _formatTotalDuration(_tracks);
     final metaParts = <String>[
-      if (_tracks.isNotEmpty) tracksWordShare(_tracks.length),
+      if (_tracks.isNotEmpty) tracksWord(_tracks.length),
       if (durStr.isNotEmpty) durStr,
     ];
     final coverDim = layout.isSplitOrShort
@@ -874,7 +874,7 @@ class _DesktopWaveCollectionViewState extends State<DesktopWaveCollectionView> {
     final glass = DesktopTokens.isGlass();
     final durStr = _formatTotalDuration(_tracks);
     final metaLine = [
-      if (_tracks.isNotEmpty) tracksWordShare(_tracks.length),
+      if (_tracks.isNotEmpty) tracksWord(_tracks.length),
       if (durStr.isNotEmpty) durStr,
     ].join(' · ');
 

@@ -18,12 +18,6 @@ static PLAYLIST_ID_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const MAX_NOPE_ENTRIES: usize = 5000;
 const MAX_STATS_ARTISTS: usize = 2000;
-const MAX_HISTORY_ENTRIES: usize = 15;
-const MAX_FOLLOWED_ENTRIES: usize = 2000;
-const MAX_BANNER_CHARS: usize = 4096;
-const MAX_SYNC_FAVORITES: usize = 20_000;
-const MAX_SYNC_PLAYLISTS: usize = 500;
-const MAX_PLAYLIST_TRACKS: usize = 10_000;
 
 /// Returns the canonical path of an imported local audio file ONLY when it is not a
 /// UNC/device path and resolves strictly inside `<DATA_DIR>/imported`.
@@ -458,7 +452,6 @@ use std::collections::HashMap;
 
 const PLAYLISTS_KEY: &str = "flutter_playlists_v1";
 const STATS_KEY: &str = "flutter_listens_v1";
-const BANNER_KEY: &str = "profile_banner_v1";
 
 #[derive(Debug, Clone)]
 pub struct PlaylistInfo {
@@ -543,6 +536,18 @@ pub fn delete_playlist(id: String) -> anyhow::Result<()> {
     save_playlists_locked(&e, &list)
 }
 
+/// `false` when the playlist is gone.
+pub fn rename_playlist(id: String, name: String) -> anyhow::Result<bool> {
+    let e = engine()?;
+    let mut list = load_playlists_locked(&e)?;
+    let Some(p) = list.iter_mut().find(|p| p.id == id) else {
+        return Ok(false);
+    };
+    p.name = name.trim().to_string();
+    save_playlists_locked(&e, &list)?;
+    Ok(true)
+}
+
 pub fn add_to_playlist(id: String, track: Track) -> anyhow::Result<()> {
     let e = engine()?;
     let mut list = load_playlists_locked(&e)?;
@@ -594,47 +599,6 @@ pub struct Stats {
     pub plays: u32,
     pub hours: f64,
     pub top_artist: Option<String>,
-}
-
-fn sanitize_stats_doc(raw: &str) -> anyhow::Result<String> {
-    if raw.trim().is_empty() {
-        return Ok(String::new());
-    }
-    let mut lines = raw.lines();
-    let plays: u32 = lines
-        .next()
-        .and_then(|l| l.trim().parse().ok())
-        .unwrap_or(0);
-    let secs_line = lines.next().unwrap_or("0").trim();
-    let secs: f64 = secs_line
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .ok_or_else(|| anyhow::anyhow!("invalid stats duration"))?;
-    let mut artists: HashMap<String, u32> = HashMap::new();
-    for l in lines {
-        if let Some((a, n)) = l.rsplit_once('\t') {
-            let clean_a = a.replace(['\t', '\n', '\r'], " ").trim().to_string();
-            if !clean_a.is_empty() {
-                if let Ok(cnt) = n.trim().parse::<u32>() {
-                    if cnt > 0 {
-                        let e = artists.entry(clean_a).or_insert(0);
-                        *e = (*e).max(cnt);
-                    }
-                }
-            }
-        }
-    }
-    let mut pairs: Vec<(String, u32)> = artists.into_iter().collect();
-    if pairs.len() > MAX_STATS_ARTISTS {
-        pairs.sort_by(|a, b| b.1.cmp(&a.1));
-        pairs.truncate(MAX_STATS_ARTISTS);
-    }
-    let mut out = format!("{plays}\n{secs}");
-    for (a, n) in &pairs {
-        out.push_str(&format!("\n{a}\t{n}"));
-    }
-    Ok(out)
 }
 
 /// A real listen (≥30 s, or half of a shorter track): counts towards the stats.
@@ -1071,354 +1035,6 @@ pub fn delete_imported(id: String) -> anyhow::Result<()> {
     remove_from_playlist(IMPORTED_ID.into(), "local".into(), id)
 }
 
-// ───────────────────────── account sync (documents for music.polyhrome.online)
-// The app syncs a few documents; each is a string in the formats above. Files
-// imported from this phone (the hidden "imported" playlist) never leave it.
-
-/// This phone's current value of a sync document.
-pub fn sync_export(key: String) -> anyhow::Result<String> {
-    Ok(match key.as_str() {
-        // Never leak local filesystem paths (`source == "local"`) to the sync server.
-        "favorites" => engine()?
-            .list_favorites()?
-            .into_iter()
-            .filter(|f| f.provider_id != "local")
-            .map(|f| {
-                enc(&to_track(SearchCandidate {
-                    provider_id: f.provider_id,
-                    external_id: f.external_id,
-                    title: f.title,
-                    artist: f.artist,
-                    thumbnail_url: f.thumbnail_url,
-                    duration_sec: f.duration_sec,
-                    channel_or_uploader: None,
-                    is_live: false,
-                    bitrate_kbps: None,
-                    codec: None,
-                    description: None,
-                }))
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        "playlists" => {
-            let list: Vec<PlaylistInfo> = load_playlists()?
-                .into_iter()
-                .filter(|p| p.id != IMPORTED_ID)
-                .map(|mut p| {
-                    p.tracks.retain(|t| t.source != "local");
-                    p
-                })
-                .collect();
-            playlists_raw(&list)
-        }
-        "stats" => get_setting(STATS_KEY.into()).unwrap_or_default(),
-        "history" => get_setting(HISTORY_KEY.into()).unwrap_or_default(),
-        "nope" => get_setting(NOPE_KEY.into()).unwrap_or_default(),
-        "followed" => {
-            let e = engine()?;
-            followed_raw_locked(&e)
-        }
-        "banner" => get_setting(BANNER_KEY.into()).unwrap_or_default(),
-        _ => anyhow::bail!("unknown sync key {key}"),
-    })
-}
-
-/// Replaces this phone's document with `value` (from the account).
-pub fn sync_import(key: String, value: String) -> anyhow::Result<()> {
-    match key.as_str() {
-        "favorites" => {
-            // Preserve existing `source == "local"` favorites on non-empty sync updates;
-            // explicit sign-out passes `""` to wipe everything cleanly.
-            let preserve_local = !value.is_empty();
-            // Never accept `source == "local"` entries from remote sync documents.
-            let want: Vec<Track> = value
-                .lines()
-                .filter_map(dec)
-                .filter(|t| t.source != "local")
-                .take(MAX_SYNC_FAVORITES)
-                .collect();
-            let want_keys: std::collections::HashSet<(&str, &str)> =
-                want.iter().map(|t| (t.source.as_str(), t.id.as_str())).collect();
-            let e = engine()?;
-            e.with_transaction(|e| -> anyhow::Result<()> {
-                let have = e.list_favorites()?;
-                let have_keys: std::collections::HashSet<(&str, &str)> =
-                    have.iter().map(|f| (f.provider_id.as_str(), f.external_id.as_str())).collect();
-                for f in &have {
-                    if preserve_local && f.provider_id == "local" {
-                        continue;
-                    }
-                    if !want_keys.contains(&(f.provider_id.as_str(), f.external_id.as_str())) {
-                        e.remove_favorite(&f.provider_id, &f.external_id)?;
-                    }
-                }
-                let mut to_add: Vec<SearchCandidate> = Vec::new();
-                let mut added_keys = have_keys;
-                for t in &want {
-                    if added_keys.insert((t.source.as_str(), t.id.as_str())) {
-                        to_add.push(candidate(t));
-                    }
-                }
-                if !to_add.is_empty() {
-                    e.add_favorites_ordered(&to_add)?;
-                }
-                Ok(())
-            })?;
-        }
-        "playlists" => {
-            let preserve_local = !value.is_empty();
-            let mut list: Vec<PlaylistInfo> = parse_playlists(&value)
-                .into_iter()
-                .filter(|p| p.id != IMPORTED_ID)
-                .take(MAX_SYNC_PLAYLISTS)
-                .map(|mut p| {
-                    // Never import `source == "local"` file paths from account sync.
-                    p.tracks.retain(|t| t.source != "local");
-                    p.tracks.truncate(MAX_PLAYLIST_TRACKS);
-                    p
-                })
-                .collect();
-            let e = engine()?;
-            let existing = load_playlists_locked(&e)?;
-            if preserve_local {
-                let mut local_by_pl: HashMap<String, Vec<(usize, Track)>> = HashMap::new();
-                for ep in &existing {
-                    if ep.id == IMPORTED_ID {
-                        continue;
-                    }
-                    let locals: Vec<(usize, Track)> = ep
-                        .tracks
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, t)| t.source == "local")
-                        .map(|(idx, t)| (idx, t.clone()))
-                        .collect();
-                    if !locals.is_empty() {
-                        local_by_pl.insert(ep.id.clone(), locals);
-                    }
-                }
-                for p in &mut list {
-                    if let Some(locals) = local_by_pl.remove(&p.id) {
-                        let mut seen: std::collections::HashSet<(String, String)> = p
-                            .tracks
-                            .iter()
-                            .map(|t| (t.source.clone(), t.id.clone()))
-                            .collect();
-                        for (idx, t) in locals {
-                            if seen.insert((t.source.clone(), t.id.clone())) {
-                                let pos = idx.min(p.tracks.len());
-                                p.tracks.insert(pos, t);
-                            }
-                        }
-                    }
-                }
-            }
-            list.extend(existing.into_iter().filter(|p| p.id == IMPORTED_ID));
-            save_playlists_locked(&e, &list)?;
-        }
-        "stats" => {
-            let sanitized = sanitize_stats_doc(&value)?;
-            set_setting(STATS_KEY.into(), sanitized)?;
-        }
-        "history" => {
-            let mut out: Vec<String> = Vec::new();
-            for q in value.lines() {
-                let clean: String = q.trim().replace('\r', "").chars().take(200).collect();
-                if clean.is_empty() {
-                    continue;
-                }
-                if !out.iter().any(|x| x.eq_ignore_ascii_case(&clean)) {
-                    out.push(clean);
-                    if out.len() >= MAX_HISTORY_ENTRIES {
-                        break;
-                    }
-                }
-            }
-            set_setting(HISTORY_KEY.into(), out.join("\n"))?;
-        }
-        "nope" => {
-            let capped: String = value
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(|l| l.chars().take(256).collect::<String>())
-                .take(MAX_NOPE_ENTRIES)
-                .collect::<Vec<_>>()
-                .join("\n");
-            set_setting(NOPE_KEY.into(), capped)?;
-        }
-        "followed" => {
-            let mut seen = std::collections::HashSet::new();
-            let capped: String = value
-                .lines()
-                .filter(|l| !l.is_empty())
-                .filter(|l| {
-                    let id = l.splitn(3, '\u{1f}').take(2).collect::<Vec<_>>().join("\u{1f}");
-                    seen.insert(id)
-                })
-                .map(|l| l.chars().take(1024).collect::<String>())
-                .take(MAX_FOLLOWED_ENTRIES)
-                .collect::<Vec<_>>()
-                .join("\n");
-            set_setting(FOLLOWED_KEY.into(), capped)?;
-        }
-        "banner" => {
-            let capped: String = value
-                .chars()
-                .filter(|c| *c != '\0')
-                .take(MAX_BANNER_CHARS)
-                .collect();
-            set_setting(BANNER_KEY.into(), capped)?;
-        }
-        _ => anyhow::bail!("unknown sync key {key}"),
-    }
-    Ok(())
-}
-
-/// Both sides changed the document since the last sync: combine them.
-/// Collections are unions (a removal on only one side may come back — rare, and
-/// better than losing a like); stats take the larger count per artist.
-pub fn sync_merge(key: String, local: String, remote: String) -> String {
-    match key.as_str() {
-        "favorites" => {
-            let mut seen = std::collections::HashSet::new();
-            remote
-                .lines()
-                .chain(local.lines())
-                .filter(|l| !l.is_empty())
-                .filter(|l| l.split('\u{1f}').next() != Some("local"))
-                .filter(|l| {
-                    let id = l.splitn(3, '\u{1f}').take(2).collect::<Vec<_>>().join(":");
-                    seen.insert(id)
-                })
-                .take(MAX_SYNC_FAVORITES)
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        "nope" => {
-            let mut seen = std::collections::HashSet::new();
-            remote
-                .lines()
-                .chain(local.lines())
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .filter(|l| seen.insert((*l).to_string()))
-                .take(MAX_NOPE_ENTRIES)
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        "followed" => {
-            let mut seen = std::collections::HashSet::new();
-            remote
-                .lines()
-                .chain(local.lines())
-                .filter(|l| !l.is_empty())
-                .filter(|l| {
-                    let id = l.splitn(3, '\u{1f}').take(2).collect::<Vec<_>>().join("\u{1f}");
-                    seen.insert(id)
-                })
-                .take(MAX_FOLLOWED_ENTRIES)
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        "playlists" => {
-            let mut out: Vec<PlaylistInfo> = parse_playlists(&remote)
-                .into_iter()
-                .filter(|p| p.id != IMPORTED_ID)
-                .take(MAX_SYNC_PLAYLISTS)
-                .map(|mut p| {
-                    p.tracks.retain(|t| t.source != "local");
-                    p.tracks.truncate(MAX_PLAYLIST_TRACKS);
-                    p
-                })
-                .collect();
-            for mut p in parse_playlists(&local) {
-                if p.id == IMPORTED_ID {
-                    continue;
-                }
-                p.tracks.retain(|t| t.source != "local");
-                match out.iter_mut().find(|o| o.id == p.id) {
-                    Some(o) => {
-                        let mut existing: std::collections::HashSet<(String, String)> = o
-                            .tracks
-                            .iter()
-                            .map(|x| (x.source.clone(), x.id.clone()))
-                            .collect();
-                        for t in p.tracks {
-                            if o.tracks.len() >= MAX_PLAYLIST_TRACKS {
-                                break;
-                            }
-                            if existing.insert((t.source.clone(), t.id.clone())) {
-                                o.tracks.push(t);
-                            }
-                        }
-                    }
-                    None => {
-                        if out.len() < MAX_SYNC_PLAYLISTS {
-                            p.tracks.truncate(MAX_PLAYLIST_TRACKS);
-                            out.push(p);
-                        }
-                    }
-                }
-            }
-            playlists_raw(&out)
-        }
-        "history" => {
-            let mut out: Vec<&str> = Vec::new();
-            for q in local.lines().chain(remote.lines()).filter(|q| !q.is_empty()) {
-                if !out.iter().any(|x| x.eq_ignore_ascii_case(q)) {
-                    out.push(q);
-                }
-            }
-            out.truncate(MAX_HISTORY_ENTRIES);
-            out.join("\n")
-        }
-        "stats" => {
-            let parse = |raw: &str| {
-                let mut l = raw.lines();
-                let plays: u32 = l.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-                let secs: f64 = l
-                    .next()
-                    .and_then(|v| v.trim().parse::<f64>().ok())
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .unwrap_or(0.0);
-                let mut artists: HashMap<String, u32> = HashMap::new();
-                for x in l {
-                    if let Some((a, n)) = x.rsplit_once('\t') {
-                        let clean_a = a.replace(['\t', '\n', '\r'], " ").trim().to_string();
-                        if !clean_a.is_empty() {
-                            if let Ok(cnt) = n.trim().parse::<u32>() {
-                                if cnt > 0 {
-                                    let entry = artists.entry(clean_a).or_insert(0);
-                                    *entry = (*entry).max(cnt);
-                                }
-                            }
-                        }
-                    }
-                }
-                (plays, secs, artists)
-            };
-            let (p1, s1, mut a1) = parse(&local);
-            let (p2, s2, a2) = parse(&remote);
-            for (a, n) in a2 {
-                let e = a1.entry(a).or_insert(0);
-                *e = (*e).max(n);
-            }
-            let mut pairs: Vec<(String, u32)> = a1.into_iter().collect();
-            if pairs.len() > MAX_STATS_ARTISTS {
-                pairs.sort_by(|a, b| b.1.cmp(&a.1));
-                pairs.truncate(MAX_STATS_ARTISTS);
-            }
-            let mut out = format!("{}\n{}", p1.max(p2), s1.max(s2));
-            for (a, n) in &pairs {
-                out.push_str(&format!("\n{a}\t{n}"));
-            }
-            out
-        }
-        _ => remote,
-    }
-}
-
 fn parse_playlists(raw: &str) -> Vec<PlaylistInfo> {
     raw.lines()
         .filter_map(|l| {
@@ -1444,9 +1060,8 @@ fn playlists_raw(list: &[PlaylistInfo]) -> String {
         .join("\n")
 }
 
-// ───────────────────────── downloaded tracks list (for the account)
-// The offline files carry no metadata, so the app records what it downloaded; each
-// phone uploads its own list (a per-device sync document) and the admin can see it.
+// ───────────────────────── downloaded tracks list
+// The offline files carry no metadata, so the app records what it downloaded.
 const DOWNLOADS_KEY: &str = "flutter_downloads_v1";
 
 pub fn remember_download(track: Track) -> anyhow::Result<()> {
@@ -1692,82 +1307,7 @@ mod sync_unit_tests {
         assert_eq!(parsed[0].tracks[0].id, "v1");
     }
 
-    #[test]
-    fn sync_merge_favorites_playlists_stats_history_and_followed() {
-        // favorites: union by source:id even if titles differ across devices.
-        let t_remote = enc(&mk_track("youtube", "same", "Remote Title", "A", 100.0));
-        let t_local_same = enc(&mk_track("youtube", "same", "Local Edited Title", "A", 100.0));
-        let t_local_new = enc(&mk_track("soundcloud", "sc9", "Only Local", "B", 90.0));
-        let merged_fav = sync_merge(
-            "favorites".into(),
-            format!("{t_local_same}\n{t_local_new}"),
-            t_remote,
-        );
-        let fav_tracks: Vec<Track> = merged_fav.lines().filter_map(dec).collect();
-        assert_eq!(fav_tracks.len(), 2);
-        assert_eq!(fav_tracks[0].id, "same");
-        assert_eq!(fav_tracks[1].id, "sc9");
-
-        // playlists: merges tracks inside matching playlist ID + preserves exclusive playlists.
-        let p_remote = playlists_raw(&[PlaylistInfo {
-            id: "shared".into(),
-            name: "Shared".into(),
-            tracks: vec![mk_track("youtube", "t1", "T1", "A", 60.0)],
-        }]);
-        let p_local = playlists_raw(&[
-            PlaylistInfo {
-                id: "shared".into(),
-                name: "Shared".into(),
-                tracks: vec![
-                    mk_track("youtube", "t1", "T1", "A", 60.0),
-                    mk_track("youtube", "t2", "T2", "A", 70.0),
-                ],
-            },
-            PlaylistInfo {
-                id: "local_only".into(),
-                name: "Mine".into(),
-                tracks: vec![mk_track("bandcamp", "bc1", "BC", "C", 120.0)],
-            },
-        ]);
-        let merged_pl = parse_playlists(&sync_merge("playlists".into(), p_local, p_remote));
-        assert_eq!(merged_pl.len(), 2);
-        assert_eq!(merged_pl[0].tracks.len(), 2);
-        assert_eq!(merged_pl[1].id, "local_only");
-
-        // stats: takes max plays, secs, and per-artist count.
-        let merged_stats = sync_merge(
-            "stats".into(),
-            "12\n3600\nLil Peep\t8\nLocalOnly\t2".into(),
-            "10\n4200\nLil Peep\t5\nRemoteOnly\t4".into(),
-        );
-        let lines: Vec<&str> = merged_stats.lines().collect();
-        assert_eq!(lines[0], "12");
-        assert_eq!(lines[1], "4200");
-        assert!(lines.contains(&"Lil Peep\t8"));
-        assert!(lines.contains(&"LocalOnly\t2"));
-        assert!(lines.contains(&"RemoteOnly\t4"));
-
-        // history: case-insensitive deduplication capped at 15.
-        let local_hist = (1..=10).map(|i| format!("query {i}")).collect::<Vec<_>>().join("\n");
-        let remote_hist = std::iter::once("QUERY 1".to_string())
-            .chain((11..=20).map(|i| format!("query {i}")))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let merged_hist = sync_merge("history".into(), local_hist, remote_hist);
-        let h_items: Vec<&str> = merged_hist.lines().collect();
-        assert_eq!(h_items.len(), 15);
-        assert_eq!(h_items.iter().filter(|x| x.eq_ignore_ascii_case("query 1")).count(), 1);
-
-        // followed: union by source\x1fname.
-        let merged_fol = sync_merge(
-            "followed".into(),
-            "soundcloud\u{1f}Artist A\u{1f}\nyoutube\u{1f}Artist B\u{1f}".into(),
-            "soundcloud\u{1f}Artist A\u{1f}https://a.jpg".into(),
-        );
-        assert_eq!(merged_fol.lines().count(), 2);
-    }
-
-    static TEST_ENGINE_LOCK: Mutex<()> = Mutex::new(());
+    static TEST_ENGINE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn import_order_preserves_favorites_and_playlist_sequence() {
@@ -1825,17 +1365,6 @@ mod sync_unit_tests {
             vec!["sc_1", "sc_2", "ym_newest", "ym_middle", "ym_oldest", "pre_0"]
         );
 
-        // 3. sync_import("favorites") preserves newest-first order on fresh import.
-        let exported = sync_export("favorites".into()).unwrap();
-        let all_now = favorites().unwrap();
-        unlike_tracks(all_now).unwrap();
-        sync_import("favorites".into(), exported).unwrap();
-        let synced_ids: Vec<String> = favorites().unwrap().into_iter().map(|t| t.id).collect();
-        assert_eq!(
-            synced_ids,
-            vec!["sc_1", "sc_2", "ym_newest", "ym_middle", "ym_oldest", "pre_0"]
-        );
-
         let _ = delete_playlist(pl.id);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1853,7 +1382,7 @@ mod sync_unit_tests {
     }
 
     #[test]
-    fn sync_import_rejects_local_source_and_non_finite_stats_and_unique_playlist_ids() {
+    fn rejects_non_finite_stats_and_keeps_playlist_ids_unique() {
         let _guard = TEST_ENGINE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "poly-sec-lib-test-{}-{}",
@@ -1866,46 +1395,18 @@ mod sync_unit_tests {
         std::fs::create_dir_all(&dir).unwrap();
         init_library(dir.to_string_lossy().into_owned()).unwrap();
 
-        // 1. sync_import("favorites") drops `source == "local"` tracks (e.g. UNC paths).
-        let local_unc = mk_track("local", r"\\attacker.test\share\secret.mp3", "Evil", "X", 100.0);
-        let valid_yt = mk_track("youtube", "sec_valid_1", "Good", "Artist", 180.0);
-        let fav_doc = format!("{}\n{}", enc(&local_unc), enc(&valid_yt));
-        sync_import("favorites".into(), fav_doc).unwrap();
-        let favs = favorites().unwrap();
-        assert!(!favs.iter().any(|t| t.source == "local"));
-        assert!(favs.iter().any(|t| t.source == "youtube" && t.id == "sec_valid_1"));
-
-        // 2. sync_import("playlists") drops `source == "local"` tracks from remote playlists.
-        let pl_doc = playlists_raw(&[PlaylistInfo {
-            id: "remote_pl_sec".into(),
-            name: "Synced".into(),
-            tracks: vec![local_unc.clone(), valid_yt.clone()],
-        }]);
-        sync_import("playlists".into(), pl_doc).unwrap();
-        let remote_pl = playlists()
-            .unwrap()
-            .into_iter()
-            .find(|p| p.id == "remote_pl_sec")
-            .expect("synced playlist exists");
-        assert_eq!(remote_pl.tracks.len(), 1);
-        assert_eq!(remote_pl.tracks[0].source, "youtube");
-        let _ = delete_playlist("remote_pl_sec".into());
-
-        // 3. Non-finite stats rejected in record_listen and sync_import("stats").
         assert!(record_listen("A".into(), f64::NAN).is_err());
         assert!(record_listen("A".into(), f64::INFINITY).is_err());
         assert!(record_listen("A".into(), -5.0).is_err());
-        assert!(sync_import("stats".into(), "10\nNaN\nArtist\t1".into()).is_err());
-        assert!(sync_import("stats".into(), "10\ninf\nArtist\t1".into()).is_err());
 
-        // 4. Tight-loop create_playlist produces distinct IDs even within the same millisecond.
+        // Tight-loop create_playlist produces distinct IDs even within the same millisecond.
         let p1 = create_playlist("P1".into()).unwrap();
         let p2 = create_playlist("P2".into()).unwrap();
         assert_ne!(p1.id, p2.id);
         let _ = delete_playlist(p1.id);
         let _ = delete_playlist(p2.id);
 
-        // 5. Playlist ID delimiter sanitization in playlists_raw.
+        // Playlist ID delimiter sanitization in playlists_raw.
         let dirty_pl = playlists_raw(&[PlaylistInfo {
             id: "bad\nid\u{1e}x".into(),
             name: "Name".into(),
@@ -1913,12 +1414,11 @@ mod sync_unit_tests {
         }]);
         assert_eq!(dirty_pl.lines().count(), 1);
 
-        let _ = unlike_tracks(vec![valid_yt]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn sync_excludes_local_on_export_merge_preserves_on_import_and_wipes_on_signout() {
+    fn rename_keeps_local_tracks_and_legacy_cover_uris_are_normalized() {
         let _guard = TEST_ENGINE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "poly-sync-local-test-{}-{}",
@@ -1931,110 +1431,21 @@ mod sync_unit_tests {
         std::fs::create_dir_all(&dir).unwrap();
         init_library(dir.to_string_lossy().into_owned()).unwrap();
 
-        // Reset state cleanly before assertions.
-        sync_import("favorites".into(), String::new()).unwrap();
-        sync_import("playlists".into(), String::new()).unwrap();
-
         let local_fav = mk_track("local", r"C:\Users\Alice\imported\mine.mp3", "My Local", "Me", 123.0);
         let yt_fav = mk_track("youtube", "yt_sync_1", "YT Song", "Band", 200.0);
-        let yt_remote = mk_track("youtube", "yt_sync_2", "Remote Song", "Other", 180.0);
 
-        assert!(toggle_favorite(local_fav.clone()).unwrap());
-        assert!(toggle_favorite(yt_fav.clone()).unwrap());
-
-        // 1. sync_export("favorites") MUST NOT leak `source == "local"`.
-        let exp_fav = sync_export("favorites".into()).unwrap();
-        assert!(!exp_fav.contains("mine.mp3"), "local path leaked in sync_export: {exp_fav}");
-        assert!(exp_fav.contains("yt_sync_1"));
-
-        // 2. sync_merge("favorites") MUST NOT leak `source == "local"`.
-        let merged_fav = sync_merge(
-            "favorites".into(),
-            format!("{}\n{}", enc(&local_fav), enc(&yt_fav)),
-            enc(&yt_remote),
-        );
-        assert!(!merged_fav.contains("mine.mp3"));
-        assert!(merged_fav.contains("yt_sync_1"));
-        assert!(merged_fav.contains("yt_sync_2"));
-
-        // 3. Non-empty sync_import("favorites") PRESERVES existing local favorites while updating remote ones.
-        sync_import("favorites".into(), enc(&yt_remote)).unwrap();
-        let favs_after = favorites().unwrap();
-        assert!(
-            favs_after.iter().any(|t| t.source == "local" && t.id == local_fav.id),
-            "non-empty sync_import wiped existing local favorite"
-        );
-        assert!(favs_after.iter().any(|t| t.source == "youtube" && t.id == "yt_sync_2"));
-        assert!(!favs_after.iter().any(|t| t.source == "youtube" && t.id == "yt_sync_1"));
-
-        // 4. Playlists: sync_export & sync_merge exclude local tracks, while non-empty sync_import
-        //    (including desktop rename round-trip) preserves local tracks in original order!
         let pl = create_playlist("Road Trip".into()).unwrap();
         add_to_playlist(pl.id.clone(), yt_fav.clone()).unwrap();
         add_to_playlist(pl.id.clone(), local_fav.clone()).unwrap();
-        add_to_playlist(pl.id.clone(), yt_remote.clone()).unwrap();
-
-        let exp_pl = sync_export("playlists".into()).unwrap();
-        assert!(!exp_pl.contains("mine.mp3"), "local path leaked in playlist sync_export");
-        assert!(exp_pl.contains("yt_sync_1"));
-
-        let merged_pl = sync_merge("playlists".into(), playlists_raw(&[PlaylistInfo {
-            id: pl.id.clone(),
-            name: "Road Trip".into(),
-            tracks: vec![local_fav.clone(), yt_fav.clone()],
-        }]), exp_pl.clone());
-        assert!(!merged_pl.contains("mine.mp3"));
-
-        // Simulate desktop playlist rename: export -> change name -> import.
-        let renamed_doc = exp_pl.replace("Road Trip", "Road Trip 2");
-        sync_import("playlists".into(), renamed_doc).unwrap();
-        let after_pl = playlists()
-            .unwrap()
-            .into_iter()
-            .find(|p| p.id == pl.id)
-            .expect("renamed playlist exists");
+        assert!(rename_playlist(pl.id.clone(), " Road Trip 2 ".into()).unwrap());
+        assert!(!rename_playlist("gone".into(), "x".into()).unwrap());
+        let after_pl = playlists().unwrap().into_iter().find(|p| p.id == pl.id).unwrap();
         assert_eq!(after_pl.name, "Road Trip 2");
-        let track_keys: Vec<(&str, &str)> = after_pl
-            .tracks
-            .iter()
-            .map(|t| (t.source.as_str(), t.id.as_str()))
-            .collect();
-        assert_eq!(
-            track_keys,
-            vec![
-                ("youtube", "yt_sync_1"),
-                ("local", local_fav.id.as_str()),
-                ("youtube", "yt_sync_2"),
-            ]
-        );
+        let ids: Vec<&str> = after_pl.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["yt_sync_1", local_fav.id.as_str()]);
+        let _ = delete_playlist(pl.id);
 
-        // 5. Explicit sign-out (`value == ""`) WIPES all favorites including local & user playlists.
-        sync_import("favorites".into(), String::new()).unwrap();
-        assert!(favorites().unwrap().is_empty(), "empty sync_import must clear all favorites on sign-out");
-        sync_import("playlists".into(), String::new()).unwrap();
-        assert!(playlists().unwrap().is_empty(), "empty sync_import must clear user playlists on sign-out");
-
-        // 6. Caps enforced in sync_import & sync_merge (#636 #15).
-        let big_hist = (1..=30).map(|i| format!("q{i}")).collect::<Vec<_>>().join("\n");
-        sync_import("history".into(), big_hist).unwrap();
-        assert_eq!(search_history().len(), MAX_HISTORY_ENTRIES);
-
-        let big_nope = (1..=5100).map(|i| format!("youtube:id{i}")).collect::<Vec<_>>().join("\n");
-        let merged_nope = sync_merge("nope".into(), big_nope, String::new());
-        assert_eq!(merged_nope.lines().count(), MAX_NOPE_ENTRIES);
-
-        let big_stats = format!(
-            "10\n3600\n{}",
-            (1..=2100).map(|i| format!("Artist{i}\t{i}")).collect::<Vec<_>>().join("\n")
-        );
-        let merged_stats = sync_merge("stats".into(), big_stats, "5\n100".into());
-        assert_eq!(merged_stats.lines().count(), 2 + MAX_STATS_ARTISTS);
-
-        let big_banner = "x".repeat(5000);
-        sync_import("banner".into(), big_banner).unwrap();
-        assert_eq!(get_setting(BANNER_KEY.into()).unwrap().chars().count(), MAX_BANNER_CHARS);
-
-        // 7. Legacy Windows `file://C:\...` cover URI normalization in imported_tracks (#649 H3).
+        // Legacy Windows `file://C:\...` cover URI normalization in imported_tracks (#649 H3).
         if let Some(root) = DATA_DIR.get() {
             let imp_dir = root.join("imported");
             std::fs::create_dir_all(&imp_dir).unwrap();

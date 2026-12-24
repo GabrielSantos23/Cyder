@@ -1,8 +1,5 @@
-import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/http_proxy.dart';
 
 void main() {
@@ -37,11 +34,11 @@ void main() {
       expect(cfg.httpProxy, '127.0.0.1:10808');
       expect(cfg.httpsProxy, '127.0.0.1:10808');
       expect(
-        cfg.resolveForUri(Uri.parse('https://music.polyhrome.online/api/auth/register')),
+        cfg.resolveForUri(Uri.parse('https://example.com/api/auth/register')),
         'PROXY 127.0.0.1:10808; DIRECT',
       );
       expect(
-        cfg.resolveForUri(Uri.parse('wss://music.polyhrome.online/api/ws')),
+        cfg.resolveForUri(Uri.parse('wss://example.com/api/ws')),
         'PROXY 127.0.0.1:10808; DIRECT',
       );
       expect(cfg.resolveForUri(Uri.parse('http://127.0.0.1:54321/t/yt/abc')), 'DIRECT');
@@ -58,7 +55,7 @@ void main() {
       expect(cfg.httpProxy, '127.0.0.1:2080');
       expect(cfg.httpsProxy, '127.0.0.1:2081');
       expect(
-        cfg.resolveForUri(Uri.parse('https://music.polyhrome.online/')),
+        cfg.resolveForUri(Uri.parse('https://example.com/')),
         'PROXY 127.0.0.1:2081; DIRECT',
       );
       expect(
@@ -88,7 +85,7 @@ void main() {
       });
       expect(cfg.httpsProxy, '127.0.0.1:7890');
       expect(
-        cfg.resolveForUri(Uri.parse('https://music.polyhrome.online/health')),
+        cfg.resolveForUri(Uri.parse('https://example.com/health')),
         'PROXY 127.0.0.1:7890; DIRECT',
       );
       expect(cfg.resolveForUri(Uri.parse('https://bypass.example.com/')), 'DIRECT');
@@ -109,54 +106,10 @@ void main() {
       expect(ep, '127.0.0.1:10809');
       final cfg = SystemProxyConfig(httpProxy: ep, httpsProxy: ep, preferDirect: true);
       expect(
-        cfg.resolveForUri(Uri.parse('https://music.polyhrome.online/api/auth/register')),
+        cfg.resolveForUri(Uri.parse('https://example.com/api/auth/register')),
         'DIRECT; PROXY 127.0.0.1:10809',
       );
       expect(cfg.resolveForUri(Uri.parse('http://127.0.0.1:50000/t/yt/x')), 'DIRECT');
-    });
-  });
-
-  group('Api network diagnostics & client reset', () {
-    test('classifies transport errors accurately', () {
-      expect(Api.classifyNetworkError(TimeoutException('timed out')), 'timeout');
-      expect(
-        Api.classifyNetworkError(
-          const HandshakeException('CERTIFICATE_VERIFY_FAILED: certificate is not yet valid'),
-        ),
-        'tls_clock',
-      );
-      expect(
-        Api.classifyNetworkError(
-          const HandshakeException('CERTIFICATE_VERIFY_FAILED: self signed certificate'),
-        ),
-        'tls',
-      );
-      expect(
-        Api.classifyNetworkError(
-          const SocketException('Failed host lookup: music.polyhrome.online'),
-        ),
-        'dns',
-      );
-      expect(
-        Api.classifyNetworkError(const SocketException('Connection reset by peer')),
-        'reset',
-      );
-      expect(
-        Api.classifyNetworkError(const SocketException('Connection refused')),
-        'refused',
-      );
-    });
-
-    test('formats actionable message for tls_clock vs generic network error', () {
-      expect(
-        ApiException('network', {'detail': 'tls_clock'}).message,
-        contains('data e a hora'),
-      );
-      expect(ApiException('network').message, 'Sem conexão com o servidor');
-    });
-
-    test('resetHttpClient replaces keep-alive pool safely', () {
-      expect(() => Api.resetHttpClient(), returnsNormally);
     });
   });
 }

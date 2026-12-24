@@ -1,7 +1,5 @@
-// The smart «Minha Onda»: the account server's taste engine (POST /api/music/wave)
-// builds the batch from the user's long-term taste vector and this session's
-// feedback; the local "related to your likes" engine (myWave) is kept as a
-// fallback for when there's no session or the server can't be reached.
+// «Minha Onda», built on this computer: radios of the liked and recent songs, turned
+// by mood, character and new releases, without the songs and artists the person hid.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -9,12 +7,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show SnackBar, Text;
 
-import 'api.dart';
-import 'art.dart' show sanitizeRemoteArtUrl;
+import 'artist_avatars.dart' show lookupArtistAvatar;
+import 'client_album_resolver.dart' show catalogGetJson, fetchArtistAlbums, resolveAlbumBySummary;
 import 'history.dart' show waveContext;
 import 'i18n.dart' show tr;
 import 'main.dart' show audio;
-import 'wave_feedback.dart' show WaveFeedback;
+import 'new_releases.dart' show isRecentRelease;
+import 'search_source_preset.dart' show loadArtist;
 import 'spotify_mode.dart' show spotifyActive, spotifyLikes;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart'
@@ -27,28 +26,16 @@ import 'src/rust/api/library.dart'
         myWave,
         notInterested,
         setSetting,
-        syncExport,
         toggleFavorite,
+        topArtists,
         unlikeTracks;
-import 'src/rust/api/spotify.dart' show spotifyMatch, spotifySetLiked;
-import 'sync.dart' show scheduleSync;
+import 'src/rust/api/spotify.dart' show spotifyMatch, spotifyOpen, spotifySearch, spotifySetLiked;
 
 class WaveStreakState {
-  const WaveStreakState({
-    this.streak = 0,
-    this.best = 0,
-    this.misses = 0,
-    this.tier = 0,
-    this.tierName = '',
-    this.nextAt = 7,
-  });
+  const WaveStreakState({this.streak = 0, this.best = 0});
 
   final int streak;
   final int best;
-  final int misses;
-  final int tier;
-  final String tierName;
-  final int? nextAt;
 }
 
 class WaveBanEntry {
@@ -74,11 +61,11 @@ class WaveArtistSuggestion {
   final bool followed;
   final String reason;
 
-  WaveArtistSuggestion copyWith({bool? followed, String? reason}) => WaveArtistSuggestion(
+  WaveArtistSuggestion copyWith({bool? followed, String? reason, String? avatar}) => WaveArtistSuggestion(
         name: name,
         ak: ak,
         source: source,
-        avatar: avatar,
+        avatar: avatar ?? this.avatar,
         followed: followed ?? this.followed,
         reason: reason ?? this.reason,
       );
@@ -90,15 +77,9 @@ final ValueNotifier<int> waveCharacter = ValueNotifier(0); // 0=tudo, 1=favorita
 final ValueNotifier<bool> waveDurationFilter = ValueNotifier(true);
 final ValueNotifier<bool> waveShowStreak = ValueNotifier(false);
 
-final ValueNotifier<bool> waveWarm = ValueNotifier(false);
 final ValueNotifier<int> waveListenedCount = ValueNotifier(0);
-final ValueNotifier<bool> waveMoodReady = ValueNotifier(false);
 final ValueNotifier<WaveStreakState> waveStreak = ValueNotifier(const WaveStreakState());
 final ValueNotifier<List<WaveBanEntry>> waveBans = ValueNotifier(const []);
-
-/// Set after a fresh batch when the server changed the wave's direction;
-/// the caller shows the SnackBar once and resets it.
-final ValueNotifier<bool> waveDirectionChanged = ValueNotifier(false);
 
 Future<void> initWaveSettings() async {
   try {
@@ -108,10 +89,15 @@ Future<void> initWaveSettings() async {
     waveCharacter.value = c.clamp(0, 3);
     waveDurationFilter.value = (await getSetting(key: 'wave_dur_filter_v1')) != '0';
     waveShowStreak.value = (await getSetting(key: 'wave_show_streak_v1')) == '1';
+    final [streak, best] =
+        (await getSetting(key: _streakKey) ?? '0,0').split(',').map(int.parse).toList();
+    waveStreak.value = WaveStreakState(streak: streak, best: best);
+    waveBans.value = [
+      for (final name in jsonDecode(await getSetting(key: _bansKey) ?? '[]') as List)
+        WaveBanEntry(ak: _primaryArtistNorm(name as String), name: name),
+    ];
+    await refreshWaveState();
   } catch (_) {}
-  if (Api.instance.signedIn) {
-    refreshWaveState().catchError((_) {});
-  }
 }
 
 Future<void> setWaveMood(int v) async {
@@ -144,32 +130,12 @@ Future<void> setWaveShowStreak(bool v) async {
   } catch (_) {}
 }
 
-void _applyWaveMeta(Map<String, dynamic> r) {
-  if (r.containsKey('warm')) waveWarm.value = r['warm'] == true;
-  if (r['listened_count'] is num) {
-    waveListenedCount.value = (r['listened_count'] as num).toInt();
-  }
-  if (r.containsKey('mood_ready')) waveMoodReady.value = r['mood_ready'] == true;
-  if (r['streak'] is num || r['streak_tier'] is num) {
-    final old = waveStreak.value;
-    final st = (r['streak'] as num?)?.toInt() ?? old.streak;
-    final best = (r['streak_best'] as num?)?.toInt() ?? old.best;
-    final misses = (r['streak_misses'] as num?)?.toInt() ?? old.misses;
-    final tier = (r['streak_tier'] as num?)?.toInt() ?? old.tier;
-    final nextAt = (r['streak_next_at'] as num?)?.toInt();
-    waveStreak.value = WaveStreakState(
-      streak: st,
-      best: best,
-      misses: misses,
-      tier: tier,
-      nextAt: nextAt,
-    );
-  }
-  if (r['bans'] is List) {
-    final parsedBans = _parseBans(r['bans'] as List);
-    waveBans.value = parsedBans;
-    _pruneBannedArtistsFromQueue(parsedBans);
-  }
+const _streakKey = 'wave_streak_v1';
+const _bansKey = 'wave_bans_v1';
+
+/// How many listens the wave can learn from.
+Future<void> refreshWaveState() async {
+  waveListenedCount.value = (await waveContext(0)).$2.length;
 }
 
 void _pruneBannedArtistsFromQueue(List<WaveBanEntry> bans) {
@@ -194,53 +160,32 @@ void _pruneBannedArtistsFromQueue(List<WaveBanEntry> bans) {
   } catch (_) {}
 }
 
+Future<Set<String>> _hiddenTracks() async {
+  try {
+    return {
+      for (final line in (await getSetting(key: 'flutter_not_interested_v1') ?? '').split('\n'))
+        if (line.trim().isNotEmpty) line.trim(),
+    };
+  } catch (_) {
+    return {};
+  }
+}
+
+Set<String> _bannedNorms() => {
+      for (final b in waveBans.value)
+        if (_primaryArtistNorm(b.name).isNotEmpty) _primaryArtistNorm(b.name),
+    };
+
 /// Filters out tracks marked «Não tenho interesse» (`nope`) or by banned artists.
 Future<List<Track>> filterWaveTracks(List<Track> tracks) async {
   if (tracks.isEmpty) return tracks;
-  final nopeSet = <String>{};
-  try {
-    for (final line in (await syncExport(key: 'nope')).split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.isNotEmpty) nopeSet.add(trimmed);
-    }
-  } catch (_) {}
-  final bannedNorms = <String>{
-    for (final b in waveBans.value)
-      if (_primaryArtistNorm(b.name).isNotEmpty) _primaryArtistNorm(b.name),
-  };
-  if (nopeSet.isEmpty && bannedNorms.isEmpty) return tracks;
+  final hidden = await _hiddenTracks();
+  final banned = _bannedNorms();
+  if (hidden.isEmpty && banned.isEmpty) return tracks;
   return [
     for (final t in tracks)
-      if (!_isBannedInWave(t, nopeSet, bannedNorms)) t,
+      if (!hidden.contains('${t.source}:${t.id}') && !banned.contains(_primaryArtistNorm(t.artist))) t,
   ];
-}
-
-/// Applies an incoming WebSocket `wave_state` payload to live wave state notifiers.
-void applyRemoteWaveState(Map<String, dynamic> data) => _applyWaveMeta(data);
-
-List<WaveBanEntry> _parseBans(List raw) => [
-      for (final item in raw)
-        if (item is Map)
-          WaveBanEntry(
-            ak: item['ak'] as String? ?? '',
-            name: item['name'] as String? ?? (item['ak'] as String? ?? ''),
-          ),
-    ];
-
-int _smartWaveResetEpoch = 0;
-
-Future<void> refreshWaveState() async {
-  if (!Api.instance.signedIn) return;
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
-  try {
-    final r = await Api.instance.get('/api/music/wave/state');
-    if (Api.instance.sessionGeneration != startGen ||
-        _smartWaveResetEpoch != startEpoch) {
-      return;
-    }
-    _applyWaveMeta(r);
-  } catch (_) {}
 }
 
 String _primaryArtistNorm(String artist) {
@@ -252,63 +197,16 @@ String _primaryArtistNorm(String artist) {
   return s.replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
-Timer? _waveFeedbackTimer;
-
-/// Optimistically updates the local wave streak badge immediately when a wave track
-/// finishes or is skipped, then flushes pending [WaveFeedback] to the server.
+/// Counts songs of the wave heard one after another; a skip starts over.
 void recordWaveOutcome(String outcome, {required bool inWave}) {
-  if (inWave) {
-    final old = waveStreak.value;
-    if (outcome == 'complete') {
-      final next = old.streak + 1;
-      waveStreak.value = WaveStreakState(
-        streak: next,
-        best: math.max(old.best, next),
-        misses: 0,
-        tier: old.tier,
-        nextAt: old.nextAt,
-      );
-    } else if (outcome == 'skip' || outcome == 'dislike' || outcome == 'ban') {
-      waveStreak.value = WaveStreakState(
-        streak: 0,
-        best: old.best,
-        misses: 0,
-        tier: 0,
-        nextAt: 7,
-      );
-    }
-  }
-  flushWaveFeedback();
-}
-
-void flushWaveFeedback() {
-  _waveFeedbackTimer?.cancel();
-  _waveFeedbackTimer = Timer(const Duration(milliseconds: 150), () async {
-    if (!Api.instance.signedIn) return;
-    final startGen = Api.instance.sessionGeneration;
-    final startEpoch = _smartWaveResetEpoch;
-    final batch = WaveFeedback.claim();
-    if (batch.isEmpty) return;
-    try {
-      final r = await Api.instance.post('/api/music/wave/feedback', {
-        'feedback': batch,
-      });
-      if (Api.instance.sessionGeneration != startGen ||
-          _smartWaveResetEpoch != startEpoch) {
-        return;
-      }
-      WaveFeedback.consume(batch);
-      _applyWaveMeta(r);
-      if (r['direction_changed'] == true) {
-        waveDirectionChanged.value = true;
-      }
-    } catch (_) {
-      if (Api.instance.sessionGeneration == startGen &&
-          _smartWaveResetEpoch == startEpoch) {
-        WaveFeedback.release(batch);
-      }
-    }
-  });
+  waveListenedCount.value += outcome == 'complete' ? 1 : 0;
+  if (!inWave || outcome == 'partial') return;
+  final old = waveStreak.value;
+  final next = outcome == 'complete' ? old.streak + 1 : 0;
+  waveStreak.value = WaveStreakState(streak: next, best: math.max(old.best, next));
+  unawaited(
+    setSetting(key: _streakKey, value: '$next,${waveStreak.value.best}').catchError((_) {}),
+  );
 }
 
 /// Liked in the app or, while Spotify mode is on, on the Spotify account.
@@ -352,180 +250,118 @@ Future<bool> _toggleWithSpotify(Track t) {
   return run;
 }
 
-/// Toggles favorite state and records corresponding `like`/`unlike` WaveFeedback.
-Future<bool> toggleTrackFavoriteWithWave(Track t, {bool? inWave}) async {
-  final bool liked;
-  if (spotifyActive.value) {
-    try {
-      liked = await _toggleWithSpotify(t);
-    } catch (e) {
-      debugPrint('spotify like: $e');
-      audio.messenger?.showSnackBar(
-        SnackBar(content: Text(tr('Não foi possível mudar a curtida no Spotify'))),
-      );
-      rethrow;
-    }
-  } else {
-    liked = await toggleFavorite(track: t);
+/// Toggles the like in the app and on Spotify; returns whether it is liked now.
+Future<bool> toggleTrackFavoriteWithWave(Track t) async {
+  if (!spotifyActive.value) return toggleFavorite(track: t);
+  try {
+    return await _toggleWithSpotify(t);
+  } catch (e) {
+    debugPrint('spotify like: $e');
+    audio.messenger?.showSnackBar(
+      SnackBar(content: Text(tr('Não foi possível mudar a curtida no Spotify'))),
+    );
+    rethrow;
   }
-  final iw = inWave ?? audio.isWave;
-  WaveFeedback.note(
-    t.source,
-    t.id,
-    t.title,
-    t.artist,
-    liked ? 'like' : 'unlike',
-    inWave: iw,
-  );
-  flushWaveFeedback();
-  return liked;
 }
 
-/// Marks a track as «Não tenho interesse» locally & in WaveFeedback.
+/// Marks a track as «Não tenho interesse».
 Future<void> markTrackNotInterested(Track t, {bool? inWave}) async {
   audio.suppressFinalizeFor(t);
   await notInterested(source: t.source, id: t.id);
-  scheduleSync();
-  final iw = inWave ?? audio.isWave;
-  WaveFeedback.note(
-    t.source,
-    t.id,
-    t.title,
-    t.artist,
-    'dislike',
-    inWave: iw,
-  );
-  recordWaveOutcome('dislike', inWave: iw);
+  recordWaveOutcome('dislike', inWave: inWave ?? audio.isWave);
 }
 
-/// Permanently hides [artist] from «Minha Onda» on the account server.
-Future<void> banWaveArtist(String artist, {String? ak}) async {
-  if (!Api.instance.signedIn) return;
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
-  final targetNorm = _primaryArtistNorm(artist);
-  if (targetNorm.isEmpty && (ak == null || ak.isEmpty)) return;
-  if (targetNorm.isNotEmpty) {
-    audio.suppressFinalizeWhere((t) => _primaryArtistNorm(t.artist) == targetNorm);
-  }
-  WaveFeedback.note('', '', '', artist, 'ban', inWave: audio.isWave);
-  recordWaveOutcome('ban', inWave: audio.isWave);
-  final r = await Api.instance.post('/api/music/wave/ban', {
-    'artist': artist,
-    if (ak != null && ak.isNotEmpty) 'ak': ak,
-    'unban': false,
-  });
-  if (Api.instance.sessionGeneration != startGen ||
-      _smartWaveResetEpoch != startEpoch) {
-    return;
-  }
-  if (r['bans'] is List) {
-    waveBans.value = _parseBans(r['bans'] as List);
-  }
-  if (targetNorm.isNotEmpty) {
-    if (audio.isWave) {
-      await audio.removeUpcomingWhere((t) => _primaryArtistNorm(t.artist) == targetNorm);
-    } else {
-      audio.removePendingWhere((t) => _primaryArtistNorm(t.artist) == targetNorm);
-    }
-  }
-}
-
-/// Removes an artist ban from «Minha Onda».
-Future<void> unbanWaveArtist(String ak, {String artist = ''}) async {
-  if (!Api.instance.signedIn) return;
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
-  final r = await Api.instance.post('/api/music/wave/ban', {
-    'artist': artist,
-    'ak': ak,
-    'unban': true,
-  });
-  if (Api.instance.sessionGeneration != startGen ||
-      _smartWaveResetEpoch != startEpoch) {
-    return;
-  }
-  if (r['bans'] is List) {
-    waveBans.value = _parseBans(r['bans'] as List);
-  }
-}
-
-/// «Agitar a onda»: clears short-term session lock-in on the server,
-/// boosts exploration for the next 3 batches, and drops the local candidate pool
-/// so the next wave batch rotates cleanly to fresh artists & taste clusters.
-Future<bool> shakeSmartWave() async {
+Future<void> _saveBans(List<WaveBanEntry> bans) async {
+  await setSetting(key: _bansKey, value: jsonEncode([for (final b in bans) b.name]));
+  waveBans.value = bans;
   clearLocalWaveCandidatePool();
-  if (!Api.instance.signedIn) return true;
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
-  try {
-    final r = await Api.instance.post('/api/music/wave/shake', const {});
-    if (Api.instance.sessionGeneration != startGen ||
-        _smartWaveResetEpoch != startEpoch) {
-      return false;
-    }
-    _applyWaveMeta(r);
-    return r['ok'] == true || r['shaken'] == true;
-  } catch (_) {
-    return false;
-  }
 }
 
-/// Fetches interactive «Artistas favoritos» suggestions (followed + dynamic similar
-/// artists + library artists + curated starter pack, or live search when [query]
-/// is non-empty).
+/// Hides [artist] from «Minha Onda» until [unbanWaveArtist].
+Future<void> banWaveArtist(String artist) async {
+  final ak = _primaryArtistNorm(artist);
+  if (ak.isEmpty || waveBans.value.any((b) => b.ak == ak)) return;
+  await _saveBans([...waveBans.value, WaveBanEntry(ak: ak, name: artist.trim())]);
+  _pruneBannedArtistsFromQueue(waveBans.value);
+}
+
+Future<void> unbanWaveArtist(String ak) =>
+    _saveBans([for (final b in waveBans.value) if (b.ak != ak) b]);
+
+/// «Agitar a onda»: the next batch starts from other songs.
+void shakeSmartWave() => clearLocalWaveCandidatePool();
+
+/// «Artistas favoritos»: the followed ones, the most played, artists of the last wave
+/// and, for a new library, the most popular ones. With a [query], a search.
 Future<({List<WaveArtistSuggestion> artists, int followedCount})> fetchWaveArtistSuggestions({
   String query = '',
   int limit = 28,
 }) async {
-  if (!Api.instance.signedIn) {
-    return (artists: const <WaveArtistSuggestion>[], followedCount: 0);
+  final mine = await followed();
+  final followedNorms = {for (final f in mine) _primaryArtistNorm(f.name)};
+  final out = <String, WaveArtistSuggestion>{};
+  void add(String name, String reason, {String source = '', String? avatar}) {
+    final ak = _primaryArtistNorm(name);
+    if (ak.isEmpty || out.length >= limit) return;
+    out.putIfAbsent(
+      ak,
+      () => WaveArtistSuggestion(
+        name: name.trim(),
+        ak: ak,
+        source: source,
+        avatar: avatar,
+        followed: followedNorms.contains(ak),
+        reason: followedNorms.contains(ak) ? tr('Selecionado') : reason,
+      ),
+    );
   }
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
+
+  Future<void> addDeezer(String path, Map<String, String> params, String reason) async {
+    final j = await catalogGetJson(Uri.https('api.deezer.com', path, params));
+    for (final a in (j?['data'] as List? ?? const []).whereType<Map>()) {
+      add('${a['name'] ?? ''}', reason, avatar: a['picture_medium'] as String?);
+    }
+  }
+
   final q = query.trim();
-  final uri = Uri(
-    path: '/api/music/wave/artists/suggest',
-    queryParameters: {
-      if (q.isNotEmpty) 'q': q,
-      'limit': '$limit',
-    },
-  );
-  final r = await Api.instance.get(uri.toString(), noCache: true);
-  if (Api.instance.sessionGeneration != startGen ||
-      _smartWaveResetEpoch != startEpoch ||
-      !Api.instance.signedIn) {
-    return (artists: const <WaveArtistSuggestion>[], followedCount: 0);
+  if (q.isNotEmpty) {
+    if (spotifyActive.value) {
+      for (final a in (await spotifySearch(query: q)).artists) {
+        add(a.name, '', source: 'spotify', avatar: a.artwork);
+      }
+    } else {
+      await addDeezer('/search/artist', {'q': q, 'limit': '$limit'}, '');
+    }
+  } else {
+    for (final f in mine) {
+      add(f.name, '', source: f.source, avatar: f.avatar);
+    }
+    for (final (name, _) in await topArtists(limit: 12)) {
+      add(name, tr('Seu top'));
+    }
+    for (final t in await readSavedSmartWaveCache()) {
+      add(t.artist.split(',').first, tr('Descobertas'), source: t.source);
+    }
+    if (out.length < limit) {
+      await addDeezer('/chart/0/artists', {'limit': '$limit'}, tr('Popular'));
+    }
   }
-  final raw = r['artists'] as List? ?? const [];
-  final list = <WaveArtistSuggestion>[
-    for (final item in raw)
-      if (item is Map && (item['name'] as String? ?? '').trim().isNotEmpty)
-        WaveArtistSuggestion(
-          name: (item['name'] as String).trim(),
-          ak: (item['ak'] as String? ?? '').trim(),
-          source: (item['source'] as String? ?? 'soundcloud').trim(),
-          avatar: sanitizeRemoteArtUrl(item['avatar'] as String?),
-          followed: item['followed'] == true,
-          reason: (item['reason'] as String? ?? '').trim(),
-        ),
-  ];
-  final cnt = (r['followed_count'] as num?)?.toInt() ??
-      list.where((e) => e.followed).length;
-  return (artists: list, followedCount: cnt);
+  final artists = await Future.wait([
+    for (final s in out.values)
+      s.avatar != null
+          ? Future.value(s)
+          : lookupArtistAvatar(s.name, source: s.source.isEmpty ? null : s.source)
+              .timeout(const Duration(seconds: 3))
+              .then((avatar) => s.copyWith(avatar: avatar))
+              .catchError((_) => s),
+  ]);
+  return (artists: artists, followedCount: followedNorms.length);
 }
 
 bool matchesArtistName(String a, String b) =>
     _primaryArtistNorm(a).isNotEmpty && _primaryArtistNorm(a) == _primaryArtistNorm(b);
 
 Future<List<Track>>? _inFlightDefaultWave;
-
-bool _isBannedInWave(Track t, Set<String> nopeSet, Set<String> bannedNorms) {
-  if (nopeSet.contains('${t.source}:${t.id}')) return true;
-  if (bannedNorms.isEmpty) return false;
-  final norm = _primaryArtistNorm(t.artist);
-  return norm.isNotEmpty && bannedNorms.contains(norm);
-}
 
 const Duration _localPoolTtl = Duration(minutes: 3);
 List<Track>? _localPoolTracks;
@@ -536,24 +372,6 @@ void clearLocalWaveCandidatePool() {
   _localPoolTracks = null;
   _localPoolAtMs = 0;
   _localPoolInFlight = null;
-}
-
-/// Resets all account-scoped wave memory & persisted caches on sign-out / account switch.
-Future<void> resetSmartWaveAccountState() async {
-  _smartWaveResetEpoch++;
-  _waveFeedbackTimer?.cancel();
-  _waveFeedbackTimer = null;
-  WaveFeedback.clear();
-  clearLocalWaveCandidatePool();
-  waveWarm.value = false;
-  waveListenedCount.value = 0;
-  waveMoodReady.value = false;
-  waveStreak.value = const WaveStreakState();
-  waveBans.value = const [];
-  waveDirectionChanged.value = false;
-  try {
-    await setSetting(key: 'wave_cache_v1', value: '');
-  } catch (_) {}
 }
 
 /// Reads the persisted `wave_cache_v1` tracks (last smart wave batch) in parallel
@@ -575,7 +393,7 @@ Future<List<Track>> readSavedSmartWaveCache() async {
         final art = item.length > 4 && item[4] is String ? item[4] as String : null;
         final dur = item.length > 5 && item[5] is num ? (item[5] as num).toDouble() : 0.0;
         futures.add(
-          trackFromServerJson({
+          trackFromJson({
             'source': src,
             'id': id,
             'title': title,
@@ -612,43 +430,23 @@ bool _hasRadio(String source) =>
 Future<List<Track>> fastLocalRelatedPool({
   int target = 28,
   Duration maxWait = const Duration(milliseconds: 1100),
-  Track? seed,
-  List<Map<String, dynamic>>? recentOverride,
-  Set<String>? nopeSetOverride,
-  Set<String>? bannedNormsOverride,
 }) async {
   // A Spotify radio takes a few requests: match the song, get its playlist, read the tracks.
   if (spotifyActive.value) maxWait = const Duration(seconds: 6);
   final nowMs = DateTime.now().millisecondsSinceEpoch;
-  if (seed == null &&
-      _localPoolTracks != null &&
+  if (_localPoolTracks != null &&
       _localPoolTracks!.isNotEmpty &&
       nowMs - _localPoolAtMs < _localPoolTtl.inMilliseconds) {
     return List<Track>.of(_localPoolTracks!);
   }
-  if (seed == null && _localPoolInFlight != null) {
+  if (_localPoolInFlight != null) {
     return _localPoolInFlight!;
   }
 
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
-
   Future<List<Track>> run() async {
-    final nopeSet = nopeSetOverride ?? <String>{};
-    if (nopeSetOverride == null) {
-      try {
-        for (final line in (await syncExport(key: 'nope')).split('\n')) {
-          final trimmed = line.trim();
-          if (trimmed.isNotEmpty) nopeSet.add(trimmed);
-        }
-      } catch (_) {}
-    }
-    final bannedNorms = bannedNormsOverride ??
-        <String>{
-          for (final b in waveBans.value)
-            if (_primaryArtistNorm(b.name).isNotEmpty) _primaryArtistNorm(b.name),
-        };
-    final recent = recentOverride ?? (await waveContext(24)).$1;
+    final nopeSet = await _hiddenTracks();
+    final bannedNorms = _bannedNorms();
+    final recent = (await waveContext(24)).$1;
 
     final seeds = <(String, String)>[];
     final seenSeeds = <String>{};
@@ -667,10 +465,6 @@ Future<List<Track>> fastLocalRelatedPool({
       if (!seenSeeds.add(key)) return false;
       seeds.add((source, id));
       return true;
-    }
-
-    if (seed != null) {
-      tryAddSeed(seed.source, seed.id, seed.artist);
     }
 
     // Load favorites & followed artists so we draw diverse multi-artist & multi-source seeds
@@ -830,17 +624,13 @@ Future<List<Track>> fastLocalRelatedPool({
     final result = await completer.future;
     graceTimer?.cancel();
     hardTimer.cancel();
-    if (seed == null &&
-        result.isNotEmpty &&
-        Api.instance.sessionGeneration == startGen &&
-        _smartWaveResetEpoch == startEpoch) {
+    if (result.isNotEmpty) {
       _localPoolTracks = result;
       _localPoolAtMs = DateTime.now().millisecondsSinceEpoch;
     }
     return result;
   }
 
-  if (seed != null) return run();
   late final Future<List<Track>> fut;
   fut = run().whenComplete(() {
     if (identical(_localPoolInFlight, fut)) _localPoolInFlight = null;
@@ -849,243 +639,139 @@ Future<List<Track>> fastLocalRelatedPool({
   return fut;
 }
 
-Future<List<Map<String, dynamic>>> _gatherLocalWaveCandidates({
-  required List<Map<String, dynamic>> recent,
-  required Set<String> heard,
-  required Set<String> nopeSet,
-  required Set<String> bannedNorms,
-  Track? seed,
-}) async {
-  final pool = await fastLocalRelatedPool(
-    target: 36,
-    maxWait: const Duration(milliseconds: 1300),
-    seed: seed,
-    recentOverride: recent,
-    nopeSetOverride: nopeSet,
-    bannedNormsOverride: bannedNorms,
-  );
-  if (pool.isEmpty) return const <Map<String, dynamic>>[];
+Future<Set<String>> _knownArtists(List<Track> liked) async => {
+      for (final t in liked) _primaryArtistNorm(t.artist),
+      for (final f in await followed()) _primaryArtistNorm(f.name),
+      for (final (name, _) in await topArtists(limit: 200)) _primaryArtistNorm(name),
+    };
 
-  final out = <Map<String, dynamic>>[];
-  final seenOut = <String>{};
-  for (final t in pool) {
-    final key = '${t.source}:${t.id}';
-    if (nopeSet.contains(key) || heard.contains(key)) continue;
-    final norm = _primaryArtistNorm(t.artist);
-    if (norm.isNotEmpty && bannedNorms.contains(norm)) continue;
-    if (!seenOut.add(key)) continue;
-    final art = t.artwork;
-    out.add({
-      'source': t.source,
-      'id': t.id,
-      'title': t.title,
-      'artist': t.artist,
-      if (art != null && art.startsWith('https://')) 'artwork': art,
-      'duration_sec': t.durationSec,
-    });
-    if (out.length >= 120) return out;
+Future<List<Track>> _likedSongs() async => [
+      ...await favorites(),
+      if (spotifyActive.value)
+        ...await spotifyOpen(kind: 'playlist', id: 'collection')
+            .then((c) => c.tracks)
+            .catchError((_) => const <Track>[]),
+    ];
+
+const _moodQueries = <int, List<String>>{
+  1: ['sad songs', 'músicas tristes', 'heartbreak'],
+  2: ['party hits', 'workout energy', 'feel good'],
+  3: ['chill', 'calm acoustic', 'relax'],
+  4: ['dark ambient', 'darkwave', 'dark pop'],
+};
+
+/// Playlists of the mood on Spotify; elsewhere radios of songs found by its name.
+Future<List<Track>> _moodWave(int mood, Set<String> known) async {
+  final query = (List.of(_moodQueries[mood]!)..shuffle()).first;
+  final List<List<Track>> lists;
+  if (spotifyActive.value) {
+    final found = (await spotifySearch(query: query)).playlists..shuffle();
+    lists = await Future.wait([
+      for (final p in found.take(3))
+        spotifyOpen(kind: p.kind, id: p.id).then((c) => c.tracks).catchError((_) => const <Track>[]),
+    ]);
+  } else {
+    final found = await Future.wait([
+      for (final source in const ['youtube', 'soundcloud'])
+        searchIn(query: query, source: source).catchError((_) => const <Track>[]),
+    ]);
+    // Results by a mood's name are often hour-long mixes: only songs start a radio.
+    final seeds = [for (final l in found) ...l.where(isSongLength).take(3)];
+    lists = [
+      seeds,
+      ...await Future.wait([
+        for (final s in seeds)
+          related(source: s.source, id: s.id)
+              .timeout(const Duration(seconds: 8))
+              .catchError((_) => const <Track>[]),
+      ]),
+    ];
+  }
+  final pool = [for (final l in lists) ...l]..shuffle();
+  bool isKnown(Track t) => known.contains(_primaryArtistNorm(t.artist));
+  return [...pool.where(isKnown).take(10), ...pool.where((t) => !isKnown(t))];
+}
+
+/// The most played songs of the artists around the person's taste.
+Future<List<Track>> _popularWave() async {
+  final artists = <String, Track>{
+    for (final t in await fastLocalRelatedPool()) _primaryArtistNorm(t.artist): t,
+  }.values.toList()
+    ..shuffle();
+  final lists = await Future.wait([
+    for (final t in artists.take(12))
+      loadArtist(source: t.source, name: t.artist.split(',').first.trim())
+          .timeout(const Duration(seconds: 8))
+          .then((a) => a.tracks.take(4).toList())
+          .catchError((_) => const <Track>[]),
+  ]);
+  return [for (final l in lists) ...l]..shuffle();
+}
+
+/// This year's albums and singles of the followed and most played artists.
+Future<List<Track>> _freshWave() async {
+  final names = {
+    for (final f in await followed()) f.name.trim(),
+    for (final (name, _) in await topArtists(limit: 12)) name.trim(),
+  }.toList()
+    ..shuffle();
+  final now = DateTime.now();
+  final lists = await Future.wait([
+    for (final name in names.take(8))
+      () async {
+        final albums = await fetchArtistAlbums(name);
+        final recent = albums.where((a) => isRecentRelease(a, now)).firstOrNull;
+        final album = recent == null ? null : await resolveAlbumBySummary(recent);
+        return album?.tracks.take(5).toList() ?? const <Track>[];
+      }()
+          .timeout(const Duration(seconds: 20))
+          .catchError((_) => const <Track>[]),
+  ]);
+  return [for (final l in lists) ...l]..shuffle();
+}
+
+/// Between one and ten minutes; unknown lengths pass.
+bool isSongLength(Track t) => t.durationSec <= 0 || (t.durationSec >= 60 && t.durationSec <= 600);
+
+/// Removes repeats and keeps two songs of one artist apart when there is another to play.
+List<Track> spaceArtists(Iterable<Track> tracks) {
+  final seen = <String>{};
+  final left = [
+    for (final t in tracks)
+      if (seen.add('${t.source}:${t.id}') &&
+          seen.add('${_primaryArtistNorm(t.artist)}|${t.title.trim().toLowerCase()}'))
+        t,
+  ];
+  final out = <Track>[];
+  while (left.isNotEmpty) {
+    final last = out.isEmpty ? '' : _primaryArtistNorm(out.last.artist);
+    final i = left.indexWhere((t) => _primaryArtistNorm(t.artist) != last);
+    out.add(left.removeAt(i < 0 ? 0 : i));
   }
   return out;
 }
 
-/// One wave batch (or seed radio when [seed] is set): server taste engine first,
-/// local engine as the fallback when [seed] is null.
+/// One batch of the wave, or the radio of [seed].
 ///
-/// Optional overrides ([moodOverride], [characterOverride], [genreOverride],
-/// [eraOverride], [freshOnly]) and [stateless] allow curated mixes & genre/era
-/// stations to query the server taste engine without mutating the live wave
-/// session or consuming pending [WaveFeedback].
+/// The live wave uses the chosen mood and character; [moodOverride],
+/// [characterOverride], [freshOnly] and [stateless] build the mixes without them.
 Future<List<Track>> smartWave({
   Track? seed,
   int? moodOverride,
   int? characterOverride,
-  String? genreOverride,
-  int? eraOverride,
   bool freshOnly = false,
   bool stateless = false,
 }) {
-  final hasGenre = genreOverride != null && genreOverride.trim().isNotEmpty;
-  final isDefault = seed == null &&
+  final live = seed == null &&
       moodOverride == null &&
       characterOverride == null &&
-      !hasGenre &&
-      eraOverride == null &&
       !freshOnly &&
       !stateless;
-  if (isDefault) {
-    final existing = _inFlightDefaultWave;
-    if (existing != null) return existing;
-    late final Future<List<Track>> fut;
-    fut = _runSmartWave().whenComplete(() {
-      if (identical(_inFlightDefaultWave, fut)) _inFlightDefaultWave = null;
-    });
-    _inFlightDefaultWave = fut;
-    return fut;
-  }
-  return _runSmartWave(
-    seed: seed,
-    moodOverride: moodOverride,
-    characterOverride: characterOverride,
-    genreOverride: hasGenre ? genreOverride.trim() : null,
-    eraOverride: eraOverride,
-    freshOnly: freshOnly,
-    stateless: stateless,
-  );
-}
-
-Future<List<Track>> _runSmartWave({
-  Track? seed,
-  int? moodOverride,
-  int? characterOverride,
-  String? genreOverride,
-  int? eraOverride,
-  bool freshOnly = false,
-  bool stateless = false,
-}) async {
-  if (!stateless) {
-    waveDirectionChanged.value = false;
-  }
-  final nopeSet = <String>{};
-  try {
-    for (final line in (await syncExport(key: 'nope')).split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.isNotEmpty) nopeSet.add(trimmed);
-    }
-  } catch (_) {}
-  final bannedNorms = <String>{
-    for (final b in waveBans.value)
-      if (_primaryArtistNorm(b.name).isNotEmpty) _primaryArtistNorm(b.name),
-  };
-
-  Future<List<Track>> localFallback() async {
-    final List<Track> raw;
-    if (spotifyActive.value && seed != null) {
-      raw = await related(source: seed.source, id: seed.id).catchError((_) => const <Track>[]);
-    } else if (spotifyActive.value && genreOverride != null) {
-      raw = await searchIn(query: genreOverride, source: 'spotify');
-    } else if (seed != null) {
-      return const [];
-    } else {
-      raw = await myWave();
-    }
-    return [
-      for (final t in raw)
-        if (!_isBannedInWave(t, nopeSet, bannedNorms)) t,
-    ];
-  }
-
-  if (spotifyActive.value || !Api.instance.signedIn) return localFallback();
-
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _smartWaveResetEpoch;
-  bool stillValid() =>
-      Api.instance.sessionGeneration == startGen &&
-      _smartWaveResetEpoch == startEpoch;
-
-  // Cancel any pending 150ms feedback flush so we send claimed events once here,
-  // except in stateless mode where live session feedback must stay untouched.
-  List<Map<String, dynamic>> feedbackBatch = const [];
-  if (!stateless) {
-    _waveFeedbackTimer?.cancel();
-    feedbackBatch = WaveFeedback.claim();
-  }
-  try {
-    final (recent, heardLog) = await waveContext(40);
-    if (!stillValid()) return const <Track>[];
-    // Prioritize active player queue, disliked tracks, and NEWEST listens first
-    // so `.take(400)` never drops currently queued tracks or recent listens.
-    final heard = <String>{
-      for (final t in audio.tracks.reversed) '${t.source}:${t.id}',
-      for (final t in audio.queueFromWindow) '${t.source}:${t.id}',
-      ...nopeSet,
-      ...heardLog.reversed,
-    };
-    // Only count explicit dislikes or skips that actually happened inside wave mode
-    // so quick previews in Search/Playlists don't trigger wave direction changes.
-    final skippedArtists = stateless
-        ? const <String>[]
-        : <String>[
-            for (final e in feedbackBatch)
-              if ((e['outcome'] == 'dislike' || (e['outcome'] == 'skip' && e['in_wave'] == true)) &&
-                  (e['artist'] as String? ?? '').isNotEmpty)
-                e['artist'] as String,
-          ];
-    final effectiveMood = (moodOverride ?? (stateless ? 0 : waveMood.value)).clamp(0, 4);
-    final effectiveChar = (characterOverride ?? (moodOverride != null || stateless ? 0 : waveCharacter.value)).clamp(0, 3);
-    final allowLocalCandidates =
-        (genreOverride == null || genreOverride.isEmpty) && eraOverride == null && !freshOnly;
-    final clientCandidates = allowLocalCandidates
-        ? await _gatherLocalWaveCandidates(
-            recent: recent,
-            heard: heard,
-            nopeSet: nopeSet,
-            bannedNorms: bannedNorms,
-            seed: seed,
-          )
-        : const <Map<String, dynamic>>[];
-    if (!stillValid()) return const <Track>[];
-    final r = await Api.instance.post('/api/music/wave', {
-      'recent': recent,
-      'heard': heard.take(400).toList(),
-      'skipped_artists': skippedArtists,
-      'feedback': feedbackBatch,
-      'character': effectiveChar,
-      'mood': effectiveMood,
-      'duration_filter': waveDurationFilter.value,
-      if (stateless) 'stateless': true,
-      if (genreOverride != null && genreOverride.isNotEmpty) 'genre': genreOverride,
-      'era': ?eraOverride,
-      if (freshOnly) 'fresh_only': true,
-      if (clientCandidates.isNotEmpty) 'client_candidates': clientCandidates,
-      if (seed != null)
-        'seed': {
-          'source': seed.source,
-          'id': seed.id,
-          'title': seed.title,
-          'artist': seed.artist,
-          'artwork': seed.artwork,
-          'duration_sec': seed.durationSec,
-        },
-    });
-    if (!stillValid()) return const <Track>[];
-    if (!stateless) {
-      WaveFeedback.consume(feedbackBatch);
-      _applyWaveMeta(r);
-    }
-    final refreshedBanned = <String>{
-      ...bannedNorms,
-      for (final b in waveBans.value)
-        if (_primaryArtistNorm(b.name).isNotEmpty) _primaryArtistNorm(b.name),
-    };
-    final rawList = (r['tracks'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .toList();
-    final hydrated = await Future.wait<Track?>([
-      for (final raw in rawList) trackFromServerJson(raw),
-    ]);
-    if (!stillValid()) return const <Track>[];
-    final tracks = <Track>[];
-    final seenBatch = <String>{};
-    for (final t in hydrated) {
-      if (t != null &&
-          !_isBannedInWave(t, nopeSet, refreshedBanned) &&
-          seenBatch.add('${t.source}:${t.id}')) {
-        tracks.add(t);
-      }
-    }
-    if (tracks.isEmpty) return await localFallback();
-    final isDefault = seed == null &&
-        moodOverride == null &&
-        characterOverride == null &&
-        (genreOverride == null || genreOverride.isEmpty) &&
-        eraOverride == null &&
-        !freshOnly &&
-        !stateless;
-    if (!stateless) {
-      waveDirectionChanged.value = r['direction_changed'] == true;
-    }
-    if (isDefault && stillValid()) {
-      setSetting(
+  if (!live) return _buildWave(seed, moodOverride ?? 0, characterOverride ?? 0, freshOnly);
+  return _inFlightDefaultWave ??= () async {
+    final tracks = await _buildWave(null, waveMood.value, waveCharacter.value, false);
+    if (tracks.isNotEmpty) {
+      await setSetting(
         key: 'wave_cache_v1',
         value: jsonEncode([
           for (final t in tracks.take(40)) [t.source, t.id, t.title, t.artist, t.artwork, t.durationSec],
@@ -1093,17 +779,46 @@ Future<List<Track>> _runSmartWave({
       ).catchError((_) {});
     }
     return tracks;
-  } catch (_) {
-    if (!stateless && stillValid()) {
-      WaveFeedback.release(feedbackBatch);
-    }
-    return stillValid() ? localFallback() : const <Track>[];
-  }
+  }()
+      .whenComplete(() => _inFlightDefaultWave = null);
 }
 
-/// A server track → a playable one: web plays via the server's stream proxy,
-/// mobile via the local core's proxy while preserving server `durationSec`.
-Future<Track?> trackFromServerJson(Map<String, dynamic> j) async {
+Future<List<Track>> _buildWave(Track? seed, int mood, int character, bool freshOnly) async {
+  if (seed != null) {
+    return filterWaveTracks([
+      for (final t in await related(source: seed.source, id: seed.id))
+        if (t.source != seed.source || t.id != seed.id) t,
+    ]);
+  }
+  final liked = await _likedSongs();
+  final known = await _knownArtists(liked);
+  bool isKnown(Track t) => known.contains(_primaryArtistNorm(t.artist));
+
+  var tracks = switch ((freshOnly, mood, character)) {
+    (true, _, _) => await _freshWave(),
+    (_, > 0, _) => await _moodWave(mood, known),
+    (_, _, 3) => await _popularWave(),
+    _ => await myWave(),
+  };
+  // Without any taste yet every mix gets the same popular songs: vary the order.
+  if (known.isEmpty) tracks = [...tracks]..shuffle();
+  if (character == 1) {
+    // A mood's songs by known artists come first; without a mood the liked songs lead.
+    final familiar = tracks.where(isKnown).toList();
+    tracks = mood > 0 ? familiar : [...(liked..shuffle()).take(20), ...familiar];
+  } else if (character == 2) {
+    tracks = [for (final t in tracks) if (!isKnown(t)) t];
+  }
+  tracks = await filterWaveTracks(tracks);
+  if (waveDurationFilter.value) tracks = tracks.where(isSongLength).toList();
+  // Songs just heard only come back when there is nothing else.
+  final heard = {for (final e in (await waveContext(60)).$1) '${e['source']}:${e['id']}'};
+  final unheard = [for (final t in tracks) if (!heard.contains('${t.source}:${t.id}')) t];
+  return spaceArtists(unheard.length >= 10 ? unheard : tracks).take(40).toList();
+}
+
+/// A stored track → a playable one, keeping its length.
+Future<Track?> trackFromJson(Map<String, dynamic> j) async {
   final source = j['source'] as String? ?? '';
   final id = j['id'] as String? ?? '';
   if (source.isEmpty || id.isEmpty) return null;

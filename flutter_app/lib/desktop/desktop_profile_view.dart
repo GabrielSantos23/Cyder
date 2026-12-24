@@ -1,4 +1,4 @@
-// Desktop Profile view («Perfil» & `/u/<handle>`) matching `server/src/desktop/views.js` `V.profile` / `V.u`.
+// «Perfil»: the person's picture, showcase, playlists and rhythm, all kept on this computer.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -7,19 +7,15 @@ import 'dart:math' as math;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
-import '../api.dart';
 import '../app_gradient.dart' show appGradient, saveAppGradient;
 import '../art.dart';
 import '../artist_avatars.dart' show lookupArtistAvatar;
-import '../avatar.dart' show BetaBadge;
+import '../artist_page.dart' show showTrackMenu;
 import '../confirm_dialog.dart';
-import '../country_flag_picker.dart';
 import '../crop_page.dart';
 import '../flow_surface.dart'
-    show FlowPlasmaTarget, FlowSurfaceCanvas, FlowSurfaceMode, FlowTextVeil;
+    show FlowTextVeil;
 import '../history.dart' show WeekData, historyVersion, listenHistory, weekSummary;
 import '../i18n.dart';
 import '../library_page.dart'
@@ -30,45 +26,20 @@ import '../library_page.dart'
         playlistsVersion,
         tracksWord;
 import '../listen_buckets.dart' show listenBuckets;
+import '../local_profile.dart';
 import '../main.dart' show audio;
-import '../optimistic.dart' show optimisticChanges, withOptimistic;
 import '../player_extras.dart' show favoritesVersion;
 import '../profile_model.dart';
-import '../profile_page.dart' show loadPrivacy, profileVersion;
 import '../profile_rhythm_widget.dart'
     show ProfileWeeklyRhythm, rollingWeekToMonToSun;
-import '../profile_view.dart' show relTime;
 import '../search_source_preset.dart'
     show artistSourceDisplayLabel, searchWithSelectedSource;
 import '../settings_page.dart' show tick;
 import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
-import '../social.dart'
-    show
-        Friends,
-        VisitorProfileThemeScope,
-        deleteProfileComment,
-        invalidateProfileCache,
-        loadFriends,
-        openProfileTrackMenu,
-        parseProfileUser,
-        postProfileComment,
-        profileFromServer,
-        profileLink,
-        publishProfile,
-        searchPeople,
-        toggleCommentLike;
+import '../spotify_mode.dart' show spotifyUser;
 import '../src/rust/api/core.dart';
 import '../src/rust/api/library.dart';
-import '../sync.dart'
-    show
-        cacheLocalAccountMeta,
-        loadCachedAccountMeta,
-        syncNow,
-        toggleArtistFollowWithServer;
-import '../theme.dart' show resolveAccentColor, themeAccent;
 import '../tile_order.dart' show TileOrder, favTileId;
-import '../together.dart' show Together, joinRoom;
-import '../ws_client.dart' show WsClient;
 import 'desktop_dialogs.dart' show desktopSolidDialogTheme;
 import 'desktop_motion.dart' show DesktopCascadeItem;
 import 'desktop_theme_tokens.dart'
@@ -85,97 +56,45 @@ const _bioKey = 'profile_bio_v1';
 const _showcaseKey = 'profile_showcase_v1';
 const _showcaseMetaKey = 'profile_showcase_meta_v1';
 const _bannerKey = 'profile_banner_v1';
-const _bannerRemoved = 'removed';
-const _cachedOwnProfileKey = 'cached_own_profile_v1';
-
-String? _stripFileUri(String? url) =>
-    (url == null || url.isEmpty || url.startsWith('file:')) ? null : url;
-
-String? _safeAccountAvatarUrl(Account? acc) {
-  if (acc == null) return null;
-  final raw = acc.avatarUrl;
-  if (raw != null && raw.isNotEmpty && !raw.startsWith('file:')) return raw;
-  final remote = acc.json['avatar'];
-  if (remote is String && remote.isNotEmpty) {
-    return remote.startsWith('http') ? remote : '$apiBase$remote';
-  }
-  return null;
-}
-
-class _ProfileGlassScope extends InheritedWidget {
-  const _ProfileGlassScope({required this.glass, required super.child});
-
-  final bool? glass;
-
-  @override
-  bool updateShouldNotify(_ProfileGlassScope oldWidget) =>
-      glass != oldWidget.glass;
-}
 
 class _ProfileBundle {
   const _ProfileBundle({
     required this.profile,
-    required this.isOwn,
-    this.privacy = const ProfilePrivacy(),
     this.showcaseTracks = const [],
     this.favorites = const [],
     this.playlists = const [],
     this.orderedTileIds = const [],
-    this.incomingRequests = const [],
-    this.outgoingRequests = const [],
-    this.visitorFollowers = const [],
-    this.visitorFollowing = const [],
+    this.followed = const [],
     this.weekData,
     this.dayParts,
-    this.offline = false,
   });
 
   final Profile profile;
-  final bool isOwn;
-  final ProfilePrivacy privacy;
   final List<Track> showcaseTracks;
   final List<Track> favorites;
   final List<PlaylistInfo> playlists;
   final List<String> orderedTileIds;
-  final List<ProfileUser> incomingRequests;
-  final List<ProfileUser> outgoingRequests;
-  final List<ProfileUser> visitorFollowers;
-  final List<ProfileUser> visitorFollowing;
+
+  /// Each artist once, whatever the source.
+  final List<FollowedArtist> followed;
   final WeekData? weekData;
   final List<double>? dayParts;
-  final bool offline;
 
   _ProfileBundle copyWith({
     Profile? profile,
-    bool? isOwn,
-    ProfilePrivacy? privacy,
     List<Track>? showcaseTracks,
-    List<Track>? favorites,
-    List<PlaylistInfo>? playlists,
-    List<String>? orderedTileIds,
-    List<ProfileUser>? incomingRequests,
-    List<ProfileUser>? outgoingRequests,
-    List<ProfileUser>? visitorFollowers,
-    List<ProfileUser>? visitorFollowing,
     WeekData? weekData,
     List<double>? dayParts,
-    bool? offline,
   }) {
     return _ProfileBundle(
       profile: profile ?? this.profile,
-      isOwn: isOwn ?? this.isOwn,
-      privacy: privacy ?? this.privacy,
       showcaseTracks: showcaseTracks ?? this.showcaseTracks,
-      favorites: favorites ?? this.favorites,
-      playlists: playlists ?? this.playlists,
-      orderedTileIds: orderedTileIds ?? this.orderedTileIds,
-      incomingRequests: incomingRequests ?? this.incomingRequests,
-      outgoingRequests: outgoingRequests ?? this.outgoingRequests,
-      visitorFollowers: visitorFollowers ?? this.visitorFollowers,
-      visitorFollowing: visitorFollowing ?? this.visitorFollowing,
+      favorites: favorites,
+      playlists: playlists,
+      orderedTileIds: orderedTileIds,
+      followed: followed,
       weekData: weekData ?? this.weekData,
       dayParts: dayParts ?? this.dayParts,
-      offline: offline ?? this.offline,
     );
   }
 }
@@ -184,32 +103,19 @@ class DesktopProfileView extends StatefulWidget {
   const DesktopProfileView({
     super.key,
     required this.nav,
-    this.handle,
   });
 
   final DesktopNavController nav;
-  final String? handle;
 
   @override
   State<DesktopProfileView> createState() => _DesktopProfileViewState();
 }
 
 class _DesktopProfileViewState extends State<DesktopProfileView> {
-  static const int _maxMemVisitors = 24;
   static const int _maxArtistAvatars = 128;
 
   static _ProfileBundle? _memOwn;
-  static int? _memOwnId;
-  static final Map<String, _ProfileBundle> _memVisitor = {};
   static final Map<String, String?> _artistAvatars = {};
-
-  static void _putMemVisitor(String key, _ProfileBundle bundle) {
-    _memVisitor.remove(key);
-    _memVisitor[key] = bundle;
-    while (_memVisitor.length > _maxMemVisitors) {
-      _memVisitor.remove(_memVisitor.keys.first);
-    }
-  }
 
   static void _putArtistAvatar(String name, String? url) {
     _artistAvatars.remove(name);
@@ -219,26 +125,16 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     }
   }
 
-  _ProfileBundle? _bundle;
-  bool _loading = true;
-  String? _error;
-  bool _busyFriend = false;
-  bool _busyRoom = false;
-  bool _postingComment = false;
-  bool _loadingMoreComments = false;
-  String? _friendRoomCode;
-  String? _wsProfileTopic;
+  _ProfileBundle _bundle = _memOwn ??
+      _ProfileBundle(profile: Profile(name: profileName), orderedTileIds: const [favTileId]);
   int _loadSeq = 0;
 
   Set<String> _likedKeys = const {};
   String? _playingKey;
   bool _isPlaying = false;
-  List<ProfileComment> _extraComments = const [];
 
   final ScrollController _scrollCtrl = ScrollController();
   final ValueNotifier<bool> _heroWaveVisible = ValueNotifier<bool>(true);
-  final TextEditingController _commentCtrl = TextEditingController();
-  final FocusNode _commentFocus = FocusNode();
   StreamSubscription<MediaItem?>? _mediaSub;
   StreamSubscription<bool>? _playingSub;
 
@@ -252,15 +148,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
 
   bool get _inTest =>
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
-
-  bool get _isOwnRoute =>
-      widget.handle == null || widget.handle!.trim().isEmpty;
-
-  String get _cleanHandle {
-    var h = (widget.handle ?? '').trim();
-    if (h.startsWith('@')) h = h.substring(1);
-    return h;
-  }
 
   Future<T?> _safeCall<T>(FutureOr<T?> Function() fn) async {
     try {
@@ -296,59 +183,18 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     }
   }
 
-  void _syncWsTopic(int id) {
-    final next = id > 0 ? 'profile:$id' : null;
-    if (next == _wsProfileTopic) return;
-    try {
-      if (_wsProfileTopic != null) {
-        WsClient.instance.unsubscribeTopic(_wsProfileTopic!);
-      }
-      _wsProfileTopic = next;
-      if (next != null && !_inTest) {
-        WsClient.instance.subscribeTopic(next);
-      }
-    } catch (_) {
-      _wsProfileTopic = next;
-    }
-  }
-
-  void _onWsCommentsChanged() {
-    if (!mounted) return;
-    final ev = WsClient.instance.lastCommentEvent.value;
-    final myPid = _bundle?.profile.id ?? 0;
-    if (ev != null &&
-        ev['profile_id'] is num &&
-        myPid > 0 &&
-        (ev['profile_id'] as num).toInt() != myPid) {
-      return;
-    }
-    unawaited(_loadProfile(refresh: true, silent: true));
-  }
-
   void _onLocalDataChanged() {
     if (!mounted) return;
-    if (_bundle?.isOwn == true || _isOwnRoute) {
-      unawaited(_loadProfile(refresh: true, silent: true));
-    } else {
-      unawaited(_loadLikes());
-    }
+    unawaited(_loadProfile());
   }
 
   void _onHistoryChanged() {
     if (!mounted) return;
-    if (_bundle?.isOwn == true || _isOwnRoute) {
-      unawaited(_refreshOwnStatsOnly());
-    }
+    unawaited(_refreshOwnStatsOnly());
   }
 
   Future<void> _refreshOwnStatsOnly() async {
-    final cur = _bundle;
-    if (cur == null || !cur.isOwn) {
-      unawaited(_loadProfile(refresh: false, silent: true));
-      return;
-    }
     final seq = _loadSeq;
-    final epoch = Api.instance.sessionGeneration;
     final stF = _safeCall(() => stats());
     final topF = _safeCall(() => topArtists(limit: 8));
     final histF = _safeCall(() => listenHistory());
@@ -360,12 +206,11 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     final hist = await histF ?? const <(Track, DateTime)>[];
     final wk = await weekF;
     final (bucketWeek, bucketParts) = await bucketsF ?? (null, null);
-    if (!mounted || seq != _loadSeq || epoch != Api.instance.sessionGeneration) {
+    if (!mounted || seq != _loadSeq) {
       return;
     }
 
     final latest = _bundle;
-    if (latest == null || !latest.isOwn) return;
 
     var dayParts = bucketParts;
     if (dayParts == null && hist.isNotEmpty) {
@@ -386,12 +231,10 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             ? rollingWeekToMonToSun(bucketWeek)
             : null);
     final nextStats = ProfileStats(
-      hours: st?.hours ?? prevStats?.hours ?? 0,
-      plays: st?.plays ?? prevStats?.plays ?? 0,
-      topArtists: top.isNotEmpty ? top : (prevStats?.topArtists ?? const []),
-      tracksInLibrary: prevStats?.tracksInLibrary ?? 0,
-      weekHours: wkMonToSun ?? prevStats?.weekHours,
-      dayParts: dayParts ?? prevStats?.dayParts,
+      hours: st?.hours ?? prevStats.hours,
+      plays: st?.plays ?? prevStats.plays,
+      topArtists: top.isNotEmpty ? top : prevStats.topArtists,
+      weekHours: wkMonToSun ?? prevStats.weekHours,
     );
     final nextProfile = latest.profile.copyWith(stats: nextStats);
     final nextBundle = latest.copyWith(
@@ -406,7 +249,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
 
   void _onProfileVersionChanged() {
     if (!mounted) return;
-    unawaited(_loadProfile(refresh: true, silent: true));
+    unawaited(_loadProfile());
   }
 
   @override
@@ -415,33 +258,14 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     _scrollCtrl.addListener(_onProfileScroll);
     _syncAudioState();
     _hookAudio();
-    Api.instance.account.addListener(_onLocalDataChanged);
     profileVersion.addListener(_onProfileVersionChanged);
     favoritesVersion.addListener(_onLocalDataChanged);
     playlistsVersion.addListener(_onLocalDataChanged);
     historyVersion.addListener(_onHistoryChanged);
-    WsClient.instance.commentsVersion.addListener(_onWsCommentsChanged);
+    spotifyUser.addListener(_onLocalDataChanged);
 
-    _primeFromMemory();
     unawaited(_loadLikes());
-    unawaited(_loadProfile(refresh: true));
-  }
-
-  @override
-  void didUpdateWidget(covariant DesktopProfileView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.handle != widget.handle) {
-      _commentCtrl.clear();
-      _friendRoomCode = null;
-      _error = null;
-      _extraComments = const [];
-      _loadingMoreComments = false;
-      _heroWaveVisible.value =
-          !_scrollCtrl.hasClients || _scrollCtrl.offset < 380.0;
-      _syncWsTopic(0);
-      _primeFromMemory();
-      unawaited(_loadProfile(refresh: true));
-    }
+    unawaited(_loadProfile());
   }
 
   @override
@@ -449,17 +273,13 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     _scrollCtrl.removeListener(_onProfileScroll);
     _scrollCtrl.dispose();
     _heroWaveVisible.dispose();
-    Api.instance.account.removeListener(_onLocalDataChanged);
     profileVersion.removeListener(_onProfileVersionChanged);
     favoritesVersion.removeListener(_onLocalDataChanged);
     playlistsVersion.removeListener(_onLocalDataChanged);
     historyVersion.removeListener(_onHistoryChanged);
-    WsClient.instance.commentsVersion.removeListener(_onWsCommentsChanged);
     _mediaSub?.cancel();
     _playingSub?.cancel();
-    _commentCtrl.dispose();
-    _commentFocus.dispose();
-    _syncWsTopic(0);
+    spotifyUser.removeListener(_onLocalDataChanged);
     if (desktopProfileHasBanner.value) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         desktopProfileHasBanner.value = false;
@@ -468,68 +288,12 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     super.dispose();
   }
 
-  void _syncProfileBannerFlag(Profile? profile) {
-    final hasBanner =
-        profile?.bannerUrl != null && profile!.bannerUrl!.trim().isNotEmpty;
+  void _syncProfileBannerFlag(Profile profile) {
+    final hasBanner = profile.bannerUrl != null;
     if (desktopProfileHasBanner.value == hasBanner) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) desktopProfileHasBanner.value = hasBanner;
     });
-  }
-
-  void _primeFromMemory() {
-    if (_isOwnRoute) {
-      final acc = Api.instance.account.value;
-      final accId = acc?.id ?? 0;
-      if (_memOwn != null && _memOwnId == accId) {
-        _bundle = _memOwn;
-        _loading = false;
-      } else {
-        _bundle = _synthesizeFallbackOwn(acc);
-        _loading = false;
-      }
-      _syncWsTopic(_bundle?.profile.id ?? 0);
-    } else {
-      final k = _cleanHandle.toLowerCase();
-      final cached = _memVisitor.remove(k);
-      if (cached != null) _memVisitor[k] = cached;
-      _bundle = cached;
-      _loading = cached == null;
-      _syncWsTopic(cached?.profile.id ?? 0);
-    }
-  }
-
-  _ProfileBundle _synthesizeFallbackOwn(Account? rawAcc) {
-    final acc = rawAcc ?? Account(const {'id': 0});
-    final hasIdentity =
-        (acc.username != null && acc.username!.isNotEmpty) || acc.id > 0;
-    final p = Profile(
-      id: acc.id,
-      name: acc.title,
-      username: acc.username,
-      avatarUrl: _safeAccountAvatarUrl(acc),
-      bannerUrl: acc.bannerUrl,
-      tester: acc.tester,
-      bio: null,
-      activity: const ProfileActivity(kind: ActivityKind.online),
-      friendsCount: 0,
-      followersCount: 0,
-      followingCount: 0,
-      showcase: const [],
-      stats: const ProfileStats(hours: 0, plays: 0),
-      playlists: const [],
-      friends: const [],
-      comments: const [],
-      commentsTotal: 0,
-      canComment: hasIdentity,
-      joinedAt: acc.createdAt,
-      followedArtists: const [],
-    );
-    return _ProfileBundle(
-      profile: p,
-      isOwn: true,
-      orderedTileIds: const [favTileId],
-    );
   }
 
   Future<void> _loadLikes() async {
@@ -540,41 +304,8 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     });
   }
 
-  Future<void> _loadProfile({bool refresh = false, bool silent = false}) async {
+  Future<void> _loadProfile() async {
     final seq = ++_loadSeq;
-    if (_isOwnRoute) {
-      await _loadOwn(seq, refresh: refresh);
-      return;
-    }
-    final handle = _cleanHandle;
-    final me = Api.instance.account.value;
-    final isSameAsMe = me != null &&
-        ((me.username != null &&
-                me.username!.isNotEmpty &&
-                me.username!.toLowerCase() == handle.toLowerCase()) ||
-            (me.id > 0 && handle == 'id:${me.id}'));
-    if (isSameAsMe) {
-      await _loadOwn(seq, refresh: refresh);
-      return;
-    }
-    await _loadVisitor(seq, handle, refresh: refresh, silent: silent);
-  }
-
-  Future<void> _loadOwn(int seq, {bool refresh = true}) async {
-    final epoch = Api.instance.sessionGeneration;
-    var acc = Api.instance.account.value;
-    if ((acc == null ||
-            (acc.id <= 0 && (acc.username == null || acc.username!.isEmpty))) &&
-        Api.instance.signedIn) {
-      final cachedAcc = await _safeCall(() => loadCachedAccountMeta());
-      if (epoch != Api.instance.sessionGeneration) return;
-      if (cachedAcc != null) acc = cachedAcc;
-    }
-    acc ??= Account(const {'id': 0});
-    if (acc.id > 0 || (acc.username != null && acc.username!.isNotEmpty)) {
-      unawaited(cacheLocalAccountMeta(acc));
-    }
-
     final stF = _safeCall(() => stats());
     final topF = _safeCall(() => topArtists(limit: 8));
     final plsF = _safeCall(() => playlists());
@@ -585,59 +316,10 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     final bucketsF = _safeCall(() => listenBuckets());
     final bioF = _safeCall(() => getSetting(key: _bioKey));
     final bannerF = _safeCall(() => getSetting(key: _bannerKey));
-    final privacyF = _safeCall(() => loadPrivacy());
     final pinnedF = _safeCall(() => getSetting(key: _showcaseKey));
     final showcaseMetaF = _safeCall(() => getSetting(key: _showcaseMetaKey));
-    final cachedOwnRawF = _safeCall(() => getSetting(key: _cachedOwnProfileKey));
     if (!_inTest) {
       await _safeCall(() => TileOrder.instance.load());
-    }
-
-    final myHandle = (acc.username != null && acc.username!.isNotEmpty)
-        ? acc.username!
-        : (acc.id > 0 ? 'id:${acc.id}' : null);
-
-    var networkFailed = false;
-    Friends? fr;
-    Map<String, dynamic>? srv;
-
-    if (Api.instance.signedIn) {
-      try {
-        fr = await loadFriends(fallbackToCache: true);
-      } catch (_) {
-        networkFailed = true;
-        fr = await _safeCall(() => loadFriends(cachedOnly: true));
-      }
-      if (myHandle != null) {
-        try {
-          srv = await Api.instance.user(
-            myHandle,
-            refresh: refresh,
-            fallbackToCache: true,
-          );
-        } catch (_) {
-          networkFailed = true;
-          srv = await _safeCall(() => Api.instance.cachedUser(myHandle));
-        }
-      }
-    }
-
-    if (!mounted || seq != _loadSeq || epoch != Api.instance.sessionGeneration) {
-      return;
-    }
-
-    Profile? cachedOwnP;
-    final rawCachedOwn = await cachedOwnRawF;
-    if (rawCachedOwn != null && rawCachedOwn.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawCachedOwn);
-        if (decoded is Map) {
-          final parsed = Profile.fromJson(Map<String, dynamic>.from(decoded));
-          if (acc.id == 0 || parsed.id == 0 || parsed.id == acc.id) {
-            cachedOwnP = parsed;
-          }
-        }
-      } catch (_) {}
     }
 
     final st = await stF;
@@ -660,7 +342,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     final (bucketWeek, bucketParts) = await bucketsF ?? (null, null);
     final bio = await bioF;
     final banner = await bannerF;
-    final privacy = (await privacyF) ?? const ProfilePrivacy();
 
     List<String> pinned;
     try {
@@ -671,16 +352,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
       pinned = const [];
     }
 
-    Profile? srvP;
-    if (srv != null) {
-      try {
-        srvP = profileFromServer(srv);
-      } catch (_) {}
-    }
-
-    // Resolve showcase tracks from favorites & history first, then fall back to
-    // persisted showcase metadata (`profile_showcase_meta_v1`) and cached/server
-    // showcase entries (for tracks pinned from global search or another device).
+    // Tracks pinned from a search are in neither list: their saved details stand in.
     final lookup = <String, Track>{};
     for (final (ht, _) in hist) {
       lookup.putIfAbsent('${ht.source}:${ht.id}', () => ht);
@@ -689,17 +361,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
       lookup['${t.source}:${t.id}'] = t;
     }
     final persistedMeta = _parseShowcaseMeta(await showcaseMetaF);
-    final metaLookup = <String, ProfileTrack>{};
-    for (final pt in cachedOwnP?.showcase ?? const <ProfileTrack>[]) {
-      metaLookup['${pt.source}:${pt.id}'] = pt;
-    }
-    for (final pt in srvP?.showcase ?? const <ProfileTrack>[]) {
-      metaLookup['${pt.source}:${pt.id}'] = pt;
-    }
-    metaLookup.addAll(persistedMeta);
-
     final showcaseTracks = <Track>[];
-    var metaNeedsPersist = false;
     for (final k in pinned) {
       if (showcaseTracks.length >= showcaseMax) break;
       final localTrack = lookup[k];
@@ -707,30 +369,14 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
         showcaseTracks.add(localTrack);
         continue;
       }
-      final fallbackPt = metaLookup[k];
+      final fallbackPt = persistedMeta[k];
       if (fallbackPt != null) {
-        final hydrated = await _hydrateTrackFromProfileTrack(fallbackPt);
-        showcaseTracks.add(hydrated);
-        if (!persistedMeta.containsKey(k)) {
-          metaNeedsPersist = true;
-        }
+        showcaseTracks.add(await _hydrateTrackFromProfileTrack(fallbackPt));
       }
     }
-    if (!mounted || seq != _loadSeq || epoch != Api.instance.sessionGeneration) {
+    if (!mounted || seq != _loadSeq) {
       return;
     }
-    if (metaNeedsPersist && showcaseTracks.isNotEmpty) {
-      final mergedMeta = <String, dynamic>{
-        for (final t in showcaseTracks)
-          '${t.source}:${t.id}': _toProfileTrack(t).toJson(),
-      };
-      unawaited(
-        _safeCall(
-          () => setSetting(key: _showcaseMetaKey, value: jsonEncode(mergedMeta)),
-        ),
-      );
-    }
-
     // Compute dayParts from listenBuckets or history timestamps.
     var dayParts = bucketParts;
     if (dayParts == null && hist.isNotEmpty) {
@@ -744,20 +390,15 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
       }
     }
 
-    final localBannerOk = banner != null &&
-        banner.isNotEmpty &&
-        banner != _bannerRemoved &&
-        banner.contains('/banner_') &&
-        await File(banner).exists();
-    if (!mounted || seq != _loadSeq || epoch != Api.instance.sessionGeneration) {
+    // Earlier versions saved a plain path.
+    final bannerUrl = switch (banner) {
+      final b? when b.startsWith('file:') => b,
+      final b? when b.contains('/banner_') && await File(b).exists() => Uri.file(b).toString(),
+      _ => null,
+    };
+    if (!mounted || seq != _loadSeq) {
       return;
     }
-    final serverBanner = acc.bannerUrl ?? srvP?.bannerUrl ?? cachedOwnP?.bannerUrl;
-    final bannerUrl = banner == _bannerRemoved
-        ? null
-        : localBannerOk
-            ? Uri.file(banner).toString()
-            : serverBanner;
 
     final arrangedIds = _inTest
         ? <String>[favTileId, for (final p in pls) p.id]
@@ -766,43 +407,11 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             for (final p in pls) p.id: p.tracks.length,
           });
 
-    final localPlaylists = [
-      for (final p in pls)
-        ProfilePlaylist(
-          id: p.id,
-          name: p.name,
-          trackCount: p.tracks.length,
-          artworks: switch (_inTest ? null : TileOrder.instance.playlistCover(p.id)) {
-            final custom? when custom.startsWith('/') => ['$apiBase$custom'],
-            final custom? => [custom],
-            null => [
-                for (final t in p.tracks)
-                  if (t.artwork != null && t.artwork!.isNotEmpty) t.artwork!,
-              ].take(4).toList(),
-          },
-        ),
-    ];
-
-    final g = appGradient.value;
-    final accId = themeAccent.value;
-    final syncedAcc = accId == 'system' ? null : resolveAccentColor(accId);
-    var ownTheme = g.copyWith(accent: syncedAcc, clearAccent: accId == 'system');
-    if (ownTheme.mode == 'pinned') {
-      final firstArt = showcaseTracks.firstOrNull?.artwork;
-      if (firstArt != null && firstArt.startsWith('https://')) {
-        ownTheme = ownTheme.copyWith(art: firstArt);
-      }
-    }
-
     final seenArtists = <String>{};
-    final dedupFollowed = <ProfileArtist>[];
-    for (final a in flw) {
-      final key = a.name.trim().toLowerCase();
-      if (key.isEmpty || !seenArtists.add(key)) continue;
-      dedupFollowed.add(
-        ProfileArtist(source: a.source, name: a.name, avatar: a.avatar),
-      );
-    }
+    final dedupFollowed = [
+      for (final a in flw)
+        if (a.name.trim().isNotEmpty && seenArtists.add(a.name.trim().toLowerCase())) a,
+    ];
 
     final curTrack = () {
       try {
@@ -826,258 +435,45 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             : null) ??
         (bucketWeek != null && bucketWeek.length == 7
             ? rollingWeekToMonToSun(bucketWeek)
-            : null) ??
-        cachedOwnP?.stats?.weekHours;
-    final libTracks =
-        favs.length + pls.fold<int>(0, (sum, p) => sum + p.tracks.length);
+            : null);
 
     final profile = Profile(
-      id: acc.id != 0 ? acc.id : (srvP?.id ?? cachedOwnP?.id ?? 0),
-      name: acc.id != 0 ||
-              (acc.displayName != null && acc.displayName!.isNotEmpty) ||
-              (acc.username != null && acc.username!.isNotEmpty)
-          ? acc.title
-          : (srvP?.name ?? cachedOwnP?.name ?? acc.title),
-      username: acc.username ?? srvP?.username ?? cachedOwnP?.username,
-      avatarUrl: _safeAccountAvatarUrl(acc) ??
-          _stripFileUri(srvP?.avatarUrl) ??
-          _stripFileUri(cachedOwnP?.avatarUrl),
+      name: profileName,
+      avatarUrl: profileAvatar,
       bannerUrl: bannerUrl,
-      tester: acc.tester || (srvP?.tester ?? false) || (cachedOwnP?.tester ?? false),
-      bio: bio ?? srvP?.bio ?? cachedOwnP?.bio,
-      theme: ownTheme,
-      activity: curTrack != null
-          ? ProfileActivity(kind: ActivityKind.listening, track: curTrack)
-          : const ProfileActivity(kind: ActivityKind.online),
+      bio: bio,
       currentTrack: curTrack,
-      showcase: showcaseTracks.isNotEmpty
-          ? [for (final t in showcaseTracks) _toProfileTrack(t)]
-          : (pinned.isNotEmpty && cachedOwnP?.showcase != null
-              ? cachedOwnP!.showcase!
-              : const []),
+      showcase: [for (final t in showcaseTracks) _toProfileTrack(t)],
       stats: ProfileStats(
-        hours: st?.hours ?? cachedOwnP?.stats?.hours ?? 0,
-        plays: st?.plays ?? cachedOwnP?.stats?.plays ?? 0,
-        topArtists: top.isNotEmpty ? top : (cachedOwnP?.stats?.topArtists ?? const []),
-        tracksInLibrary: libTracks,
+        hours: st?.hours ?? 0,
+        plays: st?.plays ?? 0,
+        topArtists: top,
         weekHours: weekHours,
-        dayParts: dayParts ?? cachedOwnP?.stats?.dayParts,
       ),
-      playlists: localPlaylists,
-      friends: fr?.friends ?? srvP?.friends ?? cachedOwnP?.friends ?? const [],
-      friendsCount: fr?.friends.length ??
-          srvP?.friendsCount ??
-          cachedOwnP?.friendsCount ??
-          0,
-      followersCount: fr?.incoming.length ??
-          srvP?.followersCount ??
-          cachedOwnP?.followersCount ??
-          0,
-      followingCount: fr?.outgoing.length ??
-          srvP?.followingCount ??
-          cachedOwnP?.followingCount ??
-          0,
-      comments: srvP?.comments ?? cachedOwnP?.comments ?? const [],
-      commentsTotal: srvP?.commentsTotal ?? cachedOwnP?.commentsTotal ?? 0,
-      canComment: myHandle != null,
-      joinedAt: acc.createdAt ?? srvP?.joinedAt ?? cachedOwnP?.joinedAt,
-      followedArtists: dedupFollowed,
     );
 
-    if (!mounted || seq != _loadSeq || epoch != Api.instance.sessionGeneration) {
+    if (!mounted || seq != _loadSeq) {
       return;
-    }
-
-    if (!networkFailed || cachedOwnP == null) {
-      final cacheJson = profile.toJson();
-      final safeAv = _stripFileUri(profile.avatarUrl);
-      if (safeAv != null) {
-        cacheJson['avatar_url'] = safeAv;
-      } else {
-        cacheJson.remove('avatar_url');
-      }
-      final safeBan =
-          _stripFileUri(profile.bannerUrl) ?? _stripFileUri(serverBanner);
-      if (safeBan != null) {
-        cacheJson['banner_url'] = safeBan;
-      } else {
-        cacheJson.remove('banner_url');
-      }
-      unawaited(
-        _safeCall(
-          () => setSetting(
-            key: _cachedOwnProfileKey,
-            value: jsonEncode(cacheJson),
-          ),
-        ),
-      );
-    }
-    if (!networkFailed && myHandle != null && Api.instance.signedIn) {
-      unawaited(publishProfile(profile, privacy));
     }
 
     final nextBundle = _ProfileBundle(
       profile: profile,
-      isOwn: true,
-      privacy: privacy,
       showcaseTracks: showcaseTracks,
       favorites: favs,
       playlists: pls,
       orderedTileIds: arrangedIds,
-      incomingRequests: fr?.incoming ?? const [],
-      outgoingRequests: fr?.outgoing ?? const [],
+      followed: dedupFollowed,
       weekData: wk,
       dayParts: dayParts,
-      offline: networkFailed,
     );
 
     _memOwn = nextBundle;
-    _memOwnId = acc.id;
-    _syncWsTopic(profile.id);
 
     setState(() {
       _bundle = nextBundle;
-      _loading = false;
-      _error = null;
-      _extraComments = const [];
       _likedKeys = likedKeysWith(favs);
     });
-    _prefetchArtistAvatars(profile.stats?.topArtists ?? const []);
-  }
-
-  Future<void> _loadVisitor(
-    int seq,
-    String handle, {
-    bool refresh = false,
-    bool silent = false,
-  }) async {
-    final epoch = Api.instance.sessionGeneration;
-    if (!silent && _bundle == null && mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
-
-    // Show disk cache immediately while live request runs.
-    if (!silent && _bundle == null) {
-      final cachedJson = await _safeCall(() => Api.instance.cachedUser(handle));
-      if (cachedJson != null &&
-          mounted &&
-          seq == _loadSeq &&
-          epoch == Api.instance.sessionGeneration) {
-        try {
-          final parsed = _parseVisitorBundle(cachedJson);
-          setState(() {
-            _bundle = parsed;
-            _loading = false;
-          });
-          _syncWsTopic(parsed.profile.id);
-        } catch (_) {}
-      }
-    }
-
-    if (!Api.instance.signedIn && _bundle == null) {
-      if (!mounted ||
-          seq != _loadSeq ||
-          epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-      setState(() {
-        _loading = false;
-        _error = tr('Entre na conta para ver perfis');
-      });
-      return;
-    }
-
-    try {
-      final raw = await Api.instance.user(handle, refresh: refresh);
-      if (!mounted ||
-          seq != _loadSeq ||
-          epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-      final parsed = _parseVisitorBundle(raw);
-      if (parsed.profile.id > 0 &&
-          parsed.profile.id == Api.instance.account.value?.id) {
-        await _loadOwn(seq, refresh: refresh);
-        return;
-      }
-      _putMemVisitor(handle.toLowerCase(), parsed);
-      if (parsed.profile.handle.isNotEmpty) {
-        _putMemVisitor(parsed.profile.handle.toLowerCase(), parsed);
-      }
-      _syncWsTopic(parsed.profile.id);
-      setState(() {
-        _bundle = parsed;
-        _loading = false;
-        _error = null;
-        _extraComments = const [];
-      });
-      _prefetchArtistAvatars(parsed.profile.stats?.topArtists ?? const []);
-      _refreshFriendRoom(
-        parsed.profile.handle.isNotEmpty ? parsed.profile.handle : handle,
-        seq: seq,
-        epoch: epoch,
-      );
-    } catch (e) {
-      if (!mounted ||
-          seq != _loadSeq ||
-          epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-      final msg = e is ApiException && e.code == 'network'
-          ? tr('Sem conexão com o servidor')
-          : tr('Perfil não encontrado');
-      setState(() {
-        _loading = false;
-        if (_bundle == null) _error = msg;
-      });
-    }
-  }
-
-  _ProfileBundle _parseVisitorBundle(Map<String, dynamic> raw) {
-    final prof = profileFromServer(raw);
-    List<ProfileUser> parseUsers(Object? list) {
-      if (list is! List) return const [];
-      return [
-        for (final item in list)
-          if (item is Map) parseProfileUser(Map<String, dynamic>.from(item)),
-      ];
-    }
-
-    final followers = parseUsers(raw['followers']);
-    final following = parseUsers(raw['following_users'] ?? raw['following']);
-    return _ProfileBundle(
-      profile: prof,
-      isOwn: false,
-      visitorFollowers: followers,
-      visitorFollowing: following,
-    );
-  }
-
-  void _refreshFriendRoom(
-    String handle, {
-    required int seq,
-    required int epoch,
-  }) {
-    if (handle.isEmpty || _inTest) return;
-    final reqHandle = handle.toLowerCase();
-    Api.instance.roomOf(handle).then((r) {
-      if (!mounted || seq != _loadSeq || epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-      final cur = _bundle?.profile;
-      final curHandle = (cur != null && cur.handle.isNotEmpty
-              ? cur.handle
-              : _cleanHandle)
-          .toLowerCase();
-      if (curHandle != reqHandle) return;
-      final code = r['code'] as String?;
-      if (code != _friendRoomCode) {
-        setState(() => _friendRoomCode = code);
-      }
-    }).catchError((_) {});
+    _prefetchArtistAvatars(profile.stats.topArtists);
   }
 
   void _prefetchArtistAvatars(List<(String, int)> artists) {
@@ -1162,14 +558,8 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
 
   Future<Track?> _resolveTrack(ProfileTrack pt) async {
     final k = '${pt.source}:${pt.id}';
-    final b = _bundle;
-    if (b != null) {
-      for (final t in b.showcaseTracks) {
-        if ('${t.source}:${t.id}' == k) return t;
-      }
-      for (final t in b.favorites) {
-        if ('${t.source}:${t.id}' == k) return t;
-      }
+    for (final t in [..._bundle.showcaseTracks, ..._bundle.favorites]) {
+      if ('${t.source}:${t.id}' == k) return t;
     }
     return _safeCall(
       () => trackFromLink(
@@ -1263,298 +653,21 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     }
   }
 
-  Future<void> _shareProfile(Profile p) async {
-    tick();
-    final h = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    if (h.isEmpty) {
-      _snack(tr('Defina um nome de usuário nas configurações para compartilhar o perfil'));
-      return;
-    }
-    final url = profileLink(h);
-    await Clipboard.setData(ClipboardData(text: url));
-    if (mounted) {
-      _snack(tr('Link do perfil copiado'));
-    }
-  }
-
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _handleFriendAction(Profile p, {bool decline = false}) async {
-    if (_busyFriend) return;
-    final seq = _loadSeq;
-    final epoch = Api.instance.sessionGeneration;
-    final targetId = p.id;
-    final prevState = p.friendState;
-    final targetHandle = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    if (targetHandle.isEmpty) return;
-
-    if (decline ||
-        prevState == FriendState.friends ||
-        prevState == FriendState.outgoing) {
-      final title = decline
-          ? tr('Recusar o pedido?')
-          : (prevState == FriendState.friends
-              ? tr('Remover dos amigos?')
-              : tr('Cancelar o pedido?'));
-      final msg = decline
-          ? tr('O pedido de amizade de «{name}» será recusado.')
-              .replaceAll('{name}', p.name)
-          : (prevState == FriendState.friends
-              ? tr('«{name}» será removido da lista de amigos.')
-                  .replaceAll('{name}', p.name)
-              : tr('O pedido de amizade enviado será cancelado.'));
-      final ok = await showPolyConfirmDialog(context, title: title, message: msg);
-      if (!ok ||
-          !mounted ||
-          seq != _loadSeq ||
-          epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-    }
-
-    final nextState = decline
-        ? FriendState.none
-        : switch (prevState) {
-            FriendState.none => FriendState.outgoing,
-            FriendState.incoming => FriendState.friends,
-            FriendState.friends || FriendState.outgoing => FriendState.none,
-          };
-
-    setState(() {
-      _busyFriend = true;
-      if (_bundle?.profile.id == targetId) {
-        _bundle = _bundle?.copyWith(
-          profile: p.copyWith(friendState: nextState),
-        );
-      }
-    });
-
-    try {
-      if (!decline &&
-          (prevState == FriendState.none || prevState == FriendState.incoming)) {
-        final r = await Api.instance.addFriend(targetHandle);
-        if (epoch != Api.instance.sessionGeneration) return;
-        if (r['state'] == 'friends') {
-          _snack(tr('Adicionado aos amigos'));
-        } else {
-          _snack(tr('Pedido enviado'));
-        }
-      } else {
-        await Api.instance.removeFriend(targetHandle);
-        if (epoch != Api.instance.sessionGeneration) return;
-        _snack(
-          decline
-              ? tr('Pedido recusado')
-              : (prevState == FriendState.outgoing
-                  ? tr('Pedido cancelado')
-                  : tr('Removido dos amigos')),
-        );
-      }
-      invalidateProfileCache();
-      profileVersion.value++;
-      if (mounted && seq == _loadSeq) {
-        await _loadProfile(refresh: true, silent: true);
-      }
-    } catch (e) {
-      if (mounted &&
-          seq == _loadSeq &&
-          epoch == Api.instance.sessionGeneration &&
-          _bundle?.profile.id == targetId) {
-        setState(() {
-          _bundle = _bundle?.copyWith(
-            profile: p.copyWith(friendState: prevState),
-          );
-        });
-      }
-      if (mounted && epoch == Api.instance.sessionGeneration) {
-        final msg = e is ApiException && e.code != 'network'
-            ? e.message
-            : tr('Não deu certo — verifique a internet');
-        _snack(msg);
-      }
-    } finally {
-      if (mounted) setState(() => _busyFriend = false);
-    }
-  }
-
-  Future<void> _listenTogetherWith(Profile p) async {
-    if (_busyRoom) return;
-    final seq = _loadSeq;
-    final epoch = Api.instance.sessionGeneration;
-    final targetHandle = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    if (targetHandle.isEmpty) return;
-
-    setState(() => _busyRoom = true);
-    try {
-      final latestCode = await Api.instance
-          .roomOf(targetHandle)
-          .then((r) => r['code'] as String?, onError: (_) => _friendRoomCode);
-      if (!mounted ||
-          seq != _loadSeq ||
-          epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-      if (latestCode != _friendRoomCode) {
-        setState(() => _friendRoomCode = latestCode);
-      }
-      if (latestCode != null && latestCode.isNotEmpty) {
-        if (Together.instance.code != latestCode) {
-          await joinRoom(context, latestCode);
-        }
-        if (mounted &&
-            epoch == Api.instance.sessionGeneration &&
-            Together.instance.active) {
-          widget.nav.selectTab(DesktopNavTab.together);
-        }
-        return;
-      }
-      if (!Together.instance.active) {
-        await Together.instance.create();
-      }
-      await Together.instance.invite(targetHandle);
-      if (!mounted || epoch != Api.instance.sessionGeneration) return;
-      _snack(tr('Convite enviado'));
-      widget.nav.selectTab(DesktopNavTab.together);
-    } on ApiException catch (e) {
-      if (mounted && epoch == Api.instance.sessionGeneration) {
-        _snack(
-          e.code == 'network' ? tr('Não deu certo — verifique a internet') : e.message,
-        );
-      }
-    } catch (_) {
-      if (mounted && epoch == Api.instance.sessionGeneration) {
-        _snack(tr('Não deu certo — verifique a internet'));
-      }
-    } finally {
-      if (mounted) setState(() => _busyRoom = false);
-    }
-  }
-
-  Future<void> _submitComment(Profile p) async {
-    final text = _commentCtrl.text.trim();
-    if (text.isEmpty || _postingComment) return;
-    final seq = _loadSeq;
-    final epoch = Api.instance.sessionGeneration;
-    final targetHandle = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    if (targetHandle.isEmpty) {
-      _snack(tr('Entre na conta para deixar comentários'));
-      return;
-    }
-    setState(() => _postingComment = true);
-    _commentCtrl.clear();
-    try {
-      await postProfileComment(context, targetHandle, text);
-      if (mounted &&
-          seq == _loadSeq &&
-          epoch == Api.instance.sessionGeneration) {
-        await _loadProfile(refresh: true, silent: true);
-      }
-    } catch (_) {
-      if (mounted && epoch == Api.instance.sessionGeneration) {
-        _snack(tr('Não deu certo — verifique a internet'));
-      }
-    } finally {
-      if (mounted) setState(() => _postingComment = false);
-    }
-  }
-
-  Future<void> _loadMoreComments(Profile p) async {
-    if (_loadingMoreComments) return;
-    final seq = _loadSeq;
-    final epoch = Api.instance.sessionGeneration;
-    final targetHandle = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    if (targetHandle.isEmpty) return;
-    final reqHandle = targetHandle.toLowerCase();
-    final all = <ProfileComment>[
-      ...(p.comments ?? const <ProfileComment>[]),
-      ..._extraComments,
-    ];
-    final lastId = all.isEmpty ? null : all.last.id;
-    if (lastId == null || lastId <= 0) return;
-
-    setState(() => _loadingMoreComments = true);
-    try {
-      final r = await Api.instance.comments(
-        targetHandle,
-        before: lastId,
-        refresh: true,
+  Future<void> _openEditProfileDialog(_ProfileBundle b) => showDialog<void>(
+        context: context,
+        builder: (ctx) => _EditProfileDialog(
+          initialBio: b.profile.bio ?? '',
+          initialBannerUrl: b.profile.bannerUrl,
+        ),
       );
-      final rawList = r['comments'] as List? ?? const [];
-      final parsed = <ProfileComment>[];
-      for (final c in rawList) {
-        if (c is! Map) continue;
-        final m = Map<String, dynamic>.from(c);
-        final rawAuthor = m['author'];
-        final safeAuthor = rawAuthor is Map
-            ? parseProfileUser(Map<String, dynamic>.from(rawAuthor))
-            : const ProfileUser(id: 0, name: '');
-        parsed.add(
-          ProfileComment(
-            id: m['id'] is num ? (m['id'] as num).toInt() : 0,
-            author: safeAuthor,
-            text: m['text'] is String ? m['text'] as String : '',
-            at: DateTime.fromMillisecondsSinceEpoch(
-              m['at'] is num ? (m['at'] as num).toInt() : 0,
-            ),
-            canDelete: m['can_delete'] == true,
-            likes: m['likes'] is num ? (m['likes'] as num).toInt() : 0,
-            liked: m['liked'] == true,
-          ),
-        );
-      }
-      if (!mounted ||
-          seq != _loadSeq ||
-          epoch != Api.instance.sessionGeneration) {
-        return;
-      }
-      final cur = _bundle?.profile;
-      final curHandle = (cur != null && cur.handle.isNotEmpty
-              ? cur.handle
-              : _cleanHandle)
-          .toLowerCase();
-      if (curHandle != reqHandle) return;
-      final existingIds = <int>{
-        for (final x in cur?.comments ?? const <ProfileComment>[]) x.id,
-        for (final x in _extraComments) x.id,
-      };
-      setState(() {
-        _extraComments = [
-          ..._extraComments,
-          for (final c in parsed)
-            if (c.id > 0 && existingIds.add(c.id)) c,
-        ];
-      });
-    } catch (_) {
-      if (mounted &&
-          seq == _loadSeq &&
-          epoch == Api.instance.sessionGeneration) {
-        _snack(tr('Não deu certo — verifique a internet'));
-      }
-    } finally {
-      if (mounted) setState(() => _loadingMoreComments = false);
-    }
-  }
-
-  Future<void> _openEditProfileDialog(_ProfileBundle b) async {
-    final changed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => _EditProfileDialog(
-        initialBio: b.profile.bio ?? '',
-        initialBannerUrl: b.profile.bannerUrl,
-      ),
-    );
-    if (changed == true && mounted) {
-      profileVersion.value++;
-      await _loadProfile(refresh: true, silent: true);
-    }
-  }
 
   Future<void> _openShowcasePickerDialog(_ProfileBundle b) async {
     final seq = _loadSeq;
-    final epoch = Api.instance.sessionGeneration;
     final picked = await showDialog<List<Track>>(
       context: context,
       builder: (ctx) => _ShowcasePickerDialog(
@@ -1564,8 +677,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     );
     if (picked == null ||
         !mounted ||
-        seq != _loadSeq ||
-        epoch != Api.instance.sessionGeneration) {
+        seq != _loadSeq) {
       return;
     }
 
@@ -1591,8 +703,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
       );
     }
     if (!mounted ||
-        seq != _loadSeq ||
-        epoch != Api.instance.sessionGeneration) {
+        seq != _loadSeq) {
       return;
     }
 
@@ -1607,113 +718,18 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     });
     _memOwn = _bundle;
     profileVersion.value++;
-    unawaited(_safeCall(() => syncNow()));
-    if (Api.instance.signedIn) {
-      unawaited(publishProfile(updatedProfile, b.privacy));
-    }
     _snack(tr('Vitrine atualizada'));
   }
 
-  Future<void> _openSocialDialog(_ProfileBundle b, int initialTab) async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => _SocialConnectionsDialog(
-        bundle: b,
-        initialTab: initialTab,
-        nav: widget.nav,
-        onMutated: () {
-          invalidateProfileCache();
-          profileVersion.value++;
-          unawaited(_loadProfile(refresh: true, silent: true));
-        },
-      ),
-    );
-  }
+  Future<void> _openFollowedDialog(_ProfileBundle b) => showDialog<void>(
+        context: context,
+        builder: (ctx) => _FollowedArtistsDialog(artists: b.followed, nav: widget.nav),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    if (_loading && _bundle == null) {
-      return Stack(
-        children: [
-          if (!_isOwnRoute)
-            Positioned(top: 10, left: 22, child: _buildBackPill(context)),
-          const Center(child: PolyLiquidLoader()),
-        ],
-      );
-    }
-
-    if (_error != null && _bundle == null) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Container(
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: DesktopTokens.cardSurface(context),
-              borderRadius: BorderRadius.circular(28),
-              border: DesktopTokens.panelBorder(context),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.person_off_rounded, size: 44, color: cs.onSurfaceVariant),
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    if (!_isOwnRoute)
-                      OutlinedButton.icon(
-                        onPressed: widget.nav.goBack,
-                        icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                        label: Text(tr('Voltar')),
-                      ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _loadProfile(refresh: true),
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(tr('Tentar de novo')),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final b = _bundle!;
+    final b = _bundle;
     _syncProfileBannerFlag(b.profile);
-
-    if (!b.isOwn && b.profile.theme != null) {
-      final pinnedArt = b.profile.showcase?.firstOrNull?.artwork;
-      return ClipRRect(
-        borderRadius: const BorderRadius.vertical(
-          bottom: Radius.circular(DesktopTokens.panelRadius - 1),
-        ),
-        child: VisitorProfileThemeScope(
-          visitorTheme: b.profile.theme,
-          pinnedShowcaseArt: pinnedArt,
-          builder: (themedCtx, hasGradient) => _ProfileGlassScope(
-            glass: hasGradient,
-            child: _buildProfileBody(
-              themedCtx,
-              b,
-              showAmbientGlow: hasGradient,
-            ),
-          ),
-        ),
-      );
-    }
 
     return _buildProfileBody(
       context,
@@ -1750,13 +766,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
               hasBanner: hasBanner,
             ),
           ),
-          if (b.offline) ...[
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 34),
-              child: _buildOfflineRow(context),
-            ),
-          ],
           Padding(
             padding: const EdgeInsets.fromLTRB(34, 0, 34, 0),
             child: Column(
@@ -1770,84 +779,8 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                   index: 2,
                   child: _buildEditorialSpread(context, b),
                 ),
-                if (p.joinedAt != null) ...[
-                  const SizedBox(height: 28),
-                  _buildJoinedFooter(context, p.joinedAt!),
-                ],
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBackPill(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final bg = isDark
-        ? const Color(0xFF000000).withValues(alpha: 0.56)
-        : const Color(0xFFF4F3EE).withValues(alpha: 0.78);
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(999),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () {
-          tick();
-          widget.nav.goBack();
-        },
-        child: Container(
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: ink.withValues(alpha: 0.18), width: 1),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.arrow_back_rounded, size: 15, color: ink),
-              const SizedBox(width: 6),
-              Text(
-                tr('Voltar'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: ink,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOfflineRow(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: ink.withValues(alpha: 0.085)),
-          bottom: BorderSide(color: ink.withValues(alpha: 0.085)),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.cloud_off_rounded, size: 16, color: ink.withValues(alpha: 0.54)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              tr('Sem conexão com o servidor — exibindo o perfil local'),
-              style: TextStyle(fontSize: 12.5, color: ink.withValues(alpha: 0.54)),
-            ),
-          ),
-          TextButton(
-            onPressed: () => _loadProfile(refresh: true),
-            child: Text(tr('Tentar de novo')),
           ),
         ],
       ),
@@ -1887,7 +820,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
           compact: compact,
           hasBanner: hasBanner,
         );
-        final actions = _buildHeroActions(context, b);
 
         return Stack(
           clipBehavior: Clip.none,
@@ -1912,41 +844,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (!_isOwnRoute) _buildBackPill(context),
                           const Spacer(),
-                          if (b.isOwn) ...[
-                            if (p.handle.isNotEmpty) ...[
-                              Tooltip(
-                                message: tr('Compartilhar perfil'),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: GestureDetector(
-                                    onTap: () => _shareProfile(p),
-                                    child: Container(
-                                      width: 28,
-                                      height: 28,
-                                      decoration: BoxDecoration(
-                                        color: canvasBg.withValues(
-                                          alpha: isDark ? 0.54 : 0.76,
-                                        ),
-                                        borderRadius: BorderRadius.circular(999),
-                                        border: Border.all(
-                                          color: ink.withValues(alpha: 0.16),
-                                          width: 1,
-                                        ),
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Icon(
-                                        Icons.share_outlined,
-                                        size: 13.5,
-                                        color: ink.withValues(alpha: 0.84),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                            ],
                             MouseRegion(
                               cursor: SystemMouseCursors.click,
                               child: GestureDetector(
@@ -1974,7 +872,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                                 ),
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ),
@@ -1996,10 +893,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                                   Expanded(child: identity),
                                 ],
                               ),
-                              if (actions != null) ...[
-                                const SizedBox(height: 14),
-                                actions,
-                              ],
                             ],
                           )
                         : Row(
@@ -2008,13 +901,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                               avatar,
                               const SizedBox(width: 24),
                               Expanded(child: identity),
-                              if (actions != null) ...[
-                                const SizedBox(width: 16),
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: actions,
-                                ),
-                              ],
                             ],
                           ),
                   ),
@@ -2070,15 +956,11 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final hasArt = p.avatarUrl != null && p.avatarUrl!.isNotEmpty;
+    final hasArt = p.avatarUrl.isNotEmpty;
     final fallbackBg = isDark ? const Color(0xFF121215) : const Color(0xFFE4E2DC);
     final letter =
         (p.name.isEmpty ? '?' : p.name).characters.first.toUpperCase();
-    final act = p.activity;
-    final isLive = p.currentTrack != null ||
-        (act != null &&
-            (act.kind == ActivityKind.online ||
-                act.kind == ActivityKind.listening));
+    final isLive = p.currentTrack != null;
     final fallbackChild = ColoredBox(
       color: fallbackBg,
       child: Center(
@@ -2117,7 +999,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             child: hasArt
                 ? SizedBox.expand(
                     child: Image(
-                      image: artProvider(p.avatarUrl!, size: size),
+                      image: artProvider(p.avatarUrl, size: size),
                       fit: BoxFit.cover,
                       gaplessPlayback: true,
                       errorBuilder: (_, _, _) => fallbackChild,
@@ -2154,17 +1036,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
     final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.60);
     final p = b.profile;
-    final handle = p.handle;
-    final act = p.activity;
-
-    final statusParts = <String>[];
-    if (handle.isNotEmpty) statusParts.add('@${handle.toUpperCase()}');
-    if (p.currentTrack != null || act?.kind == ActivityKind.listening || act?.kind == ActivityKind.online) {
-      statusParts.add(tr('ONLINE').toUpperCase());
-    } else if (act?.lastSeen != null) {
-      statusParts.add('${tr('VISTO')} ${relTime(act!.lastSeen!)}'.toUpperCase());
-    }
-
     return FlowTextVeil(
       enabled: !hasBanner,
       padX: 26,
@@ -2173,19 +1044,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (statusParts.isNotEmpty)
-            Text(
-              statusParts.join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.35,
-                color: ink2,
-              ),
-            ),
-          const SizedBox(height: 4),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2203,10 +1061,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                   ),
                 ),
               ),
-              if (p.tester) ...[
-                const SizedBox(width: 10),
-                const BetaBadge(size: 30),
-              ],
             ],
           ),
           if (p.bio != null && p.bio!.trim().isNotEmpty) ...[
@@ -2236,9 +1090,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.60);
     final hairline = ink.withValues(alpha: isDark ? 0.085 : 0.11);
     final p = b.profile;
-    final act = p.activity;
-    final liveTrack = p.currentTrack ??
-        (act?.kind == ActivityKind.listening ? act?.track : null);
+    final liveTrack = p.currentTrack;
     final counters = _buildHeroCounters(context, b);
 
     if (counters.isEmpty && liveTrack == null) {
@@ -2314,57 +1166,12 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     );
   }
 
-  List<Widget> _buildHeroCounters(BuildContext context, _ProfileBundle b) {
-    final p = b.profile;
-    final items = <Widget>[];
-    final followedCount = (p.followedArtists ?? const []).length;
-    final hasSocial = b.isOwn ||
-        p.friendsCount != null ||
-        p.followersCount != null ||
-        p.followingCount != null ||
-        followedCount > 0;
-
-    if (hasSocial) {
-      final nFr = p.friendsCount ?? 0;
-      final nFlw = p.followersCount ?? 0;
-      final nSub = (p.followingCount ?? 0) + followedCount;
-      items.add(
+  List<Widget> _buildHeroCounters(BuildContext context, _ProfileBundle b) => [
         _CounterPill(
-          count: nFr,
-          label: plural(nFr, 'amigo', 'amigos', 'friend', 'friends'),
-          onTap: () => _openSocialDialog(b, 0),
+          count: b.followed.length,
+          label: tr('seguindo'),
+          onTap: () => _openFollowedDialog(b),
         ),
-      );
-      items.add(
-        _CounterPill(
-          count: nFlw,
-          label: plural(
-            nFlw,
-            'seguidor',
-            'inscritos',
-            'follower',
-            'followers',
-          ),
-          onTap: () => _openSocialDialog(b, 1),
-        ),
-      );
-      items.add(
-        _CounterPill(
-          count: nSub,
-          label: plural(
-            nSub,
-            'seguindo',
-            'seguindo',
-            'following',
-            'following',
-          ),
-          onTap: () => _openSocialDialog(b, 2),
-        ),
-      );
-    }
-
-    if (b.isOwn) {
-      items.add(
         _CounterPill(
           count: b.favorites.length,
           label: tr('nas curtidas'),
@@ -2373,245 +1180,28 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             widget.nav.selectTab(DesktopNavTab.favorites);
           },
         ),
-      );
-    }
-
-    return items;
-  }
-
-  Widget _monoPillButton({
-    required BuildContext context,
-    required String label,
-    required VoidCallback? onTap,
-    bool primary = true,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final bg = primary
-        ? ink
-        : Colors.transparent;
-    final fg = primary
-        ? (isDark ? const Color(0xFF050506) : const Color(0xFFF4F3EE))
-        : ink;
-    final resolvedBg = primary
-        ? bg
-        : (isDark
-            ? const Color(0xFF08080A)
-            : const Color(0xFF111214).withValues(alpha: 0.06));
-    return Material(
-      color: resolvedBg,
-      borderRadius: BorderRadius.circular(10),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 15),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: primary
-                ? null
-                : Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.12)
-                        : Colors.transparent,
-                    width: 1,
-                  ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.4,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _monoCircleIcon({
-    required BuildContext context,
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback? onTap,
-    bool badge = false,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final bg = isDark
-        ? const Color(0xFF08080A)
-        : const Color(0xFF111214).withValues(alpha: 0.06);
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: bg,
-        borderRadius: BorderRadius.circular(10),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.transparent,
-                width: 1,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Badge(
-              isLabelVisible: badge,
-              smallSize: 7,
-              backgroundColor: const Color(0xFF7FDCA4),
-              child: Icon(icon, size: 16, color: ink),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget? _buildHeroActions(BuildContext context, _ProfileBundle b) {
-    final p = b.profile;
-
-    if (b.isOwn) {
-      return null;
-    }
-
-    final targetHandle = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    if (targetHandle.isEmpty) return null;
-
-    final friendWidgets = <Widget>[];
-    switch (p.friendState) {
-      case FriendState.none:
-        friendWidgets.add(
-          _monoPillButton(
-            context: context,
-            label: tr('Adicionar amigo'),
-            onTap: _busyFriend ? null : () => _handleFriendAction(p),
-            primary: true,
-          ),
-        );
-      case FriendState.outgoing:
-        friendWidgets.add(
-          _monoPillButton(
-            context: context,
-            label: tr('Pedido enviado'),
-            onTap: _busyFriend ? null : () => _handleFriendAction(p),
-            primary: false,
-          ),
-        );
-      case FriendState.incoming:
-        friendWidgets.add(
-          _monoPillButton(
-            context: context,
-            label: tr('Aceitar'),
-            onTap: _busyFriend ? null : () => _handleFriendAction(p),
-            primary: true,
-          ),
-        );
-        friendWidgets.add(
-          _monoCircleIcon(
-            context: context,
-            icon: Icons.close_rounded,
-            tooltip: tr('Recusar pedido'),
-            onTap: _busyFriend ? null : () => _handleFriendAction(p, decline: true),
-          ),
-        );
-      case FriendState.friends:
-        friendWidgets.add(
-          _monoPillButton(
-            context: context,
-            label: tr('Amigos'),
-            onTap: _busyFriend ? null : () => _handleFriendAction(p),
-            primary: false,
-          ),
-        );
-    }
-
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      alignment: WrapAlignment.end,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        ...friendWidgets,
-        _monoCircleIcon(
-          context: context,
-          icon: Icons.groups_outlined,
-          tooltip: _friendRoomCode != null && _friendRoomCode!.isNotEmpty
-              ? tr('Entrar na sala')
-              : tr('Ouvir junto'),
-          onTap: _busyRoom ? null : () => _listenTogetherWith(p),
-          badge: _friendRoomCode != null && _friendRoomCode!.isNotEmpty,
-        ),
-        _monoCircleIcon(
-          context: context,
-          icon: Icons.share_outlined,
-          tooltip: tr('Compartilhar perfil'),
-          onTap: () => _shareProfile(p),
-        ),
-      ],
-    );
-  }
+      ];
 
   // ─────────────────────────────────── 2. Editorial 2-Column Spread (Zero boxes, dynamic flow!)
-  bool _hasCommentsSection(_ProfileBundle b) {
-    final p = b.profile;
-    return p.comments != null || p.commentsClosed || b.isOwn;
-  }
-
   Widget _buildEditorialSpread(BuildContext context, _ProfileBundle b) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
     final hairline = ink.withValues(alpha: isDark ? 0.085 : 0.11);
-    final p = b.profile;
-    final showcaseList = p.showcase;
-    final hasShowcase =
-        b.isOwn || (showcaseList != null && showcaseList.isNotEmpty);
-    final hasPlaylists = _hasPlaylistsSection(b);
-    final hasRhythm = _hasStatsSection(b);
-    final hasComments = _hasCommentsSection(b);
 
     final leftItems = <Widget>[
-      if (hasShowcase) _buildShowcaseSection(context, b),
-      if (hasShowcase && hasPlaylists)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Divider(height: 1, thickness: 1, color: hairline),
-        ),
-      if (hasPlaylists) _buildPlaylistsSection(context, b),
+      _buildShowcaseSection(context, b),
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: Divider(height: 1, thickness: 1, color: hairline),
+      ),
+      _buildPlaylistsSection(context, b),
     ];
 
-    final rightItems = <Widget>[
-      if (hasRhythm) _buildWeeklyRhythmSection(context, b),
-      if (hasRhythm && hasComments)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Divider(height: 1, thickness: 1, color: hairline),
-        ),
-      if (hasComments) _buildCommentsSection(context, b),
-    ];
-
-    if (leftItems.isEmpty && rightItems.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    final rightItems = <Widget>[_buildWeeklyRhythmSection(context, b)];
 
     return LayoutBuilder(
       builder: (context, c) {
-        final wide = c.maxWidth >= 820 && leftItems.isNotEmpty && rightItems.isNotEmpty;
+        final wide = c.maxWidth >= 820;
         if (!wide) {
           return Padding(
             padding: const EdgeInsets.only(top: 20),
@@ -2620,7 +1210,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ...leftItems,
-                if (leftItems.isNotEmpty && rightItems.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 20),
                     child: Divider(height: 1, thickness: 1, color: hairline),
@@ -2680,7 +1269,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
 
   Widget _buildWeeklyRhythmSection(BuildContext context, _ProfileBundle b) {
     final p = b.profile;
-    final s = p.stats ?? const ProfileStats(hours: 0, plays: 0);
+    final s = p.stats;
     final wkHours = b.weekData != null
         ? rollingWeekToMonToSun(b.weekData!.days, from: b.weekData!.from)
         : s.weekHours;
@@ -2688,7 +1277,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
         ? wkHours
         : const [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
-    final dpRaw = b.dayParts ?? s.dayParts;
+    final dpRaw = b.dayParts;
     String? peakPart;
     if (dpRaw != null && dpRaw.length == 4) {
       final maxDp = dpRaw.fold<double>(0, math.max);
@@ -2712,12 +1301,10 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
       topArtistName: topName,
       rows: 7,
       matrixHeight: 72,
-      onTapWeek: b.isOwn
-          ? () {
+      onTapWeek: () {
               tick();
               widget.nav.selectTab(DesktopNavTab.week);
-            }
-          : null,
+            },
       onTapArtist: topName != null && topName.isNotEmpty
           ? () {
               tick();
@@ -2773,7 +1360,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
     final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.60);
     final hairline = ink.withValues(alpha: isDark ? 0.085 : 0.11);
-    final list = (b.profile.showcase ?? const []).take(showcaseMax).toList();
+    final list = b.profile.showcase.take(showcaseMax).toList();
 
     final metaStr = list.isEmpty
         ? null
@@ -2791,8 +1378,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             onPressed: () => _playShowcase(list, startIndex: 0, shuffle: true),
             icon: Icon(Icons.shuffle_rounded, size: 15, color: ink2),
           ),
-        if (b.isOwn)
-          IconButton(
+        IconButton(
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 28, height: 28),
             padding: EdgeInsets.zero,
@@ -2811,7 +1397,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
           context,
           title: tr('Vitrine'),
           metaText: metaStr,
-          trailing: (list.length > 1 || b.isOwn) ? actions : null,
+          trailing: actions,
         ),
         const SizedBox(height: 12),
         if (list.isEmpty)
@@ -2872,18 +1458,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                 );
               }
             },
-            onMenu: () async {
-              final known = await _resolveTrack(list.first);
-              if (context.mounted) {
-                unawaited(
-                  openProfileTrackMenu(
-                    context,
-                    list.first,
-                    knownTrack: known,
-                  ),
-                );
-              }
-            },
+            onMenu: () => _openTrackMenu(list.first),
           ),
           for (var i = 1; i < list.length; i++) ...[
             Divider(height: 1, thickness: 1, color: hairline),
@@ -2906,21 +1481,10 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                   );
                 }
               },
-              onMenu: () async {
-                final known = await _resolveTrack(list[i]);
-                if (context.mounted) {
-                  unawaited(
-                    openProfileTrackMenu(
-                      context,
-                      list[i],
-                      knownTrack: known,
-                    ),
-                  );
-                }
-              },
+              onMenu: () => _openTrackMenu(list[i]),
             ),
           ],
-          if (b.isOwn && list.length < showcaseMax) ...[
+          if (list.length < showcaseMax) ...[
             Divider(height: 1, thickness: 1, color: hairline),
             _ShowcaseAddSlot(
               currentCount: list.length,
@@ -2933,354 +1497,19 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     );
   }
 
-  // ── Right Column Bottom: Mural (zero grey box, flat underlined input)
-  Widget _buildCommentsSection(BuildContext context, _ProfileBundle b) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.60);
-    final ink3 = ink.withValues(alpha: isDark ? 0.34 : 0.44);
-    final hairline = ink.withValues(alpha: isDark ? 0.085 : 0.11);
-    final p = b.profile;
-    final commentKey = p.handle.isNotEmpty ? p.handle : _cleanHandle;
-    final showInput = (b.isOwn || p.canComment) && !p.commentsClosed;
-
-    return ListenableBuilder(
-      listenable: optimisticChanges,
-      builder: (context, _) {
-        final seenCommentIds = <int>{};
-        final baseComments = <ProfileComment>[
-          for (final c in [
-            ...(p.comments ?? const <ProfileComment>[]),
-            ..._extraComments,
-          ])
-            if (c.id <= 0 || seenCommentIds.add(c.id)) c,
-        ];
-        final comments = withOptimistic(commentKey, baseComments);
-        final sendingCount = comments.where((c) => c.id < 0).length;
-        final totalCount = p.commentsTotal != null
-            ? math.max(comments.length, p.commentsTotal! + sendingCount)
-            : comments.length;
-        final countWord = plural(
-          totalCount,
-          'COMENTÁRIO',
-          'COMENTÁRIOS',
-          'COMMENT',
-          'COMMENTS',
-        );
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _sectionHeader(
-              context,
-              title: tr('Mural'),
-              metaText: totalCount > 0 ? '$totalCount $countWord' : null,
-            ),
-            const SizedBox(height: 8),
-            if (p.commentsClosed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.comments_disabled_outlined, size: 17, color: ink3),
-                    const SizedBox(width: 8),
-                    Text(
-                      tr('Comentários fechados'),
-                      style: TextStyle(fontSize: 12.5, color: ink2),
-                    ),
-                  ],
-                ),
-              )
-            else ...[
-              if (showInput) ...[
-                Container(
-                  height: 38,
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: ink.withValues(alpha: isDark ? 0.18 : 0.20),
-                        width: 1,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _commentCtrl,
-                          focusNode: _commentFocus,
-                          maxLength: 500,
-                          style: TextStyle(fontSize: 12.8, color: ink),
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _submitComment(p),
-                          decoration: InputDecoration(
-                            hintText: tr('Escrever um comentário…'),
-                            hintStyle: TextStyle(fontSize: 12.6, color: ink3),
-                            counterText: '',
-                            isDense: true,
-                            filled: false,
-                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                          ),
-                        ),
-                      ),
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _commentCtrl,
-                        builder: (context, val, _) {
-                          final enabled = val.text.trim().isNotEmpty && !_postingComment;
-                          return IconButton(
-                            visualDensity: VisualDensity.compact,
-                            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-                            padding: EdgeInsets.zero,
-                            tooltip: tr('Enviar'),
-                            onPressed: enabled ? () => _submitComment(p) : null,
-                            icon: _postingComment
-                                ? SizedBox.square(
-                                    dimension: 14,
-                                    child: PolyLiquidLoader(
-                                      strokeWidth: 1.8,
-                                      color: ink,
-                                    ),
-                                  )
-                                : Icon(
-                                    Icons.arrow_forward_rounded,
-                                    size: 16,
-                                    color: enabled ? ink : ink3,
-                                  ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 6),
-              ],
-              if (comments.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Text(
-                    tr('Ainda não há comentários — seja o primeiro'),
-                    style: TextStyle(fontSize: 12.5, color: ink3),
-                  ),
-                )
-              else
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < comments.length; i++) ...[
-                      if (i > 0) Divider(height: 1, thickness: 1, color: hairline),
-                      _buildCommentRow(context, comments[i]),
-                    ],
-                  ],
-                ),
-              if (p.commentsTotal != null &&
-                  p.commentsTotal! + sendingCount > comments.length) ...[
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      foregroundColor: ink2,
-                    ),
-                    onPressed: _loadingMoreComments
-                        ? null
-                        : () => _loadMoreComments(p),
-                    child: _loadingMoreComments
-                        ? SizedBox.square(
-                            dimension: 14,
-                            child: PolyLiquidLoader(
-                              strokeWidth: 1.8,
-                              color: ink,
-                            ),
-                          )
-                        : Text(
-                            tr('Mostrar mais ({n})').replaceAll(
-                              '{n}',
-                              '${p.commentsTotal! + sendingCount - comments.length}',
-                            ),
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                  ),
-                ),
-              ],
-            ],
-          ],
-        );
-      },
-    );
+  Future<void> _openTrackMenu(ProfileTrack pt) async {
+    final t = await _resolveTrack(pt);
+    if (mounted && t != null) showTrackMenu(context, t);
   }
-
-  Widget _buildCommentRow(BuildContext context, ProfileComment c) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.62);
-    final ink3 = ink.withValues(alpha: isDark ? 0.34 : 0.44);
-    final ch = c.author.handle;
-    final canOpenAuthor = ch.isNotEmpty;
-    final letter = (c.author.name.isEmpty ? '?' : c.author.name)
-        .characters
-        .first
-        .toUpperCase();
-
-    void openAuthor() {
-      if (!canOpenAuthor) return;
-      tick();
-      widget.nav.openUserProfileView(ch);
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          MouseRegion(
-            cursor: canOpenAuthor
-                ? SystemMouseCursors.click
-                : SystemMouseCursors.basic,
-            child: GestureDetector(
-              onTap: canOpenAuthor ? openAuthor : null,
-              child: _ProfileCircleAvatar(
-                url: c.author.avatarUrl,
-                size: 30,
-                letter: letter,
-              ),
-            ),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: MouseRegion(
-                              cursor: canOpenAuthor
-                                  ? SystemMouseCursors.click
-                                  : SystemMouseCursors.basic,
-                              child: GestureDetector(
-                                onTap: canOpenAuthor ? openAuthor : null,
-                                child: Text(
-                                  c.author.name.isEmpty ? 'Waveform' : c.author.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.6,
-                                    fontWeight: FontWeight.w600,
-                                    color: ink,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (c.author.tester) ...[
-                            const SizedBox(width: 6),
-                            const BetaBadge(compact: true),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      c.id < 0 ? tr('enviando…') : relTime(c.at),
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: ink3,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                _DesktopExpandableComment(text: c.text),
-              ],
-            ),
-          ),
-          const SizedBox(width: 4),
-          InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: c.id < 0
-                ? null
-                : () {
-                    tick();
-                    unawaited(toggleCommentLike(context, c, !c.liked));
-                  },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    c.liked
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    size: 14,
-                    color: c.liked ? const Color(0xFFEF4444) : ink3,
-                  ),
-                  if (c.likes > 0) ...[
-                    const SizedBox(width: 3),
-                    Text(
-                      '${c.likes}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: c.liked ? ink : ink2,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          if (c.canDelete && c.id > 0)
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 24, height: 24),
-              padding: EdgeInsets.zero,
-              tooltip: tr('Excluir'),
-              onPressed: () async {
-                final ok = await deleteProfileComment(context, c);
-                if (ok && mounted) {
-                  setState(() {
-                    _extraComments = _extraComments
-                        .where((item) => item.id != c.id)
-                        .toList();
-                  });
-                  await _loadProfile(refresh: true, silent: true);
-                }
-              },
-              icon: Icon(Icons.close_rounded, size: 14, color: ink3),
-            ),
-        ],
-      ),
-    );
-  }
-
-  // ─────────────────────────────────── 3. Stats helper
-  bool _hasStatsSection(_ProfileBundle b) => b.isOwn || b.profile.stats != null;
 
   // ─────────────────────────────────── 4. Borderless Playlists (zero boxes!)
-  bool _hasPlaylistsSection(_ProfileBundle b) =>
-      b.isOwn || (b.profile.playlists != null && b.profile.playlists!.isNotEmpty);
-
   Widget _buildPlaylistsSection(BuildContext context, _ProfileBundle b) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink2 = (isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214))
         .withValues(alpha: isDark ? 0.54 : 0.60);
-    final p = b.profile;
     final cards = <Widget>[];
 
-    if (b.isOwn) {
+    {
       final byId = {for (final pl in b.playlists) pl.id: pl};
       final ids = b.orderedTileIds.isNotEmpty
           ? b.orderedTileIds
@@ -3331,28 +1560,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
           );
         }
       }
-    } else {
-      for (final pl in p.playlists ?? const <ProfilePlaylist>[]) {
-        cards.add(
-          _ProfilePlaylistCard(
-            title: pl.name,
-            subtitle: tracksWord(pl.trackCount),
-            cover: _VisitorPlaylistCover(artworks: pl.artworks),
-            canPlay: false,
-            onTap: () {
-              tick();
-              final code = pl.shareCode;
-              if (code != null && code.isNotEmpty) {
-                widget.nav.openSharedPlaylistView(code);
-              } else {
-                _snack(
-                  tr('Esta playlist ainda não foi publicada — peça ao dono para abrir o próprio perfil'),
-                );
-              }
-            },
-          ),
-        );
-      }
     }
 
     return Column(
@@ -3363,16 +1570,14 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
           context,
           title: tr('Playlists'),
           metaText: cards.isNotEmpty ? '${tr('TODAS').toUpperCase()} ${cards.length}' : null,
-          trailing: b.isOwn
-              ? IconButton(
+          trailing: IconButton(
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints.tightFor(width: 26, height: 26),
                   padding: EdgeInsets.zero,
                   tooltip: tr('Nova playlist'),
                   onPressed: () => unawaited(newPlaylistDialog(context)),
                   icon: Icon(Icons.add_rounded, size: 17, color: ink2),
-                )
-              : null,
+                ),
         ),
         const SizedBox(height: 12),
         if (cards.isEmpty)
@@ -3413,51 +1618,6 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
     );
   }
 
-  Widget _buildJoinedFooter(BuildContext context, DateTime joined) {
-    final cs = Theme.of(context).colorScheme;
-    final dateStr = appLang.value == 'pt'
-        ? '${const [
-            'janeiro',
-            'fevereiro',
-            'março',
-            'abril',
-            'maio',
-            'junho',
-            'julho',
-            'agosto',
-            'setembro',
-            'outubro',
-            'novembro',
-            'dezembro',
-          ][joined.month - 1]} de ${joined.year}'
-        : '${const [
-            'January',
-            'February',
-            'March',
-            'April',
-            'May',
-            'June',
-            'July',
-            'August',
-            'September',
-            'October',
-            'November',
-            'December',
-          ][joined.month - 1]} ${joined.year}';
-    return Center(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.cake_rounded, size: 15, color: cs.outline),
-          const SizedBox(width: 7),
-          Text(
-            tr('No Waveform desde {date}').replaceAll('{date}', dateStr),
-            style: TextStyle(fontSize: 12.5, color: cs.outline),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 // ─────────────────────────────────── Small UI Components
@@ -3947,62 +2107,6 @@ class _ShowcaseAddSlotState extends State<_ShowcaseAddSlot> {
   }
 }
 
-class _DesktopExpandableComment extends StatefulWidget {
-  const _DesktopExpandableComment({required this.text});
-
-  final String text;
-
-  @override
-  State<_DesktopExpandableComment> createState() =>
-      _DesktopExpandableCommentState();
-}
-
-class _DesktopExpandableCommentState extends State<_DesktopExpandableComment> {
-  bool _expanded = false;
-
-  bool get _isLong {
-    if (widget.text.length > 260) return true;
-    return '\n'.allMatches(widget.text).length >= 4;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    if (!_isLong) {
-      return Text(
-        widget.text,
-        style: const TextStyle(fontSize: 13.5, height: 1.45),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          widget.text,
-          maxLines: _expanded ? null : 4,
-          overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13.5, height: 1.45),
-        ),
-        const SizedBox(height: 4),
-        MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Text(
-              _expanded ? tr('Recolher') : tr('Mostrar tudo'),
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: cs.primary,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _ProfilePlaylistCard extends StatefulWidget {
   const _ProfilePlaylistCard({
     required this.title,
@@ -4116,75 +2220,11 @@ class _ProfilePlaylistCardState extends State<_ProfilePlaylistCard> {
   }
 }
 
-class _VisitorPlaylistCover extends StatelessWidget {
-  const _VisitorPlaylistCover({required this.artworks});
-  final List<String> artworks;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    if (artworks.isEmpty) {
-      return ColoredBox(
-        color: isDark ? const Color(0xFF14161C) : const Color(0xFFE6E4DC),
-        child: Center(
-          child: Icon(
-            Icons.queue_music_rounded,
-            size: 40,
-            color: cs.onSurfaceVariant,
-          ),
-        ),
-      );
-    }
-    if (artworks.length >= 4) {
-      return Column(
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(
-                  child: SizedBox.expand(
-                    child: artImage(artworks[0], size: 96),
-                  ),
-                ),
-                Expanded(
-                  child: SizedBox.expand(
-                    child: artImage(artworks[1], size: 96),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(
-                  child: SizedBox.expand(
-                    child: artImage(artworks[2], size: 96),
-                  ),
-                ),
-                Expanded(
-                  child: SizedBox.expand(
-                    child: artImage(artworks[3], size: 96),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-    return SizedBox.expand(child: artImage(artworks.first, size: 192));
-  }
-}
-
 class _ProfileCircleAvatar extends StatelessWidget {
   const _ProfileCircleAvatar({
     required this.url,
     required this.size,
     required this.letter,
-    this.fallbackBg,
-    this.fallbackFg,
     this.borderColor,
     this.borderWidth = 1.0,
   });
@@ -4192,8 +2232,6 @@ class _ProfileCircleAvatar extends StatelessWidget {
   final String? url;
   final double size;
   final String letter;
-  final Color? fallbackBg;
-  final Color? fallbackFg;
   final Color? borderColor;
   final double borderWidth;
 
@@ -4202,9 +2240,7 @@ class _ProfileCircleAvatar extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasArt = url != null && url!.isNotEmpty;
-    final bg = fallbackBg ??
-        (isDark ? const Color(0xFF16181F) : const Color(0xFFE5E3DB));
-    final fg = fallbackFg ?? cs.onSurface;
+    final bg = isDark ? const Color(0xFF16181F) : const Color(0xFFE5E3DB);
     final artBg = isDark ? const Color(0xFF14161C) : const Color(0xFFE6E4DC);
     final letterBox = ColoredBox(
       color: bg,
@@ -4214,7 +2250,7 @@ class _ProfileCircleAvatar extends StatelessWidget {
           style: TextStyle(
             fontSize: size * 0.37,
             fontWeight: FontWeight.w700,
-            color: fg,
+            color: cs.onSurface,
           ),
         ),
       ),
@@ -4339,10 +2375,7 @@ class _EditProfileDialog extends StatefulWidget {
 
 class _EditProfileDialogState extends State<_EditProfileDialog> {
   late final TextEditingController _nameCtrl = TextEditingController(
-    text: Api.instance.account.value?.displayName ?? '',
-  );
-  late final TextEditingController _userCtrl = TextEditingController(
-    text: Api.instance.account.value?.username ?? '',
+    text: ownerName,
   );
   late final TextEditingController _bioCtrl = TextEditingController(
     text: widget.initialBio,
@@ -4356,39 +2389,17 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
   @override
   void dispose() {
     _nameCtrl.dispose();
-    _userCtrl.dispose();
     _bioCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _pickAvatar() async {
+  Future<void> _changeMedia(Future<void> Function() change) async {
     setState(() {
       _uploadingMedia = true;
       _error = null;
     });
     try {
-      String? tempCropPath;
-      try {
-        List<int> bytes;
-        final path = await pickAndCrop(
-            context,
-            shape: CropShape.circle,
-            maxWidth: 512,
-            maxHeight: 512,
-          );
-          if (!mounted || path == null) {
-            await cleanupTempCropFile(path);
-            return;
-          }
-          tempCropPath = path;
-          bytes = await File(path).readAsBytes();
-        await Api.instance.uploadAvatar(bytes);
-        profileVersion.value++;
-      } finally {
-        await cleanupTempCropFile(tempCropPath);
-      }
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      await change();
     } catch (_) {
       if (mounted) setState(() => _error = tr('Não foi possível abrir a imagem'));
     } finally {
@@ -4396,111 +2407,52 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
     }
   }
 
+  Future<void> _pickAvatar() => _changeMedia(() async {
+        final path = await pickAndCrop(
+          context,
+          shape: CropShape.circle,
+          maxWidth: 512,
+          maxHeight: 512,
+        );
+        try {
+          if (path != null) await saveProfileAvatar(File(path));
+        } finally {
+          await cleanupTempCropFile(path);
+        }
+      });
+
   Future<void> _removeAvatar() async {
     final ok = await showPolyConfirmDialog(
       context,
       title: tr('Remover a foto do perfil?'),
       message: tr('O avatar atual será excluído.'),
     );
-    if (!ok || !mounted) return;
-    setState(() {
-      _uploadingMedia = true;
-      _error = null;
-    });
-    final undo = Api.instance.showAvatarNow(null);
-    try {
-      await Api.instance.removeAvatar();
-      profileVersion.value++;
-    } on ApiException catch (e) {
-      undo();
-      if (mounted) setState(() => _error = e.message);
-    } catch (_) {
-      undo();
-      if (mounted) setState(() => _error = tr('Não deu certo — verifique a internet'));
-    } finally {
-      if (mounted) setState(() => _uploadingMedia = false);
-    }
+    if (ok && mounted) await _changeMedia(() => saveProfileAvatar(null));
   }
 
-  Future<void> _pickBanner() async {
-    setState(() {
-      _uploadingMedia = true;
-      _error = null;
-    });
-    final prevBannerUrl = _bannerUrl;
-    String? oldKey;
-    String? freshFile;
-    try {
-      oldKey = await getSetting(key: _bannerKey).catchError((_) => null);
-      if (!mounted) return;
-      final path = await pickAndCrop(
-        context,
-        shape: CropShape.rect,
-        aspectRatio: 3,
-        maxWidth: 1024,
-        maxHeight: 1024,
-      );
-      if (!mounted || path == null) {
-        await cleanupTempCropFile(path);
-        return;
-      }
-      try {
-        final bytes = await File(path).readAsBytes();
-        await Api.instance.uploadBanner(bytes);
-        final dir = await getApplicationSupportDirectory();
-        freshFile =
-            '${dir.path}/banner_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        await File(path).copy(freshFile);
-        await setSetting(key: _bannerKey, value: freshFile);
-        if (mounted) {
-          setState(() => _bannerUrl = Uri.file(freshFile!).toString());
-        }
-      } finally {
-        await cleanupTempCropFile(path);
-      }
-      profileVersion.value++;
-      if (oldKey != null &&
-          oldKey.isNotEmpty &&
-          oldKey != _bannerRemoved) {
-        try {
-          final supportDir = (await getApplicationSupportDirectory()).path;
-          final f = File(oldKey);
-          if (f.parent.path == supportDir &&
-              f.uri.pathSegments.last.startsWith('banner_')) {
-            await f.delete();
-          }
-        } catch (_) {}
-      }
-    } on ApiException catch (e) {
-      await setSetting(key: _bannerKey, value: oldKey ?? '').catchError((_) {});
-      if (freshFile != null) {
-        try {
-          await File(freshFile).delete();
-        } catch (_) {}
-      }
-      if (mounted) {
-        setState(() {
-          _bannerUrl = prevBannerUrl;
-          _error = e.message;
-        });
-      }
-    } catch (_) {
-      await setSetting(key: _bannerKey, value: oldKey ?? '').catchError((_) {});
-      if (freshFile != null) {
-        try {
-          await File(freshFile).delete();
-        } catch (_) {}
-      }
-      if (mounted) {
-        setState(() {
-          _bannerUrl = prevBannerUrl;
-          _error = tr('Não foi possível abrir a imagem');
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _uploadingMedia = false);
-    }
+  Future<void> _saveBanner(File? picked) async {
+    final old = _bannerUrl;
+    final url = picked == null ? '' : await keepProfileImage(picked, 'banner');
+    await setSetting(key: _bannerKey, value: url);
+    if (mounted) setState(() => _bannerUrl = url.isEmpty ? null : url);
+    profileVersion.value++;
+    if (old != null) await deleteProfileImage(old);
   }
+
+  Future<void> _pickBanner() => _changeMedia(() async {
+        final path = await pickAndCrop(
+          context,
+          shape: CropShape.rect,
+          aspectRatio: 3,
+          maxWidth: 1024,
+          maxHeight: 1024,
+        );
+        try {
+          if (path != null) await _saveBanner(File(path));
+        } finally {
+          await cleanupTempCropFile(path);
+        }
+      });
 
   Future<void> _removeBanner() async {
     final ok = await showPolyConfirmDialog(
@@ -4508,73 +2460,24 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
       title: tr('Remover a capa do perfil?'),
       message: tr('A capa atual do perfil será excluída.'),
     );
-    if (!ok || !mounted) return;
-    final prevBannerUrl = _bannerUrl;
-    setState(() {
-      _uploadingMedia = true;
-      _error = null;
-    });
-    final oldKey = await getSetting(key: _bannerKey).catchError((_) => null);
-    try {
-      await setSetting(key: _bannerKey, value: _bannerRemoved);
-      if (mounted) setState(() => _bannerUrl = null);
-      await Api.instance.removeBanner();
-      await setSetting(key: _bannerKey, value: '');
-      profileVersion.value++;
-    } on ApiException catch (e) {
-      await setSetting(key: _bannerKey, value: oldKey ?? '').catchError((_) {});
-      if (mounted) {
-        setState(() {
-          _bannerUrl = prevBannerUrl;
-          _error = e.message;
-        });
-      }
-    } catch (_) {
-      await setSetting(key: _bannerKey, value: oldKey ?? '').catchError((_) {});
-      if (mounted) {
-        setState(() {
-          _bannerUrl = prevBannerUrl;
-          _error = tr('Não deu certo — verifique a internet');
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _uploadingMedia = false);
-    }
+    if (ok && mounted) await _changeMedia(() => _saveBanner(null));
   }
 
   Future<void> _save() async {
     if (_saving) return;
-    final epoch = Api.instance.sessionGeneration;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
+      await setSetting(key: _bioKey, value: _bioCtrl.text.trim());
       final name = _nameCtrl.text.trim();
-      final username = _userCtrl.text.trim();
-      final bio = _bioCtrl.text.trim();
-
-      if (Api.instance.signedIn) {
-        final acc = Api.instance.account.value;
-        final prevName = (acc?.displayName ?? '').trim();
-        final prevUser = (acc?.username ?? '').trim();
-        final nextName = (name.isNotEmpty && name != prevName) ? name : null;
-        final nextUser =
-            (username.isNotEmpty && username != prevUser) ? username : null;
-        if (nextName != null || nextUser != null) {
-          await Api.instance.updateProfile(
-            displayName: nextName,
-            username: nextUser,
-          );
-          if (epoch != Api.instance.sessionGeneration) return;
-          await Api.instance.refreshMe().catchError((_) => <String, dynamic>{});
-        }
+      if (name != ownerName) {
+        await saveProfileName(name);
+      } else {
+        profileVersion.value++;
       }
-      if (epoch != Api.instance.sessionGeneration) return;
-      await setSetting(key: _bioKey, value: bio).catchError((_) {});
-      if (mounted) Navigator.of(context).pop(true);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (mounted) setState(() => _error = tr('Não foi possível salvar'));
     } finally {
@@ -4587,12 +2490,10 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dialogBg = DesktopTokens.dialogSurface(context);
-    final acc = Api.instance.account.value;
-    final avatarUrl = _safeAccountAvatarUrl(acc);
-    final hasBanner = _bannerUrl != null && _bannerUrl!.isNotEmpty;
-    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
-    final letter =
-        (acc?.title.isNotEmpty == true ? acc!.title : '?').characters.first.toUpperCase();
+    final avatarUrl = profileAvatar;
+    final hasBanner = _bannerUrl != null;
+    final hasAvatar = avatarUrl.isNotEmpty;
+    final letter = profileName.characters.first.toUpperCase();
 
     return Theme(
       data: _opaqueProfileDialogTheme(context),
@@ -4622,7 +2523,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                     ),
                     IconButton(
                       tooltip: tr('Fechar'),
-                      onPressed: () => Navigator.of(context).pop(false),
+                      onPressed: () => Navigator.of(context).pop(),
                       icon: const Icon(Icons.close_rounded),
                     ),
                   ],
@@ -4752,18 +2653,6 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
               ),
               const SizedBox(height: 12),
               TextField(
-                controller: _userCtrl,
-                decoration: InputDecoration(
-                  labelText: tr('Nome de usuário'),
-                  prefixText: '@',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  suffixIcon: CountryFlagSuffixButton(controller: _userCtrl),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
                 controller: _bioCtrl,
                 minLines: 2,
                 maxLines: 4,
@@ -4790,7 +2679,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                   TextButton(
                     onPressed: _saving
                         ? null
-                        : () => Navigator.of(context).pop(false),
+                        : () => Navigator.of(context).pop(),
                     child: Text(tr('Cancelar')),
                   ),
                   const SizedBox(width: 8),
@@ -5535,971 +3424,110 @@ class _ShowcasePickerDialogState extends State<_ShowcasePickerDialog> {
   }
 }
 
-// ─────────────────────────────────── Dialog 3: Social Connections (Friends | Followers | Following)
+// ─────────────────────────────────── Dialog 3: Followed artists
 
-class _SocialConnectionsDialog extends StatefulWidget {
-  const _SocialConnectionsDialog({
-    required this.bundle,
-    required this.initialTab,
-    required this.nav,
-    required this.onMutated,
-  });
+class _FollowedArtistsDialog extends StatefulWidget {
+  const _FollowedArtistsDialog({required this.artists, required this.nav});
 
-  final _ProfileBundle bundle;
-  final int initialTab;
+  final List<FollowedArtist> artists;
   final DesktopNavController nav;
-  final VoidCallback onMutated;
 
   @override
-  State<_SocialConnectionsDialog> createState() =>
-      _SocialConnectionsDialogState();
+  State<_FollowedArtistsDialog> createState() => _FollowedArtistsDialogState();
 }
 
-class _SocialConnectionsDialogState extends State<_SocialConnectionsDialog> {
-  final TextEditingController _searchCtrl = TextEditingController();
-  late int _tab = widget.initialTab.clamp(0, 2);
-  late final List<ProfileUser> _friends = List.of(
-    widget.bundle.profile.friends ?? const [],
-  );
-  late final List<ProfileUser> _followers = List.of(
-    widget.bundle.isOwn
-        ? widget.bundle.incomingRequests
-        : widget.bundle.visitorFollowers,
-  );
-  late final List<ProfileUser> _followingUsers = List.of(
-    widget.bundle.isOwn
-        ? widget.bundle.outgoingRequests
-        : widget.bundle.visitorFollowing,
-  );
-  late final List<ProfileArtist> _artists = List.of(
-    widget.bundle.profile.followedArtists ?? const [],
-  );
-  // Split tab inside «Seguindo»: 0 = Amigos, 1 = Artistas.
-  late int _followingSubTab =
-      (_followingUsers.isEmpty && _artists.isNotEmpty) ? 1 : 0;
+class _FollowedArtistsDialogState extends State<_FollowedArtistsDialog> {
+  /// Stay in the list until it closes, so an unfollow can be undone.
+  final Set<String> _unfollowed = {};
 
-  String _query = '';
-  int _searchSeq = 0;
-  Timer? _debounce;
-  bool _searchingRemote = false;
-  List<ProfileUser> _remoteUsers = const [];
-  final Set<int> _busyIds = {};
-  final Set<String> _busyArtists = {};
-  final Set<String> _unfollowedArtists = {};
-  final Map<String, String?> _resolvedArtistAvatars = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _prefetchMissingArtistAvatars();
-  }
-
-  void _prefetchMissingArtistAvatars() {
-    if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) return;
-    for (final a in _artists) {
-      if (a.avatar != null && a.avatar!.isNotEmpty) continue;
-      final cached = _DesktopProfileViewState._artistAvatars[a.name];
-      if (cached != null && cached.isNotEmpty) {
-        _resolvedArtistAvatars[a.name] = cached;
-        continue;
-      }
-      unawaited(
-        lookupArtistAvatar(a.name).then((url) {
-          if (url != null && url.isNotEmpty) {
-            _DesktopProfileViewState._putArtistAvatar(a.name, url);
-            _resolvedArtistAvatars[a.name] = url;
-            if (mounted) setState(() {});
-          }
-        }).catchError((_) {}),
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  void _onSearchChanged(String raw) {
-    final q = raw.trim();
-    final seq = ++_searchSeq;
-    setState(() => _query = q.toLowerCase());
-    _debounce?.cancel();
-    if (q.replaceFirst('@', '').length < 2) {
-      setState(() {
-        _searchingRemote = false;
-        _remoteUsers = const [];
-      });
-      return;
-    }
-    setState(() => _searchingRemote = true);
-    _debounce = Timer(const Duration(milliseconds: 280), () async {
-      try {
-        final found = await searchPeople(q);
-        if (!mounted || seq != _searchSeq) return;
-        setState(() {
-          _searchingRemote = false;
-          _remoteUsers = found;
-        });
-      } catch (_) {
-        if (mounted && seq == _searchSeq) {
-          setState(() {
-            _searchingRemote = false;
-            _remoteUsers = const [];
-          });
-        }
-      }
-    });
-  }
-
-  Future<void> _accept(ProfileUser u) async {
-    if (_busyIds.contains(u.id)) return;
-    setState(() => _busyIds.add(u.id));
+  Future<void> _toggle(FollowedArtist a) async {
+    tick();
+    final follow = _unfollowed.contains(a.name);
+    setState(() => follow ? _unfollowed.remove(a.name) : _unfollowed.add(a.name));
     try {
-      await Api.instance.addFriend(u.handle);
-      if (!mounted) return;
-      setState(() {
-        _followers.removeWhere((x) => x.id == u.id);
-        if (!_friends.any((x) => x.id == u.id)) _friends.insert(0, u);
-      });
-      widget.onMutated();
+      await toggleArtistFollow(source: a.source, name: a.name, avatar: a.avatar, follow: follow);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(tr('Não deu certo — verifique a internet'))),
-        );
+        setState(() => follow ? _unfollowed.add(a.name) : _unfollowed.remove(a.name));
       }
-    } finally {
-      if (mounted) setState(() => _busyIds.remove(u.id));
     }
-  }
-
-  Future<void> _removeOrDecline(
-    ProfileUser u, {
-    required bool isIncoming,
-    required bool isOutgoing,
-  }) async {
-    if (_busyIds.contains(u.id)) return;
-    final ok = await showPolyConfirmDialog(
-      context,
-      title: isIncoming
-          ? tr('Recusar o pedido?')
-          : (isOutgoing ? tr('Cancelar o pedido?') : tr('Remover dos amigos?')),
-      message: isIncoming
-          ? tr('O pedido de amizade de «{name}» será recusado.')
-              .replaceAll('{name}', u.name)
-          : (isOutgoing
-              ? tr('O pedido de amizade enviado será cancelado.')
-              : tr('«{name}» será removido da lista de amigos.')
-                  .replaceAll('{name}', u.name)),
-    );
-    if (!ok || !mounted || _busyIds.contains(u.id)) return;
-    setState(() => _busyIds.add(u.id));
-    try {
-      await Api.instance.removeFriend(u.handle);
-      if (!mounted) return;
-      setState(() {
-        if (isIncoming) {
-          _followers.removeWhere((x) => x.id == u.id);
-        } else if (isOutgoing) {
-          _followingUsers.removeWhere((x) => x.id == u.id);
-        } else {
-          _friends.removeWhere((x) => x.id == u.id);
-        }
-      });
-      widget.onMutated();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(tr('Não deu certo — verifique a internet'))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busyIds.remove(u.id));
-    }
-  }
-
-  Future<void> _toggleArtistFollow(ProfileArtist a) async {
-    final key = a.name.toLowerCase();
-    if (_busyArtists.contains(key)) return;
-    final wasOff = _unfollowedArtists.contains(key);
-    final src = a.source.isEmpty ? 'soundcloud' : a.source;
-    setState(() {
-      _busyArtists.add(key);
-      wasOff ? _unfollowedArtists.remove(key) : _unfollowedArtists.add(key);
-    });
-    try {
-      await toggleArtistFollowWithServer(
-        source: src,
-        name: a.name,
-        avatar: a.avatar,
-        follow: wasOff,
-      );
-      widget.onMutated();
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          wasOff ? _unfollowedArtists.add(key) : _unfollowedArtists.remove(key);
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _busyArtists.remove(key));
-    }
-  }
-
-  void _openUser(ProfileUser u) {
-    if (u.handle.isEmpty) return;
-    Navigator.of(context).pop();
-    final me = Api.instance.account.value;
-    if (me != null &&
-        ((me.id > 0 && u.id == me.id) ||
-            (me.username != null &&
-                me.username!.isNotEmpty &&
-                me.username!.toLowerCase() == u.handle.toLowerCase()))) {
-      widget.nav.selectTab(DesktopNavTab.profile);
-    } else {
-      widget.nav.openUserProfileView(u.handle);
-    }
-  }
-
-  void _openArtist(ProfileArtist a) {
-    Navigator.of(context).pop();
-    widget.nav.openArtistView(
-      a.name,
-      source: a.source.isEmpty ? null : a.source,
-    );
-  }
-
-  Widget _socialPillBtn(
-    BuildContext context, {
-    required String label,
-    required VoidCallback onTap,
-    bool primary = false,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF101012);
-    final bg = primary
-        ? ink
-        : ink.withValues(alpha: isDark ? 0.06 : 0.05);
-    final fg = primary
-        ? (isDark ? const Color(0xFF050506) : const Color(0xFFFFFFFF))
-        : ink.withValues(alpha: 0.88);
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(999),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        hoverColor: primary ? null : ink.withValues(alpha: 0.10),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: fg,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _userRow(
-    ProfileUser u, {
-    bool isIncoming = false,
-    bool isOutgoing = false,
-    bool isFriend = false,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.60);
-    final hairline = ink.withValues(alpha: isDark ? 0.085 : 0.10);
-    final modalBg = isDark ? const Color(0xFF050506) : const Color(0xFFF4F3EE);
-    final busy = _busyIds.contains(u.id);
-    final letter =
-        (u.name.isEmpty ? '?' : u.name).characters.first.toUpperCase();
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => _openUser(u),
-        borderRadius: BorderRadius.circular(8),
-        hoverColor: ink.withValues(alpha: 0.04),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: hairline, width: 1)),
-          ),
-          child: Row(
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  _ProfileCircleAvatar(
-                    url: u.avatarUrl,
-                    size: 38,
-                    letter: letter,
-                  ),
-                  if (u.online)
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF67D994),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: modalBg, width: 2),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            u.name.isEmpty ? 'Waveform' : u.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.2,
-                              fontWeight: FontWeight.w700,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                        if (u.tester) ...[
-                          const SizedBox(width: 6),
-                          const BetaBadge(compact: true),
-                        ],
-                      ],
-                    ),
-                    if (u.username != null && u.username!.isNotEmpty)
-                      Text(
-                        '@${u.username}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.4, color: ink2),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              if (widget.bundle.isOwn && (isIncoming || isOutgoing || isFriend))
-                (busy
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: PolyLiquidLoader(strokeWidth: 2),
-                      )
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isIncoming) ...[
-                            _socialPillBtn(
-                              context,
-                              label: tr('Aceitar'),
-                              primary: true,
-                              onTap: () => _accept(u),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: isIncoming
-                                ? tr('Recusar')
-                                : (isOutgoing
-                                    ? tr('Cancelar pedido')
-                                    : tr('Excluir')),
-                            onPressed: () => _removeOrDecline(
-                              u,
-                              isIncoming: isIncoming,
-                              isOutgoing: isOutgoing,
-                            ),
-                            icon: Icon(Icons.close_rounded, size: 17, color: ink2),
-                          ),
-                        ],
-                      ))
-              else
-                Icon(Icons.chevron_right_rounded, size: 18, color: ink2),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _artistRow(ProfileArtist a) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFF6F6F8) : const Color(0xFF111214);
-    final ink2 = ink.withValues(alpha: isDark ? 0.54 : 0.60);
-    final hairline = ink.withValues(alpha: isDark ? 0.085 : 0.10);
-    final followed = !_unfollowedArtists.contains(a.name.toLowerCase());
-    final letter =
-        (a.name.isEmpty ? '?' : a.name).characters.first.toUpperCase();
-    final avatarUrl = (a.avatar != null && a.avatar!.isNotEmpty)
-        ? a.avatar
-        : (_resolvedArtistAvatars[a.name] ??
-            _DesktopProfileViewState._artistAvatars[a.name]);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => _openArtist(a),
-        borderRadius: BorderRadius.circular(8),
-        hoverColor: ink.withValues(alpha: 0.04),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: hairline, width: 1)),
-          ),
-          child: Row(
-            children: [
-              _ProfileCircleAvatar(
-                url: avatarUrl,
-                size: 38,
-                letter: letter,
-                fallbackBg: ink.withValues(alpha: 0.08),
-                fallbackFg: ink,
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      a.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.2,
-                        fontWeight: FontWeight.w700,
-                        color: ink,
-                      ),
-                    ),
-                    Text(
-                      artistSourceDisplayLabel(a.source),
-                      style: TextStyle(fontSize: 11.4, color: ink2),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              if (widget.bundle.isOwn)
-                _socialPillBtn(
-                  context,
-                  label: followed ? tr('Seguindo') : tr('Seguir'),
-                  primary: !followed,
-                  onTap: () => _toggleArtistFollow(a),
-                )
-              else
-                Icon(Icons.chevron_right_rounded, size: 18, color: ink2),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final modalBg = isDark ? const Color(0xFF000000) : const Color(0xFFF4F3EE);
-    final fieldBg = isDark
-        ? Colors.white.withValues(alpha: 0.045)
-        : Colors.black.withValues(alpha: 0.04);
-    final ink = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF101012);
-    final ink2 = ink.withValues(alpha: isDark ? 0.56 : 0.60);
-    final ink3 = ink.withValues(alpha: isDark ? 0.36 : 0.44);
-    final hairline = ink.withValues(alpha: isDark ? 0.09 : 0.10);
-    final borderCol = ink.withValues(alpha: isDark ? 0.10 : 0.10);
-
-    final activeArtists = _artists
-        .where((a) => !_unfollowedArtists.contains(a.name.toLowerCase()))
-        .length;
-    final followingTotal = _followingUsers.length + activeArtists;
-    final title = widget.bundle.isOwn
-        ? tr('Amigos e seguindo')
-        : (widget.bundle.profile.name.isEmpty
-            ? tr('Perfil')
-            : widget.bundle.profile.name);
-
-    const socialPlasma = FlowPlasmaTarget(
-      centerX: 0.86,
-      centerY: 0.07,
-      spread: 0.54,
-      intensity: 0.64,
-      paletteMix: 1.0,
-      safeLeftPx: 280,
-      minSafeLeft: 0.54,
-      maxSafeLeft: 0.68,
-    );
-
     return Theme(
       data: _opaqueProfileDialogTheme(context),
       child: Dialog(
-        backgroundColor: modalBg,
+        backgroundColor: DesktopTokens.dialogSurface(context),
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: borderCol, width: 1),
-        ),
+        shape: DesktopTokens.dialogShape(context),
         clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 500, maxHeight: 610),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: FlowSurfaceCanvas(
-                    mode: FlowSurfaceMode.halftoneWave,
-                    isLight: !isDark,
-                    plasmaTarget: socialPlasma,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(26, 22, 26, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 560),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 21,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.55,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                        Material(
-                          color: ink.withValues(alpha: isDark ? 0.055 : 0.05),
-                          shape: const CircleBorder(),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: () => Navigator.of(context).pop(),
-                            child: SizedBox(
-                              width: 30,
-                              height: 30,
-                              child: Icon(Icons.close_rounded, size: 15, color: ink2),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      height: 38,
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: _onSearchChanged,
-                        style: TextStyle(fontSize: 12.8, color: ink),
-                        decoration: InputDecoration(
-                          hintText: tr('Encontrar pessoas ou artistas'),
-                          hintStyle: TextStyle(fontSize: 12.4, color: ink3),
-                          prefixIcon: Icon(Icons.search_rounded, size: 17, color: ink2),
-                          suffixIcon: _query.isNotEmpty
-                              ? IconButton(
-                                  icon: Icon(Icons.close_rounded, size: 16, color: ink2),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    _onSearchChanged('');
-                                  },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: fieldBg,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(999),
-                            borderSide: BorderSide(color: hairline, width: 1),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(999),
-                            borderSide: BorderSide(color: hairline, width: 1),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(999),
-                            borderSide: BorderSide(color: ink.withValues(alpha: 0.30), width: 1),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    if (_query.isEmpty) ...[
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border(bottom: BorderSide(color: hairline, width: 1)),
-                        ),
-                        child: Row(
-                          children: [
-                            _SocialSegTab(
-                              label: tr('Amigos'),
-                              count: _friends.length,
-                              active: _tab == 0,
-                              onTap: () => setState(() => _tab = 0),
-                            ),
-                            const SizedBox(width: 20),
-                            _SocialSegTab(
-                              label: tr('Seguidores'),
-                              count: _followers.length,
-                              active: _tab == 1,
-                              onTap: () => setState(() => _tab = 1),
-                            ),
-                            const SizedBox(width: 20),
-                            _SocialSegTab(
-                              label: tr('Seguindo'),
-                              count: followingTotal,
-                              active: _tab == 2,
-                              onTap: () => setState(() => _tab = 2),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
                     Expanded(
-                      child: _query.isNotEmpty
-                          ? _buildSearchBody(cs)
-                          : _buildTabBody(cs),
+                      child: Text(
+                        tr('Artistas que você segue'),
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.only(top: 10),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: hairline, width: 1)),
-                      ),
-                      alignment: Alignment.centerRight,
-                      child: _socialPillBtn(
-                        context,
-                        label: tr('Fechar'),
-                        onTap: () => Navigator.of(context).pop(),
-                      ),
+                    IconButton(
+                      tooltip: tr('Fechar'),
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchBody(ColorScheme cs) {
-    final matchedArtists = [
-      for (final a in _artists)
-        if (a.name.toLowerCase().contains(_query)) a,
-    ];
-    final localUsers = <ProfileUser>[];
-    final seenIds = <int>{};
-    for (final u in [..._friends, ..._followers, ..._followingUsers]) {
-      final matches = u.name.toLowerCase().contains(_query) ||
-          (u.username ?? '').toLowerCase().contains(_query);
-      if (matches && seenIds.add(u.id)) {
-        localUsers.add(u);
-      }
-    }
-    final remoteOnly = [
-      for (final u in _remoteUsers)
-        if (seenIds.add(u.id)) u,
-    ];
-
-    if (_searchingRemote && matchedArtists.isEmpty && localUsers.isEmpty) {
-      return const Center(child: PolyLiquidLoader());
-    }
-    if (matchedArtists.isEmpty && localUsers.isEmpty && remoteOnly.isEmpty) {
-      return Center(
-        child: Text(
-          tr('Ninguém encontrado'),
-          style: TextStyle(color: cs.onSurfaceVariant),
-        ),
-      );
-    }
-
-    return ListView(
-      children: [
-        if (matchedArtists.isNotEmpty) ...[
-          _subHdr(cs, tr('Artistas')),
-          for (final a in matchedArtists) _artistRow(a),
-        ],
-        if (localUsers.isNotEmpty || remoteOnly.isNotEmpty) ...[
-          _subHdr(cs, tr('Pessoas')),
-          for (final u in localUsers) _userRow(u),
-          for (final u in remoteOnly) _userRow(u),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildTabBody(ColorScheme cs) {
-    switch (_tab) {
-      case 0:
-        if (_friends.isEmpty) {
-          return Center(
-            child: Text(
-              tr('Ainda não há amigos'),
-              style: TextStyle(color: cs.onSurfaceVariant),
-            ),
-          );
-        }
-        return ListView.builder(
-          itemCount: _friends.length,
-          itemBuilder: (_, i) => _userRow(_friends[i], isFriend: true),
-        );
-      case 1:
-        if (_followers.isEmpty) {
-          return Center(
-            child: Text(
-              tr('Ainda não há seguidores'),
-              style: TextStyle(color: cs.onSurfaceVariant),
-            ),
-          );
-        }
-        return ListView.builder(
-          itemCount: _followers.length,
-          itemBuilder: (_, i) => _userRow(
-            _followers[i],
-            isIncoming: widget.bundle.isOwn,
-          ),
-        );
-      default:
-        final activeArtistsCount = _artists
-            .where((a) => !_unfollowedArtists.contains(a.name.toLowerCase()))
-            .length;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _FollowingSplitCard(
-                    icon: Icons.people_outline_rounded,
-                    label: tr('Amigos'),
-                    count: _followingUsers.length,
-                    selected: _followingSubTab == 0,
-                    onTap: () => setState(() => _followingSubTab = 0),
+                const SizedBox(height: 8),
+                if (widget.artists.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Text(
+                      tr('Você ainda não segue nenhum artista'),
+                      style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: widget.artists.length,
+                      itemBuilder: (context, i) {
+                        final a = widget.artists[i];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: _ProfileCircleAvatar(
+                            url: a.avatar ?? _DesktopProfileViewState._artistAvatars[a.name],
+                            size: 40,
+                            letter: a.name.characters.first.toUpperCase(),
+                          ),
+                          title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(artistSourceDisplayLabel(a.source)),
+                          trailing: TextButton(
+                            onPressed: () => _toggle(a),
+                            child: Text(
+                              _unfollowed.contains(a.name) ? tr('Seguir') : tr('Deixar de seguir'),
+                            ),
+                          ),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            widget.nav.openArtistView(a.name, source: a.source);
+                          },
+                        );
+                      },
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _FollowingSplitCard(
-                    icon: Icons.music_note_rounded,
-                    label: tr('Artistas'),
-                    count: activeArtistsCount,
-                    selected: _followingSubTab == 1,
-                    onTap: () => setState(() => _followingSubTab = 1),
-                  ),
-                ),
               ],
             ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: _followingSubTab == 0
-                  ? (_followingUsers.isEmpty
-                      ? Center(
-                          child: Text(
-                            tr('Não segue nenhum amigo'),
-                            style: TextStyle(color: cs.onSurfaceVariant),
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: _followingUsers.length,
-                          itemBuilder: (_, i) => _userRow(
-                            _followingUsers[i],
-                            isOutgoing: widget.bundle.isOwn,
-                          ),
-                        ))
-                  : (_artists.isEmpty
-                      ? Center(
-                          child: Text(
-                            tr('Não segue nenhum artista'),
-                            style: TextStyle(color: cs.onSurfaceVariant),
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: _artists.length,
-                          itemBuilder: (_, i) => _artistRow(_artists[i]),
-                        )),
-            ),
-          ],
-        );
-    }
-  }
-
-  Widget _subHdr(ColorScheme cs, String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-        child: Text(
-          text.toUpperCase(),
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.8,
-            color: cs.onSurfaceVariant,
           ),
-        ),
-      );
-}
-
-class _FollowingSplitCard extends StatelessWidget {
-  const _FollowingSplitCard({
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF101012);
-    final bg = selected
-        ? ink
-        : ink.withValues(alpha: isDark ? 0.05 : 0.045);
-    final fg = selected
-        ? (isDark ? const Color(0xFF050506) : const Color(0xFFFFFFFF))
-        : ink.withValues(alpha: isDark ? 0.62 : 0.66);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.2,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '$count',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: fg.withValues(alpha: selected ? 0.72 : 0.54),
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SocialSegTab extends StatelessWidget {
-  const _SocialSegTab({
-    required this.label,
-    required this.count,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final int count;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF101012);
-    final fg = active ? ink : ink.withValues(alpha: isDark ? 0.46 : 0.52);
-    final cntFg = active
-        ? ink.withValues(alpha: 0.58)
-        : ink.withValues(alpha: isDark ? 0.30 : 0.36);
-    return InkWell(
-      onTap: onTap,
-      splashFactory: NoSplash.splashFactory,
-      highlightColor: Colors.transparent,
-      hoverColor: Colors.transparent,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    letterSpacing: -0.15,
-                    color: fg,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 11.2,
-                    fontWeight: FontWeight.w600,
-                    color: cntFg,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 9),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              height: 2.0,
-              width: active ? 28.0 : 0.0,
-              decoration: BoxDecoration(
-                color: ink,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -6512,11 +3540,4 @@ String _fmtDur(double sec) {
   final m = s ~/ 60;
   final rem = (s % 60).toString().padLeft(2, '0');
   return '$m:$rem';
-}
-
-/// Clears cached desktop profile bundles (e.g. on sign-out or session expiry).
-void resetDesktopProfileMemoryCache() {
-  _DesktopProfileViewState._memOwn = null;
-  _DesktopProfileViewState._memOwnId = null;
-  _DesktopProfileViewState._memVisitor.clear();
 }

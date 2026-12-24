@@ -9,7 +9,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart' show Ticker;
 
 import 'ambient_pulse.dart' show AmbientPulse;
 import 'anim_settings.dart'
@@ -222,7 +221,7 @@ class FlowSurfaceCanvas extends StatefulWidget {
 }
 
 class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with WidgetsBindingObserver {
   final ValueNotifier<double> _time = ValueNotifier<double>(0.85);
   double _energy = 0.25;
   double _speed = 1.05;
@@ -235,9 +234,7 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
   late double _curMinSafeLeft = widget.plasmaTarget.minSafeLeft;
   late double _curMaxSafeLeft = widget.plasmaTarget.maxSafeLeft;
   bool _audioPlaying = false;
-  Ticker? _ticker;
-  Duration? _lastElapsed;
-  double _reducedAccum = 0.0;
+  bool _ticking = false;
   AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
   StreamSubscription<bool>? _playSub;
   ui.FragmentShader? _shader;
@@ -267,7 +264,7 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
   }
 
   bool get _shouldTick {
-    if (!mounted || _ticker == null || AmbientPulse.isWidgetTest) return false;
+    if (!mounted || AmbientPulse.isWidgetTest) return false;
     if (!_visible || _isSettledHidden) return false;
     if (animQuality.value == AnimationQuality.off) return false;
     if (MediaQuery.disableAnimationsOf(context)) return false;
@@ -323,9 +320,6 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
         _audioPlaying = playing;
       });
     }
-    if (!AmbientPulse.isWidgetTest) {
-      _ticker = createTicker(_onTick);
-    }
     _motionListenable.addListener(_onMotionPolicyChanged);
     widget.visibleListenable?.addListener(_syncTicker);
   }
@@ -361,37 +355,23 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
   }
 
   void _syncTicker() {
-    if (!mounted || _ticker == null) return;
+    if (!mounted) return;
     final shouldTick = _shouldTick;
-    if (shouldTick && !_ticker!.isActive) {
-      _lastElapsed = null;
-      _reducedAccum = 0.0;
-      _ticker!.start();
-    } else if (!shouldTick && _ticker!.isActive) {
-      _ticker!.stop();
-      _lastElapsed = null;
-      _reducedAccum = 0.0;
+    if (shouldTick == _ticking) return;
+    _ticking = shouldTick;
+    if (shouldTick) {
+      AmbientPulse.instance.subscribe(_onTick, highRate: true);
+    } else {
+      AmbientPulse.instance.unsubscribe(_onTick);
     }
   }
 
-  void _onTick(Duration elapsed) {
+  void _onTick() {
     if (!_shouldTick) {
       _syncTicker();
       return;
     }
-    final prev = _lastElapsed;
-    _lastElapsed = elapsed;
-    final rawDt = prev == null
-        ? (1.0 / 60.0)
-        : ((elapsed - prev).inMicroseconds / 1000000.0).clamp(0.001, 0.05);
-
-    double dt = rawDt;
-    if (animQuality.value == AnimationQuality.reduced) {
-      _reducedAccum += rawDt;
-      if (_reducedAccum < 0.036) return;
-      dt = _reducedAccum.clamp(0.001, 0.05);
-      _reducedAccum = 0.0;
-    }
+    final dt = AmbientPulse.instance.lastDtSec;
 
     final targetEnergy = _anyPlaying ? 1.0 : 0.30;
     final energyK = (dt * 1.35).clamp(0.0, 0.12);
@@ -424,8 +404,7 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _motionListenable.removeListener(_onMotionPolicyChanged);
-    _ticker?.dispose();
-    _ticker = null;
+    AmbientPulse.instance.unsubscribe(_onTick);
     widget.visibleListenable?.removeListener(_syncTicker);
     _playSub?.cancel();
     final s = _shader;

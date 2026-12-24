@@ -9,18 +9,13 @@ import 'package:just_audio/just_audio.dart';
 import 'package:waveform/album_page.dart'
     show AlbumData, AlbumPage, clearTrackAlbumCache, debugAlbumFetcher;
 import 'package:waveform/anim_settings.dart' show AnimationQuality, animQuality;
-import 'package:waveform/api.dart';
 import 'package:waveform/audio.dart';
 import 'package:waveform/desktop/desktop_search_and_detail_views.dart'
     show DesktopAlbumView;
 import 'package:waveform/desktop/desktop_shell.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
 import 'package:waveform/desktop/win_platform_service.dart';
-import 'package:waveform/import_page.dart'
-    show parseServerImportList, shouldTryServerImportFallback;
 import 'package:waveform/main.dart' show audio;
-import 'package:waveform/maintenance.dart'
-    show MaintenanceBanner, MaintenanceController;
 import 'package:waveform/src/rust/api/core.dart';
 import 'package:waveform/src/rust/api/library.dart';
 import 'package:waveform/src/rust/frb_generated.dart';
@@ -171,8 +166,6 @@ class _StubAudioHandler extends BaseAudioHandler
   @override
   int? sleepAfterTracks;
   @override
-  RoomLink? room;
-  @override
   Track? get current => null;
   @override
   PolyPlayerView get player => _player;
@@ -200,15 +193,12 @@ void main() {
     fakeCore.mockPlaylists = [];
     debugAlbumFetcher = null;
     clearTrackAlbumCache();
-    MaintenanceController.instance.resetForTest();
   });
 
   tearDown(() async {
     animQuality.value = prevAnim;
     debugAlbumFetcher = null;
     clearTrackAlbumCache();
-    MaintenanceController.instance.resetForTest();
-    Api.instance.account.value = null;
     desktopUiZoom.value = 1.0;
     await WinPlatformService.instance.resetForTest();
     debugDefaultTargetPlatformOverride = null;
@@ -272,7 +262,7 @@ void main() {
         expect(find.text('Excluir a playlist?'), findsOneWidget);
 
         // Confirm deletion.
-        await tester.tap(find.widgetWithText(FilledButton, 'Excluir'));
+        await tester.tap(find.text('Excluir').last);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
 
@@ -398,154 +388,9 @@ void main() {
   );
 
   group('Spotify server import fallback helpers', () {
-    test('shouldTryServerImportFallback filters syntax errors and enables Spotify retry', () {
-      expect(
-        shouldTryServerImportFallback(
-          'https://open.spotify.com/playlist/0N1234567890',
-          Exception('AnyhowException(Playlist privada ou não encontrada)'),
-        ),
-        isTrue,
-      );
-      expect(
-        shouldTryServerImportFallback(
-          'https://spotify.link/abc123',
-          Exception('network'),
-        ),
-        isTrue,
-      );
-      expect(
-        shouldTryServerImportFallback(
-          'not a link',
-          Exception('AnyhowException(Cole o link da playlist)'),
-        ),
-        isFalse,
-      );
-    });
 
-    test('parseServerImportList builds ImportList and surfaces server errors', () {
-      final list = parseServerImportList({
-        'service': 'spotify',
-        'name': 'My Playlist',
-        'items': [
-          {'title': 'Track A', 'artist': 'Artist A', 'duration_sec': 185.0},
-          {
-            'title': 'Track B',
-            'artist': 'Artist B',
-            'duration_sec': 200.0,
-            'track': {
-              'source': 'youtube',
-              'id': 'yt-1',
-              'title': 'Track B',
-              'artist': 'Artist B',
-              'artwork': 'https://img.example/b.jpg',
-              'duration_sec': 200.0,
-            },
-          },
-        ],
-      });
-      expect(list.service, 'spotify');
-      expect(list.name, 'My Playlist');
-      expect(list.items, hasLength(2));
-      expect(list.items[0].track, isNull);
-      expect(list.items[1].track?.id, 'yt-1');
-
-      expect(
-        () => parseServerImportList({'error': 'Playlist privada ou não encontrada'}),
-        throwsException,
-      );
-    });
   });
 
   group('Maintenance banner and info dialog', () {
-    testWidgets(
-      'ignores blips & client network errors, activates on confirmed 2-probe outage or server flag, opens ? info dialog, dismisses and recovers',
-      (tester) async {
-        final ctrl = MaintenanceController.instance;
-        var now = DateTime(2026, 12, 22, 12, 0, 0);
-        ctrl.debugNow = () => now;
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: polyTheme(resolveAccentColor('violet')),
-            home: const Scaffold(
-              body: Column(
-                children: [
-                  MaintenanceBanner(desktop: true),
-                  Expanded(child: SizedBox.shrink()),
-                ],
-              ),
-            ),
-          ),
-        );
-        await tester.pump();
-        expect(find.text('Manutenção'), findsNothing);
-
-        // 1. Single HTTP 502/504 blip or client network errors MUST NOT flash banner.
-        ctrl.recordServerHttpError(502);
-        ctrl.recordServerHttpError(504);
-        for (var i = 0; i < 5; i++) {
-          ctrl.recordServerNetworkError();
-        }
-        await tester.pump();
-        expect(find.text('Manutenção'), findsNothing);
-
-        // 2. Confirmed sustained outage: 2 consecutive /api/app/status origin-down probes >= 8s apart.
-        ctrl.debugStatusProbe = () async => throw ApiException('http_502', const {}, 502);
-        await ctrl.checkNow();
-        await tester.pump();
-        expect(find.text('Manutenção'), findsNothing);
-
-        now = now.add(const Duration(seconds: 9));
-        ctrl.debugStatusProbe = () async => throw ApiException('http_521', const {}, 521);
-        await ctrl.checkNow();
-        await tester.pump();
-        expect(find.text('Manutenção'), findsOneWidget);
-
-        // 3. Tap '?' button -> opens dialog explaining what works & what is unavailable.
-        await tester.tap(find.byKey(const ValueKey('maintenance_info_btn')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Manutenção técnica'), findsOneWidget);
-        expect(find.text('O que funciona'), findsOneWidget);
-        expect(find.text('Temporariamente indisponível'), findsOneWidget);
-
-        await tester.tap(find.text('Entendi'));
-        await tester.pumpAndSettle();
-
-        // 4. Dismiss hides banner for current outage.
-        await tester.tap(find.byKey(const ValueKey('maintenance_dismiss_btn')));
-        await tester.pump();
-        expect(find.text('Manutenção'), findsNothing);
-
-        // 5. Server recovers -> clears state.
-        ctrl.recordServerSuccess(payload: const {
-          'ok': true,
-          'maintenance': {'active': false, 'message': ''},
-        });
-        await tester.pump();
-        expect(ctrl.state.isActive, isFalse);
-
-        // 6. Server flag turns ON later -> banner reappears immediately with custom message!
-        ctrl.recordServerSuccess(payload: const {
-          'ok': true,
-          'maintenance': {
-            'active': true,
-            'message': 'Atualizando o servidor',
-          },
-        });
-        await tester.pump();
-        expect(find.text('Manutenção'), findsOneWidget);
-        expect(find.textContaining('Atualizando o servidor'), findsOneWidget);
-
-        // 7. Repeated network errors (offline/VPN toggle) NEVER show maintenance banner.
-        ctrl.resetForTest();
-        await tester.pump();
-        for (var i = 0; i < 10; i++) {
-          ctrl.recordServerNetworkError();
-        }
-        await tester.pump();
-        expect(find.text('Manutenção'), findsNothing);
-      },
-    );
   });
 }

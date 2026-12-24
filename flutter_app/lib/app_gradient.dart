@@ -1,7 +1,6 @@
 // The app's background gradient & profile theme: off, a colour, or a cover (the first
-// pinned showcase track or a picked cover) plus optional synced accent colour — matching
+// pinned showcase track or a picked cover) plus optional accent colour — matching
 // Desktop & Mobile Web. Stored in `profile_theme_v1` and synced as `profile_theme`.
-import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:core';
 import 'dart:core' as core;
@@ -9,12 +8,11 @@ import 'dart:core' as core;
 import 'package:flutter/material.dart';
 
 import 'anim_settings.dart' show AnimationQuality, animQuality;
-import 'api.dart' show Api;
 import 'art.dart' show SoftBlurredCover;
 import 'color_pipette.dart' show colorToHex;
 import 'src/rust/api/core.dart' show Track;
 import 'src/rust/api/library.dart' show favorites, getSetting, setSetting;
-import 'theme.dart' show resolveAccentColor, themeAccent, wallpaperSeed;
+import 'theme.dart' show resolveAccentColor, themeAccent;
 
 const gradientKey = 'profile_theme_v1';
 const gradientColors = [
@@ -272,30 +270,6 @@ Future<void> loadAppGradient() async {
   appGradient.value = g;
 }
 
-/// Clears cached showcase artwork from a `pinned` device gradient on account switch
-/// while preserving the user's per-device theme settings (`mode`, `color`, `accent`, `vivid`).
-Future<void> clearAccountPinnedGradientArt() async {
-  final cur = appGradient.value;
-  if (cur.mode != 'pinned' || (cur.art == null || cur.art!.isEmpty)) return;
-  final next = cur.copyWith(clearArt: true);
-  appGradient.value = next;
-  try {
-    await setSetting(key: gradientKey, value: next.encode());
-  } catch (_) {}
-}
-
-/// Builds this device's effective theme payload for `PUT /api/me/theme`, always
-/// populating `accent` from [resolveAccentColor] (including [wallpaperSeed] on
-/// Android when `themeAccent.value == 'system'`).
-Map<String, dynamic>? currentDeviceThemePayload() {
-  final g = appGradient.value;
-  final accId = themeAccent.value;
-  final effectiveAccent = accId == 'system'
-      ? (wallpaperSeed ?? g.accent ?? resolveAccentColor('violet'))
-      : resolveAccentColor(accId);
-  return g.copyWith(accent: effectiveAccent).toJson();
-}
-
 Future<void> saveAppGradient(AppGradient g) async {
   final currentAcc = themeAccent.value;
   final withAccent = (g.accent == null && currentAcc != 'system')
@@ -303,16 +277,9 @@ Future<void> saveAppGradient(AppGradient g) async {
       : g;
   appGradient.value = withAccent;
   await setSetting(key: gradientKey, value: withAccent.encode());
-  if (Api.instance.signedIn) {
-    unawaited(
-      Api.instance
-          .putSessionTheme(currentDeviceThemePayload())
-          .catchError((_) => <String, dynamic>{}),
-    );
-  }
 }
 
-/// Keeps local `profile_theme.accent` updated and pushes this device's session theme.
+/// Keeps the gradient's accent the same as the app's.
 Future<void> syncAccentToProfileTheme(String accentId) async {
   final cur = appGradient.value;
   final next = accentId == 'system'
@@ -320,13 +287,6 @@ Future<void> syncAccentToProfileTheme(String accentId) async {
       : cur.copyWith(accent: resolveAccentColor(accentId));
   appGradient.value = next;
   await setSetting(key: gradientKey, value: next.encode());
-  if (Api.instance.signedIn) {
-    unawaited(
-      Api.instance
-          .putSessionTheme(currentDeviceThemePayload())
-          .catchError((_) => <String, dynamic>{}),
-    );
-  }
 }
 
 /// Resolves the first pinned showcase track's `https://` artwork from local

@@ -5,11 +5,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'api.dart' show Api;
 import 'history.dart' show listenHistory;
 import 'i18n.dart' show appLang;
 import 'listen_buckets.dart' show listenBuckets;
-import 'listen_sync.dart' show listenLogSettingKey, readYearStatsArchive;
+import 'year_archive.dart' show listenLogSettingKey, readYearStatsArchive;
+import 'local_profile.dart' show profileName;
 import 'music_folder.dart' show isPlaceholderArtistName, isPlaceholderOfflineTrack;
 import 'src/rust/api/core.dart' show Track, trackFromLink;
 import 'src/rust/api/library.dart'
@@ -40,15 +40,6 @@ bool isYearReviewWindowOpen([DateTime? now]) {
 /// Public banner visibility (Dec 31 – Jan 15 for all users).
 bool shouldShowPublicYearReviewBanner([DateTime? now]) =>
     isYearReviewWindowOpen(now);
-
-/// Preview access in Settings: available to everyone during Dec 31 – Jan 15,
-/// and available early to tester accounts so the owner/testers can inspect and
-/// polish it ahead of New Year's Eve.
-bool canOpenYearReview({DateTime? now, bool? isTesterOverride}) {
-  if (isYearReviewWindowOpen(now)) return true;
-  final isTester = isTesterOverride ?? (Api.instance.account.value?.tester == true);
-  return isTester;
-}
 
 Future<void> markYearReview2026Seen() async {
   try {
@@ -258,10 +249,9 @@ String yearReviewMonthName(int month) {
   return appLang.value == 'pt' ? ru[idx] : en[idx];
 }
 
-/// Loads and aggregates all available 2026 statistics for the signed-in user.
+/// Loads and aggregates all available 2026 statistics .
 Future<YearReviewData> loadYearReviewData({int year = kYearReviewYear}) async {
-  final acc = Api.instance.account.value;
-  final displayName = acc?.title ?? 'Waveform';
+  final displayName = profileName;
 
   Stats? st;
   try {

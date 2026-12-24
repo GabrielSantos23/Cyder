@@ -1,14 +1,11 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
 import 'package:waveform/ambient_pulse.dart';
 import 'package:waveform/anim_settings.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/art.dart';
 import 'package:waveform/audio.dart' show PolyAudioHandler, toItem;
 import 'package:waveform/client_album_resolver.dart'
@@ -26,29 +23,6 @@ import 'package:waveform/music_folder.dart'
 import 'package:waveform/src/rust/api/core.dart' show Track;
 import 'support/web_core.dart' show WebRustCore;
 
-class _StubHttpClient extends http.BaseClient {
-  _StubHttpClient(this._handler);
-  final Future<http.StreamedResponse> Function(http.BaseRequest req) _handler;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) =>
-      _handler(request);
-}
-
-http.StreamedResponse _jsonResp(
-  int status,
-  Object body, {
-  Map<String, String> headers = const {},
-}) {
-  final bytes = utf8.encode(body is String ? body : jsonEncode(body));
-  return http.StreamedResponse(
-    Stream<List<int>>.value(bytes),
-    status,
-    headers: {'content-type': 'application/json', ...headers},
-    contentLength: bytes.length,
-  );
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -59,107 +33,12 @@ void main() {
     setUp(() {
       tmpDir = Directory.systemTemp.createTempSync('poly_pass3_api_');
       store.clear();
-      Api.instance.debugSecureRead = (k) async => store[k];
-      Api.instance.debugSecureWrite = (k, v) async => store[k] = v;
-      Api.instance.debugSecureDelete = (k) async => store.remove(k);
-      Api.instance.debugFallbackDirProvider = () async => tmpDir;
-      Api.instance.onBeforeSessionStart = null;
-      Api.instance.onSessionCleared = null;
     });
 
     tearDown(() async {
-      await Api.instance.clearSession();
-      Api.instance.debugSecureRead = null;
-      Api.instance.debugSecureWrite = null;
-      Api.instance.debugSecureDelete = null;
-      Api.instance.debugFallbackDirProvider = null;
-      Api.setHttpClientForTest(http.Client());
       if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
     });
 
-    test('C1: uploadAvatar clears avatar_local so deleting temp crop never breaks avatarUrl', () async {
-      final cropFile = File('${tmpDir.path}${Platform.pathSeparator}poly_crop_1.png')
-        ..writeAsBytesSync(const [1, 2, 3, 4], flush: true);
-
-      Api.setHttpClientForTest(_StubHttpClient((req) async {
-        if (req.url.path == '/api/me/avatar' && req.method == 'PUT') {
-          return _jsonResp(200, {
-            'user': {
-              'id': 42,
-              'username': 'alice',
-              'avatar': '/avatars/fresh_server_42.webp',
-            },
-          });
-        }
-        return _jsonResp(404, {'error': 'not_found'});
-      }));
-
-      await Api.instance.debugSaveSession('tok_42', {
-        'id': 42,
-        'username': 'alice',
-        'avatar': '/avatars/old_42.webp',
-      });
-
-      final localUri = Uri.file(cropFile.path).toString();
-      Api.instance.showAvatarNow(localUri);
-      expect(Api.instance.account.value?.avatarUrl, localUri);
-
-      await Api.instance.uploadAvatar(const [1, 2, 3, 4]);
-      // Simulate crop_page.dart finally cleanup deleting the temp crop file.
-      cropFile.deleteSync();
-
-      final acc = Api.instance.account.value;
-      expect(acc, isNotNull);
-      expect(acc!.json['avatar_local'], isEmpty);
-      expect(
-        acc.avatarUrl,
-        'https://music.polyhrome.online/avatars/fresh_server_42.webp',
-      );
-      expect(acc.avatarUrl, isNot(contains('poly_crop_1.png')));
-    });
-
-    test('M6: uploadCover rejects protocol-relative //evil.com and off-origin URLs', () async {
-      await Api.instance.debugSaveSession('tok_42', {'id': 42, 'username': 'alice'});
-
-      Api.setHttpClientForTest(_StubHttpClient((req) async {
-        return _jsonResp(200, {'url': '//evil.example/pwn.png'});
-      }));
-      await expectLater(
-        Api.instance.uploadCover(const [1, 2, 3]),
-        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'bad_image')),
-      );
-
-      Api.setHttpClientForTest(_StubHttpClient((req) async {
-        return _jsonResp(200, {'url': 'https://evil.example/pwn.png'});
-      }));
-      await expectLater(
-        Api.instance.uploadCover(const [1, 2, 3]),
-        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'bad_image')),
-      );
-
-      Api.setHttpClientForTest(_StubHttpClient((req) async {
-        return _jsonResp(200, {'url': '/avatars/ok_cover.webp'});
-      }));
-      expect(
-        await Api.instance.uploadCover(const [1, 2, 3]),
-        'https://music.polyhrome.online/avatars/ok_cover.webp',
-      );
-    });
-
-    test('M6: persistent HTTP 304 without cached entry does not recurse infinitely', () async {
-      await Api.instance.debugSaveSession('tok_42', {'id': 42, 'username': 'alice'});
-      var hits = 0;
-      Api.setHttpClientForTest(_StubHttpClient((req) async {
-        hits++;
-        return _jsonResp(304, '');
-      }));
-
-      await expectLater(
-        Api.instance.get('/api/profile'),
-        throwsA(isA<ApiException>()),
-      );
-      expect(hits, lessThanOrEqualTo(2));
-    });
   });
 
   group('Pass-3 C3: YTM album videoId never poisoned by PLAY_ARROW overlay token', () {
@@ -273,11 +152,14 @@ void main() {
         pulse.subscribe(listener, highRate: true);
       }
 
-      // Advance 3 frames and verify ticks stay strictly 1 per frame (not 2^N).
+      // Each paced frame ticks once (not 2^N), and none come faster than the rest gap.
       ticks = 0;
-      for (var f = 0; f < 3; f++) {
-        SchedulerBinding.instance.handleBeginFrame(Duration(milliseconds: (f + 1) * 16));
-        SchedulerBinding.instance.handleDrawFrame();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 5));
+      expect(ticks, 1);
+      for (var f = 0; f < 2; f++) {
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pump();
       }
       expect(ticks, 3);
 

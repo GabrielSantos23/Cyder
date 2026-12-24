@@ -680,11 +680,7 @@ class _Queue extends StatelessWidget {
             onPlay: (k) async {
               await audio.skipToQueueItem(i + 1 + k);
               if (!audio.player.playing) {
-                if (audio.room != null) {
-                  unawaited(audio.player.play());
-                } else {
-                  unawaited(audio.play());
-                }
+                unawaited(audio.play());
               }
             },
           );

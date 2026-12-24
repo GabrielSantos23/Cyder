@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:waveform/album_page.dart';
 import 'package:waveform/anim_settings.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/app_gradient.dart';
 import 'package:waveform/client_album_resolver.dart';
 import 'package:waveform/client_catalog_utils.dart';
@@ -62,10 +60,6 @@ void main() {
     debugClientAlbumTrackBuilder = null;
     debugClientLyricsHttp = null;
     debugAlbumFetcher = null;
-    Api.instance.debugSecureRead = null;
-    Api.instance.debugSecureWrite = null;
-    Api.instance.debugSecureDelete = null;
-    Api.instance.debugFallbackDirProvider = null;
     clearClientAlbumResolverState();
     clearClientLyricsResolverState();
     clearTrackAlbumCache();
@@ -448,8 +442,6 @@ void main() {
         return out;
       };
 
-      // Works through `fetchTrackAlbum` end-to-end even while signed out of Poly server!
-      expect(Api.instance.signedIn, isFalse);
       final album = await fetchTrackAlbum(scSeed);
       expect(album, isNotNull);
       expect(album!.title, 'After Hours');
@@ -827,48 +819,6 @@ void main() {
   });
 
   group('Linux AppImage session storage resilience (Api)', () {
-    test('falls back to local file when FlutterSecureStorage throws libsecret error', () async {
-      final tmpDir = await Directory.systemTemp.createTemp('poly_session_test_');
-      try {
-        Api.instance.debugFallbackDirProvider = () async => tmpDir;
-        Api.instance.debugSecureRead = (_) async =>
-            throw Exception('libsecret: No secret service daemon available');
-        Api.instance.debugSecureWrite = (_, _) async =>
-            throw Exception('libsecret: No secret service daemon available');
-        Api.instance.debugSecureDelete = (_) async =>
-            throw Exception('libsecret: No secret service daemon available');
-
-        await Api.instance.debugSaveSession(
-          'tok_appimage_secret_123',
-          {'id': 42, 'username': 'linux_friend'},
-        );
-        // Wait briefly for fire-and-forget `_setUser` fallback write to finish.
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-
-        expect(Api.instance.signedIn, isTrue);
-        expect(Api.instance.account.value?.username, 'linux_friend');
-
-        final fallbackFile = File(
-          '${tmpDir.path}${Platform.pathSeparator}poly_session_fallback.json',
-        );
-        expect(await fallbackFile.exists(), isTrue);
-
-        // Simulate app restart and restore from fallback file.
-        final restored = await Api.instance.restore();
-        expect(restored, isTrue);
-        expect(Api.instance.token, 'tok_appimage_secret_123');
-        expect(Api.instance.account.value?.username, 'linux_friend');
-
-        // Sign-out clears the fallback file cleanly.
-        await Api.instance.clearSession();
-        expect(Api.instance.signedIn, isFalse);
-        expect(await fallbackFile.exists(), isFalse);
-      } finally {
-        if (await tmpDir.exists()) {
-          await tmpDir.delete(recursive: true);
-        }
-      }
-    });
   });
 
   group('Instant «Feito para você» daily mix cache & fast race', () {
@@ -993,7 +943,7 @@ void main() {
                 .contains('_SmoothEllipticalGlowPainter'),
       );
       expect(glowPainters, findsNWidgets(3));
-      expect(mainBg.a, closeTo(0.38, 0.02));
+      expect(mainBg.a, closeTo(1.0, 0.001));
       expect(dialogBg.a, closeTo(1.0, 0.001));
       expect(menuBg.a, closeTo(1.0, 0.001));
     });

@@ -6,11 +6,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'listen_buckets.dart' show listenBuckets;
-import 'listen_sync.dart' show recordYearListen;
+import 'year_archive.dart' show recordYearListen;
 import 'music_folder.dart' show isPlaceholderArtistName, isPlaceholderOfflineTrack;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart';
-import 'sync.dart' show scheduleSync;
 
 const _key = 'listen_history_v1';
 const _logKey = 'listen_log_v1'; // every listen of the last 35 days, for «Sua semana»
@@ -41,7 +40,6 @@ Future<void> recordHistory(Track t) async {
     ..add({'s': t.source, 'i': t.id, 't': t.title, 'a': t.artist, 'w': t.artwork, 'd': t.durationSec, 'at': DateTime.now().millisecondsSinceEpoch});
   await setSetting(key: _logKey, value: jsonEncode(log));
   await recordYearListen(t);
-  scheduleSync(const Duration(seconds: 2));
 }
 
 Future<List<Map<String, dynamic>>> _rawLog() async {
@@ -97,8 +95,8 @@ class WeekData {
   final (String, int)? topArtist;
   /// Up to 12 (track, listens this week), most played first.
   final List<(Track, int)> topTracks;
-  /// True when the local 7-day log was empty (e.g. fresh login on a device)
-  /// and we hydrated the summary from the account's synced all-time stats.
+  /// True when the local 7-day log was empty 
+  /// and the summary comes from the all-time stats.
   final bool isAllTimeFallback;
 }
 
@@ -169,8 +167,7 @@ Future<WeekData> weekSummary() async {
     );
   }
 
-  // Fresh sign-in / new device fallback: if the 7-day local log is empty but
-  // synced account stats already have listens, surface real account stats
+  // If the 7-day log is empty but the all-time stats have listens, show those
   // instead of misleadingly saying "too few listens".
   try {
     final st = await stats();

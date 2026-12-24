@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:waveform/album_page.dart';
-import 'package:waveform/api.dart' show ApiException;
 import 'package:waveform/src/rust/api/core.dart' show Track;
 
 Track _makeTrack(
@@ -169,36 +169,24 @@ void main() {
     );
 
     test(
-      'retries once automatically on network ApiException and 5xx ApiException',
+      'retries once automatically on a network error',
       () async {
         final tNet = _makeTrack(20);
         final albumNet = _makeAlbum('alb-net', [tNet], seedIndex: 0);
         var netAttempts = 0;
         debugAlbumFetcher = (seed, {required forceRefresh, required timeout}) async {
           netAttempts++;
-          if (netAttempts == 1) throw ApiException('network');
+          if (netAttempts == 1) throw ClientException('network');
           return albumNet;
         };
         final resNet = await fetchTrackAlbum(tNet);
         expect(netAttempts, 2);
         expect(resNet?.id, 'alb-net');
-
-        final t503 = _makeTrack(21);
-        final album503 = _makeAlbum('alb-503', [t503], seedIndex: 0);
-        var s503Attempts = 0;
-        debugAlbumFetcher = (seed, {required forceRefresh, required timeout}) async {
-          s503Attempts++;
-          if (s503Attempts == 1) throw ApiException('http_503');
-          return album503;
-        };
-        final res503 = await fetchTrackAlbum(t503);
-        expect(s503Attempts, 2);
-        expect(res503?.id, 'alb-503');
       },
     );
 
     test(
-      'does NOT retry on 404 or not_found and caches verified miss for 5s',
+      'does NOT retry when there is no album and caches the miss for 5s',
       () async {
         var nowMs = 10000;
         debugAlbumNowMs = () => nowMs;
@@ -207,12 +195,12 @@ void main() {
         var calls = 0;
         debugAlbumFetcher = (seed, {required forceRefresh, required timeout}) async {
           calls++;
-          if (calls == 1) throw ApiException('http_404');
+          if (calls == 1) return null;
           return _makeAlbum('alb-later', [t404], seedIndex: 0);
         };
 
         expect(await fetchTrackAlbum(t404), isNull);
-        expect(calls, 1); // No retry on 404!
+        expect(calls, 1); // No retry!
 
         // Cached as null within 5s.
         nowMs += 4000;
@@ -238,7 +226,7 @@ void main() {
         var attempts = 0;
         debugAlbumFetcher = (seed, {required forceRefresh, required timeout}) async {
           attempts++;
-          if (attempts == 1) throw ApiException('network');
+          if (attempts == 1) throw ClientException('network');
           if (attempts == 2) throw TimeoutException('still down');
           return album;
         };
@@ -266,7 +254,7 @@ void main() {
           attempts++;
           if (attempts == 1) {
             firstStarted.complete();
-            throw ApiException('network');
+            throw ClientException('network');
           }
           return _makeAlbum('should-not-run', [track], seedIndex: 0);
         };

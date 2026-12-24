@@ -12,7 +12,6 @@ enum PolyIconKind {
   settings,
   week,
   history,
-  together,
   feedback,
   sidebarToggle,
   queue,
@@ -217,14 +216,6 @@ class _PolyMinimalIconPainter extends CustomPainter {
         canvas.drawPath(arrow, stroke);
         canvas.drawLine(const Offset(10.0, 6.6), const Offset(10.0, 10.1), stroke);
         canvas.drawLine(const Offset(10.0, 10.1), const Offset(12.5, 11.6), stroke);
-
-      case PolyIconKind.together:
-        if (active) {
-          canvas.drawCircle(const Offset(7.5, 10.0), 4.2, fill);
-          canvas.drawCircle(const Offset(12.5, 10.0), 4.2, fill);
-        }
-        canvas.drawCircle(const Offset(7.5, 10.0), 4.2, stroke);
-        canvas.drawCircle(const Offset(12.5, 10.0), 4.2, stroke);
 
       case PolyIconKind.feedback:
         final bubble = RRect.fromRectAndRadius(

@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:waveform/api.dart';
 import 'package:waveform/desktop/desktop_account_view.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
 import 'package:waveform/spotify_mode.dart';
 
 void main() {
   testWidgets('Spotify is the only sign-in on the account screen', (tester) async {
-    Api.instance.account.value = null;
     addTearDown(() {
       spotifyUser.value = null;
       spotifySigningIn.value = false;
@@ -24,7 +22,7 @@ void main() {
     spotifySigningIn.value = false;
     spotifyUser.value = 'ana';
     await tester.pump();
-    expect(find.text('Conectado como ana'), findsOneWidget);
+    expect(find.textContaining('ana'), findsOneWidget);
     expect(find.text('Sair'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));

@@ -8,7 +8,7 @@ import 'core.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `append_tracks_to_playlist`, `candidate`, `clean_import_title`, `dec`, `enc`, `engine`, `followed_raw_locked`, `like_imported_tracks_batch`, `load_playlists_locked`, `load_playlists`, `lookup_known_duration`, `nope_list_locked`, `nope_set`, `normalize_legacy_imported_cover`, `parse_followed`, `parse_playlists`, `playlists_raw`, `reserve_import_favorites_anchor`, `safe_imported_file`, `sanitize_stats_doc`, `save_followed_locked`, `save_playlists_locked`, `save_wave`, `search_history_locked`
+// These functions are ignored because they are not marked as `pub`: `append_tracks_to_playlist`, `candidate`, `clean_import_title`, `dec`, `enc`, `engine`, `followed_raw_locked`, `like_imported_tracks_batch`, `load_playlists_locked`, `load_playlists`, `lookup_known_duration`, `nope_list_locked`, `nope_set`, `normalize_legacy_imported_cover`, `parse_followed`, `parse_playlists`, `playlists_raw`, `reserve_import_favorites_anchor`, `safe_imported_file`, `save_followed_locked`, `save_playlists_locked`, `save_wave`, `search_history_locked`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Seed`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -56,6 +56,10 @@ Future<PlaylistInfo> createPlaylist({required String name}) =>
 
 Future<void> deletePlaylist({required String id}) =>
     RustLib.instance.api.crateApiLibraryDeletePlaylist(id: id);
+
+/// `false` when the playlist is gone.
+Future<bool> renamePlaylist({required String id, required String name}) =>
+    RustLib.instance.api.crateApiLibraryRenamePlaylist(id: id, name: name);
 
 Future<void> addToPlaylist({required String id, required Track track}) =>
     RustLib.instance.api.crateApiLibraryAddToPlaylist(id: id, track: track);
@@ -153,27 +157,6 @@ Future<List<Track>> importedTracks() =>
 
 Future<void> deleteImported({required String id}) =>
     RustLib.instance.api.crateApiLibraryDeleteImported(id: id);
-
-/// This phone's current value of a sync document.
-Future<String> syncExport({required String key}) =>
-    RustLib.instance.api.crateApiLibrarySyncExport(key: key);
-
-/// Replaces this phone's document with `value` (from the account).
-Future<void> syncImport({required String key, required String value}) =>
-    RustLib.instance.api.crateApiLibrarySyncImport(key: key, value: value);
-
-/// Both sides changed the document since the last sync: combine them.
-/// Collections are unions (a removal on only one side may come back — rare, and
-/// better than losing a like); stats take the larger count per artist.
-Future<String> syncMerge({
-  required String key,
-  required String local,
-  required String remote,
-}) => RustLib.instance.api.crateApiLibrarySyncMerge(
-  key: key,
-  local: local,
-  remote: remote,
-);
 
 Future<void> rememberDownload({required Track track}) =>
     RustLib.instance.api.crateApiLibraryRememberDownload(track: track);

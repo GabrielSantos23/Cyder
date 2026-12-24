@@ -5,9 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'api.dart';
 import 'art.dart' show artImage;
-import 'brand_icons.dart' show parseSvgPathData;
+import 'svg_path.dart' show parseSvgPathData;
 import 'confirm_dialog.dart';
 import 'desktop/desktop_theme_tokens.dart'
     show DesktopNavController, DesktopNavScope, DesktopNavTab, DesktopTokens;
@@ -22,7 +21,6 @@ import 'poly_settings_controls.dart' show PolySettingsSwitch;
 import 'src/rust/api/core.dart' show Track, trackFromLink;
 import 'src/rust/api/import.dart';
 import 'src/rust/api/library.dart';
-import 'sync.dart' show scheduleSync;
 import 'theme.dart' show isFlowSurfacePreset;
 
 /// Settings key persisting normalized imported URLs for the re-import guard.
@@ -694,7 +692,6 @@ class ImportedLinkRecord {
     required this.target,
     required this.count,
     required this.at,
-    this.accountId,
   });
 
   final String url;
@@ -705,7 +702,6 @@ class ImportedLinkRecord {
   final String target;
   final int count;
   final int at;
-  final int? accountId;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'url': url,
@@ -714,14 +710,12 @@ class ImportedLinkRecord {
         'target': target,
         'count': count,
         'at': at,
-        if (accountId != null && accountId! > 0) 'accountId': accountId,
       };
 
   static ImportedLinkRecord? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final url = (raw['url'] as String?)?.trim() ?? '';
     if (url.isEmpty) return null;
-    final rawAccountId = (raw['accountId'] as num?)?.toInt();
     return ImportedLinkRecord(
       url: url,
       playlistId: (raw['playlistId'] as String?)?.trim() ?? '',
@@ -729,14 +723,12 @@ class ImportedLinkRecord {
       target: (raw['target'] as String?)?.trim() ?? 'playlist',
       count: (raw['count'] as num?)?.toInt() ?? 0,
       at: (raw['at'] as num?)?.toInt() ?? 0,
-      accountId: (rawAccountId != null && rawAccountId > 0) ? rawAccountId : null,
     );
   }
 }
 
 Future<List<ImportedLinkRecord>> _loadImportedLinksHistory() async {
   try {
-    final currentAccountId = Api.instance.account.value?.id;
     final raw = await getSetting(key: kImportedLinksHistoryKey);
     if (raw == null || raw.trim().isEmpty) return const <ImportedLinkRecord>[];
     final decoded = jsonDecode(raw);
@@ -745,11 +737,6 @@ Future<List<ImportedLinkRecord>> _loadImportedLinksHistory() async {
     for (final e in decoded) {
       final rec = ImportedLinkRecord.fromJson(e);
       if (rec == null) continue;
-      if (rec.accountId != null && rec.accountId! > 0) {
-        if (currentAccountId == null || currentAccountId <= 0 || rec.accountId != currentAccountId) {
-          continue;
-        }
-      }
       out.add(rec);
     }
     return out;
@@ -758,36 +745,13 @@ Future<List<ImportedLinkRecord>> _loadImportedLinksHistory() async {
   }
 }
 
-Future<void> _saveImportedLinkRecord(
-  ImportedLinkRecord rec, {
-  int? expectedSessionGen,
-}) async {
+Future<void> _saveImportedLinkRecord(ImportedLinkRecord rec) async {
   try {
-    if (expectedSessionGen != null &&
-        Api.instance.sessionGeneration != expectedSessionGen) {
-      return;
-    }
-    final currentAccountId = Api.instance.account.value?.id;
-    final scopedRec = (currentAccountId != null && currentAccountId > 0)
-        ? ImportedLinkRecord(
-            url: rec.url,
-            playlistId: rec.playlistId,
-            playlistName: rec.playlistName,
-            target: rec.target,
-            count: rec.count,
-            at: rec.at,
-            accountId: currentAccountId,
-          )
-        : rec;
     final existing = await _loadImportedLinksHistory();
-    if (expectedSessionGen != null &&
-        Api.instance.sessionGeneration != expectedSessionGen) {
-      return;
-    }
     final updated = <ImportedLinkRecord>[
-      scopedRec,
+      rec,
       for (final r in existing)
-        if (r.url != scopedRec.url) r,
+        if (r.url != rec.url) r,
     ].take(100).toList();
     await setSetting(
       key: kImportedLinksHistoryKey,
@@ -795,43 +759,6 @@ Future<void> _saveImportedLinkRecord(
     );
   } catch (_) {}
 }
-
-/// Whether a failed direct [importFetch] should transparently retry via the
-/// Waveform server (e.g. when Spotify or another service geo-blocks/throttles
-/// a mobile carrier IP while the link itself is valid).
-@visibleForTesting
-bool shouldTryServerImportFallback(String link, Object err) {
-  final lower = link.toLowerCase();
-  final looksSupported = lower.contains('spotify') ||
-      lower.contains('spoti.fi') ||
-      lower.contains('music.apple.com') ||
-      lower.contains('itunes.apple.com') ||
-      lower.contains('youtube.com') ||
-      lower.contains('youtu.be') ||
-      lower.contains('soundcloud.com') ||
-      lower.contains('music.yandex.') ||
-      lower.contains('yandex.ru/music') ||
-      lower.contains('yandex.com/music') ||
-      lower.contains('vk.com/') ||
-      lower.contains('vk.ru/') ||
-      lower.contains('vk.cc/');
-  if (!looksSupported) return false;
-  final msg = friendlyImportError(err);
-  if (msg.contains('Cole o link') ||
-      msg.contains('Não parece um link') ||
-      msg.contains('São suportados: YouTube') ||
-      msg.contains('São suportados: VK')) {
-    return false;
-  }
-  return true;
-}
-
-const int _kRescueBatchSize = 15;
-
-/// Optional test hook overriding `Api.instance.rescueImportTracks` during widget tests.
-@visibleForTesting
-Future<List<Map<String, dynamic>>> Function(List<Map<String, dynamic>> items)?
-    debugImportRescueOverride;
 
 final RegExp _kSpotifyIdRe = RegExp(r'^[A-Za-z0-9]{22}$');
 
@@ -900,348 +827,6 @@ Future<void> _registerLocalSubstitution(
   } finally {
     client.close();
   }
-}
-
-/// Metadata for a single missing/failed entry sent to `POST /api/import/rescue`.
-class RescueRequestEntry {
-  final String label;
-  final bool fromFailed;
-  final String title;
-  final String artist;
-  final double durationSec;
-
-  /// Original 0-based position in the imported playlist (`sourceItems`), used to
-  /// splice rescued tracks back into their exact native order instead of prepending
-  /// or appending them out of order.
-  final int? sourceIndex;
-
-  /// Canonical source track (e.g. a 22-char `spotify` track identity) carried from
-  /// `sourceItems` so Server Rescue preserves the native platform identity while
-  /// mapping audio playback to the rescued playable track.
-  final Track? sourceTrack;
-
-  const RescueRequestEntry({
-    required this.label,
-    required this.fromFailed,
-    required this.title,
-    required this.artist,
-    required this.durationSec,
-    this.sourceIndex,
-    this.sourceTrack,
-  });
-
-  Map<String, dynamic> toPayload() => <String, dynamic>{
-        'title': title,
-        'artist': artist,
-        'duration_sec': durationSec,
-      };
-}
-
-String _formatImportItemLabel(ImportItem it) =>
-    it.artist.isEmpty ? it.title : '${it.artist} — ${it.title}';
-
-/// Maps `notFound` / `failed` labels back to parsed [ImportItem] metadata
-/// (`title`, `artist`, `durationSec`, and exact `sourceIndex`), falling back to
-/// splitting `"artist — title"`.
-List<RescueRequestEntry> buildRescueEntries({
-  required List<String> notFound,
-  required List<String> failed,
-  List<ImportItem>? sourceItems,
-}) {
-  final byExact = <String, List<int>>{};
-  final byLower = <String, List<int>>{};
-  if (sourceItems != null) {
-    for (var i = 0; i < sourceItems.length; i++) {
-      final it = sourceItems[i];
-      final lbl = _formatImportItemLabel(it).trim();
-      if (lbl.isNotEmpty) {
-        (byExact[lbl] ??= <int>[]).add(i);
-        (byLower[lbl.toLowerCase()] ??= <int>[]).add(i);
-      }
-      final tOnly = it.title.trim();
-      if (tOnly.isNotEmpty) {
-        (byLower[tOnly.toLowerCase()] ??= <int>[]).add(i);
-      }
-    }
-  }
-  final usedSourceIndices = <int>{};
-
-  int? claimSourceIndex(String trimmed) {
-    final exactList = byExact[trimmed];
-    if (exactList != null) {
-      for (final idx in exactList) {
-        if (usedSourceIndices.add(idx)) return idx;
-      }
-    }
-    final lowerList = byLower[trimmed.toLowerCase()];
-    if (lowerList != null) {
-      for (final idx in lowerList) {
-        if (usedSourceIndices.add(idx)) return idx;
-      }
-    }
-    return null;
-  }
-
-  RescueRequestEntry entryFor(String rawLabel, bool fromFailed) {
-    final trimmed = rawLabel.trim();
-    final srcIdx = claimSourceIndex(trimmed);
-    if (srcIdx != null && sourceItems != null) {
-      final matched = sourceItems[srcIdx];
-      return RescueRequestEntry(
-        label: rawLabel,
-        fromFailed: fromFailed,
-        title: matched.title,
-        artist: matched.artist,
-        durationSec: matched.durationSec,
-        sourceIndex: srcIdx,
-        sourceTrack: matched.track,
-      );
-    }
-    var artist = '';
-    var title = trimmed;
-    for (final sep in const <String>[' — ', ' – ', ' - ']) {
-      final idx = trimmed.indexOf(sep);
-      if (idx > 0 && idx + sep.length < trimmed.length) {
-        final left = trimmed.substring(0, idx).trim();
-        final right = trimmed.substring(idx + sep.length).trim();
-        if (left.isNotEmpty && right.isNotEmpty) {
-          artist = left;
-          title = right;
-          break;
-        }
-      }
-    }
-    return RescueRequestEntry(
-      label: rawLabel,
-      fromFailed: fromFailed,
-      title: title,
-      artist: artist,
-      durationSec: 0.0,
-    );
-  }
-
-  final out = <RescueRequestEntry>[];
-  for (final l in notFound) {
-    if (l.trim().isNotEmpty) out.add(entryFor(l, false));
-  }
-  for (final l in failed) {
-    if (l.trim().isNotEmpty) out.add(entryFor(l, true));
-  }
-  return out;
-}
-
-/// Merges server-rescued tracks back into `savedTracks` at their exact original
-/// `sourceItems` positions (0..N-1) so rescued tracks never jump to the top or
-/// bottom of a transferred Spotify/Yandex/Apple/VK playlist.
-@visibleForTesting
-List<Track> mergeRescuedTracksInSourceOrder({
-  required List<Track> savedTracks,
-  required Map<int, Track> rescuedBySourceIndex,
-  required List<Track> unindexedRescued,
-  required List<ImportItem>? sourceItems,
-  required Set<int> missingSourceIndices,
-}) {
-  if (rescuedBySourceIndex.isEmpty && unindexedRescued.isEmpty) {
-    return List<Track>.of(savedTracks);
-  }
-  if (sourceItems == null ||
-      sourceItems.isEmpty ||
-      rescuedBySourceIndex.isEmpty) {
-    // Fallback when original source items are unavailable (e.g. re-opened screen):
-    // append in order rather than prepending rescued tracks ahead of track #1.
-    return <Track>[
-      ...savedTracks,
-      ...rescuedBySourceIndex.entries
-          .toList()
-          .letSort((a, b) => a.key.compareTo(b.key))
-          .map((e) => e.value),
-      ...unindexedRescued,
-    ];
-  }
-
-  final n = sourceItems.length;
-  final keptSourceIndices = <int>[
-    for (var i = 0; i < n; i++)
-      if (!missingSourceIndices.contains(i)) i,
-  ];
-  final slots = List<Track?>.filled(n, null);
-  final overflowSaved = <Track>[];
-
-  if (savedTracks.length == keptSourceIndices.length) {
-    // Exact 1-to-1 match with source order (no internal dedup drops).
-    for (var k = 0; k < savedTracks.length; k++) {
-      slots[keptSourceIndices[k]] = savedTracks[k];
-    }
-  } else {
-    // Some duplicate tracks were skipped during matching: place each saved track
-    // monotonically into the best matching remaining `keptSourceIndices` slot.
-    var cursor = 0;
-    for (var k = 0; k < savedTracks.length; k++) {
-      final t = savedTracks[k];
-      final remainingSaved = savedTracks.length - 1 - k;
-      final maxSlotIdx = keptSourceIndices.length - 1 - remainingSaved;
-      if (cursor > maxSlotIdx || cursor >= keptSourceIndices.length) {
-        overflowSaved.add(t);
-        continue;
-      }
-      final tKey = normalizeTrackDedupKey(t.artist, t.title);
-      final tTitle = normalizeTrackDedupKey('', t.title);
-      var chosen = cursor;
-      for (var c = cursor; c <= maxSlotIdx; c++) {
-        final src = sourceItems[keptSourceIndices[c]];
-        final sKey = normalizeTrackDedupKey(src.artist, src.title);
-        final sTitle = normalizeTrackDedupKey('', src.title);
-        if ((tKey.isNotEmpty && sKey == tKey) ||
-            (tTitle.isNotEmpty &&
-                sTitle.isNotEmpty &&
-                (tTitle == sTitle ||
-                    tTitle.contains(sTitle) ||
-                    sTitle.contains(tTitle)))) {
-          chosen = c;
-          break;
-        }
-      }
-      slots[keptSourceIndices[chosen]] = t;
-      cursor = chosen + 1;
-    }
-  }
-
-  final extraRescued = <Track>[];
-  final sortedRescued = rescuedBySourceIndex.entries.toList()
-    ..sort((a, b) => a.key.compareTo(b.key));
-  for (final e in sortedRescued) {
-    if (e.key >= 0 && e.key < n && slots[e.key] == null) {
-      slots[e.key] = e.value;
-    } else {
-      extraRescued.add(e.value);
-    }
-  }
-
-  return <Track>[
-    for (final s in slots) ?s,
-    ...overflowSaved,
-    ...extraRescued,
-    ...unindexedRescued,
-  ];
-}
-
-extension _ListSortExt<T> on List<T> {
-  List<T> letSort(int Function(T a, T b) cmp) {
-    sort(cmp);
-    return this;
-  }
-}
-
-/// Hydrates a single rescued track map from `/api/import/rescue` via `trackFromLink`,
-/// preserving `durationSec` when the link builder returns 0.
-Future<Track?> hydrateRescuedTrack(
-  Map<String, dynamic> raw, {
-  double fallbackDurationSec = 0.0,
-}) async {
-  final source = (raw['source'] as String? ?? '').trim();
-  final id = (raw['id'] as String? ?? '').trim();
-  final title = (raw['title'] as String? ?? '').trim();
-  final artist = (raw['artist'] as String? ?? '').trim();
-  final artworkRaw = (raw['artwork'] as String?)?.trim();
-  final artwork = (artworkRaw != null && artworkRaw.isNotEmpty) ? artworkRaw : null;
-  final rawDur = (raw['duration_sec'] as num?)?.toDouble() ?? 0.0;
-  final targetDur = rawDur > 0 ? rawDur : fallbackDurationSec;
-  if (source.isEmpty || id.isEmpty || title.isEmpty) return null;
-
-  try {
-    final rebuilt = await trackFromLink(
-      source: source,
-      id: id,
-      title: title,
-      artist: artist,
-      artwork: artwork,
-    );
-    if (rebuilt.durationSec > 0 || targetDur <= 0) {
-      return rebuilt;
-    }
-    return Track(
-      source: rebuilt.source,
-      id: rebuilt.id,
-      title: rebuilt.title,
-      artist: rebuilt.artist,
-      artwork: rebuilt.artwork,
-      durationSec: targetDur,
-      url: rebuilt.url,
-    );
-  } catch (_) {
-    return Track(
-      source: source,
-      id: id,
-      title: title,
-      artist: artist,
-      artwork: artwork,
-      durationSec: targetDur,
-      url: '',
-    );
-  }
-}
-
-final Set<String> _rescuedImportJobKeys = <String>{};
-
-@visibleForTesting
-void resetImportRescueCacheForTest() {
-  _rescuedImportJobKeys.clear();
-}
-
-/// Converts a `/api/music/import/fetch` JSON payload into a native [ImportList].
-@visibleForTesting
-ImportList parseServerImportList(Map<String, dynamic> raw) {
-  final err = raw['error'];
-  if (err is String && err.trim().isNotEmpty) {
-    throw Exception(err.trim());
-  }
-  final service = (raw['service'] as String?)?.trim() ?? '';
-  final name = (raw['name'] as String?)?.trim() ?? '';
-  final rawItems = raw['items'];
-  if (service.isEmpty || rawItems is! List || rawItems.isEmpty) {
-    throw Exception(tr('Playlist privada ou não encontrada'));
-  }
-  final items = <ImportItem>[];
-  for (final entry in rawItems) {
-    if (entry is! Map) continue;
-    final title = (entry['title'] as String?)?.trim() ?? '';
-    if (title.isEmpty) continue;
-    final artist = (entry['artist'] as String?)?.trim() ?? '';
-    final dur = (entry['duration_sec'] as num?)?.toDouble() ?? 0.0;
-    Track? directTrack;
-    final trk = entry['track'];
-    if (trk is Map) {
-      final src = (trk['source'] as String?)?.trim() ?? '';
-      final id = (trk['id'] as String?)?.trim() ?? '';
-      if (src.isNotEmpty && id.isNotEmpty) {
-        directTrack = Track(
-          source: src,
-          id: id,
-          title: (trk['title'] as String?)?.trim() ?? title,
-          artist: (trk['artist'] as String?)?.trim() ?? artist,
-          artwork: trk['artwork'] is String ? trk['artwork'] as String : null,
-          durationSec: (trk['duration_sec'] as num?)?.toDouble() ?? dur,
-          url: '',
-        );
-      }
-    }
-    items.add(
-      ImportItem(
-        title: title,
-        artist: artist,
-        durationSec: dur,
-        track: directTrack,
-      ),
-    );
-  }
-  if (items.isEmpty) {
-    throw Exception(tr('A playlist não tem faixas disponíveis'));
-  }
-  return ImportList(
-    service: service,
-    name: name.isEmpty ? service : name,
-    items: items,
-  );
 }
 
 bool _isDesktopImportContext(BuildContext context) =>
@@ -1470,7 +1055,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
   bool _pollInFlight = false;
   bool _finalizingJob = false;
   bool _fetchChecking = false;
-  bool _rescuing = false;
   bool _localRunning = false;
   bool _localCancelled = false;
   int _localTotal = 0;
@@ -1562,10 +1146,9 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
   void initState() {
     super.initState();
     _linkCtrl.addListener(() => _syncSourceFromText(_linkCtrl.text));
-    final startGen = Api.instance.sessionGeneration;
     // An import already running (or just finished) → show it.
     importStatus().then((j) async {
-      if (!mounted || j == null || Api.instance.sessionGeneration != startGen) {
+      if (!mounted || j == null) {
         return;
       }
       if (j.running) {
@@ -1581,7 +1164,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
           await _populateDoneFromJob(
             j,
             recordHistory: false,
-            expectedSessionGen: startGen,
           );
         } finally {
           _finalizingJob = false;
@@ -1592,20 +1174,14 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
 
   void _startPolling() {
     _poll?.cancel();
-    final startGen = Api.instance.sessionGeneration;
     _poll = Timer.periodic(const Duration(milliseconds: 600), (t) async {
       if (_finalizingJob || _pollInFlight || !mounted) return;
-      if (Api.instance.sessionGeneration != startGen) {
-        t.cancel();
-        return;
-      }
       _pollInFlight = true;
       try {
         final j = await importStatus();
         if (!mounted ||
             j == null ||
-            _finalizingJob ||
-            Api.instance.sessionGeneration != startGen) {
+            _finalizingJob) {
           return;
         }
         if (j.running) {
@@ -1626,7 +1202,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
           await _populateDoneFromJob(
             j,
             recordHistory: !j.cancelled,
-            expectedSessionGen: startGen,
           );
         } finally {
           _finalizingJob = false;
@@ -1638,165 +1213,10 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
     });
   }
 
-  Future<({
-    List<Track> tracks,
-    Map<int, Track> bySourceIndex,
-    List<Track> unindexedTracks,
-    Set<int> rescuedIndices,
-  })> _runServerRescueEntries(
-    List<RescueRequestEntry> entries, {
-    required List<Track> existingTracks,
-  }) async {
-    final rescueFn = debugImportRescueOverride ??
-        (Api.instance.signedIn ? Api.instance.rescueImportTracks : null);
-    if (rescueFn == null || entries.isEmpty) {
-      return (
-        tracks: const <Track>[],
-        bySourceIndex: const <int, Track>{},
-        unindexedTracks: const <Track>[],
-        rescuedIndices: const <int>{},
-      );
-    }
-
-    final seenIds = <String>{
-      for (final t in existingTracks)
-        if (t.source.isNotEmpty && t.id.isNotEmpty) '${t.source}:${t.id}',
-    };
-    final seenMeta = <String>{
-      for (final t in existingTracks)
-        if (normalizeTrackDedupKey(t.artist, t.title) case final k
-            when k.isNotEmpty)
-          k,
-    };
-
-    final rescuedTracks = <Track>[];
-    final bySourceIndex = <int, Track>{};
-    final unindexedTracks = <Track>[];
-    final rescuedIndices = <int>{};
-
-    for (var offset = 0; offset < entries.length; offset += _kRescueBatchSize) {
-      if (!mounted) break;
-      final end = offset + _kRescueBatchSize > entries.length
-          ? entries.length
-          : offset + _kRescueBatchSize;
-      final slice = entries.sublist(offset, end);
-      List<Map<String, dynamic>> hits;
-      try {
-        hits = await rescueFn(slice.map((e) => e.toPayload()).toList());
-      } catch (_) {
-        continue;
-      }
-      for (final raw in hits) {
-        final localIdx = (raw['index'] as num?)?.toInt();
-        if (localIdx == null || localIdx < 0 || localIdx >= slice.length) {
-          continue;
-        }
-        final entry = slice[localIdx];
-        final sp = entry.sourceTrack;
-        Track? track;
-        if (sp != null &&
-            sp.source == 'spotify' &&
-            _isValidSpotifyId(sp.id)) {
-          final rescuedSource = (raw['source'] as String? ?? '').trim();
-          final rescuedId = (raw['id'] as String? ?? '').trim();
-          final rescuedTitle = (raw['title'] as String? ?? '').trim();
-          final rescuedArtRaw = (raw['artwork'] as String?)?.trim();
-          final rescuedArtwork =
-              (rescuedArtRaw != null && rescuedArtRaw.isNotEmpty)
-                  ? rescuedArtRaw
-                  : null;
-          final rawDur = (raw['duration_sec'] as num?)?.toDouble() ?? 0.0;
-          final targetDur = sp.durationSec > 0
-              ? sp.durationSec
-              : (entry.durationSec > 0 ? entry.durationSec : rawDur);
-          if (rescuedSource.isNotEmpty &&
-              rescuedId.isNotEmpty &&
-              rescuedTitle.isNotEmpty) {
-            final title = sp.title.trim().isNotEmpty ? sp.title : entry.title;
-            final artist =
-                sp.artist.trim().isNotEmpty ? sp.artist : entry.artist;
-            final artwork =
-                (sp.artwork != null && sp.artwork!.trim().isNotEmpty)
-                    ? sp.artwork
-                    : rescuedArtwork;
-            try {
-              final rebuilt = await trackFromLink(
-                source: 'spotify',
-                id: sp.id,
-                title: title,
-                artist: artist,
-                artwork: artwork,
-              );
-              track = (rebuilt.durationSec > 0 || targetDur <= 0)
-                  ? rebuilt
-                  : Track(
-                      source: rebuilt.source,
-                      id: rebuilt.id,
-                      title: rebuilt.title,
-                      artist: rebuilt.artist,
-                      artwork: rebuilt.artwork,
-                      durationSec: targetDur,
-                      url: rebuilt.url,
-                    );
-            } catch (_) {
-              track = Track(
-                source: 'spotify',
-                id: sp.id,
-                title: title,
-                artist: artist,
-                artwork: artwork,
-                durationSec: targetDur,
-                url: sp.url,
-              );
-            }
-            await _registerLocalSubstitution(
-              track.url,
-              origSource: 'spotify',
-              origId: sp.id,
-              targetSource: rescuedSource,
-              targetId: rescuedId,
-            );
-          }
-        } else {
-          track = await hydrateRescuedTrack(
-            raw,
-            fallbackDurationSec: entry.durationSec,
-          );
-        }
-        if (track == null) continue;
-        rescuedIndices.add(offset + localIdx);
-        final idKey = (track.source.isNotEmpty && track.id.isNotEmpty)
-            ? '${track.source}:${track.id}'
-            : null;
-        final mk = normalizeTrackDedupKey(track.artist, track.title);
-        final dupId = idKey != null && !seenIds.add(idKey);
-        final dupMeta = mk.isNotEmpty && !seenMeta.add(mk);
-        if (!dupId && !dupMeta) {
-          rescuedTracks.add(track);
-          final srcIdx = entry.sourceIndex;
-          if (srcIdx != null && !bySourceIndex.containsKey(srcIdx)) {
-            bySourceIndex[srcIdx] = track;
-          } else {
-            unindexedTracks.add(track);
-          }
-        }
-      }
-    }
-
-    return (
-      tracks: rescuedTracks,
-      bySourceIndex: bySourceIndex,
-      unindexedTracks: unindexedTracks,
-      rescuedIndices: rescuedIndices,
-    );
-  }
-
   Future<void> _populateDoneFromJob(
     ImportJob j, {
     required bool recordHistory,
-    int? expectedSessionGen,
   }) async {
-    final sessionGen = expectedSessionGen ?? Api.instance.sessionGeneration;
     var savedTracks = <Track>[];
     try {
       final allPlaylists = await playlists();
@@ -1808,120 +1228,10 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
       }
     } catch (_) {}
 
-    var remainingNotFound = List<String>.of(j.notFound);
-    var remainingFailed = List<String>.of(j.failed);
-    var rescuedCount = 0;
+    final remainingNotFound = List<String>.of(j.notFound);
+    final remainingFailed = List<String>.of(j.failed);
 
-    final jobKey = j.playlistId.isNotEmpty
-        ? 'pl:${j.playlistId}'
-        : 'job:${j.name}:${j.total}:${j.done}:${j.found}:${j.notFound.length}:${j.failed.length}';
-    final canRescue = !j.running &&
-        !j.cancelled &&
-        (j.notFound.isNotEmpty || j.failed.isNotEmpty) &&
-        (debugImportRescueOverride != null || Api.instance.signedIn) &&
-        !_rescuedImportJobKeys.contains(jobKey);
 
-    if (canRescue) {
-      _rescuedImportJobKeys.add(jobKey);
-      if (mounted) {
-        setState(() {
-          _job = j;
-          _stage = _TransferStage.saving;
-          _step = _Step.progress;
-          _rescuing = true;
-        });
-      }
-      try {
-        final sourceItems = _list?.items ?? _rawList?.items;
-        final entries = buildRescueEntries(
-          notFound: j.notFound,
-          failed: j.failed,
-          sourceItems: sourceItems,
-        );
-        final result = await _runServerRescueEntries(
-          entries,
-          existingTracks: savedTracks,
-        );
-        if (result.rescuedIndices.isNotEmpty) {
-          remainingNotFound = <String>[];
-          remainingFailed = <String>[];
-          for (var i = 0; i < entries.length; i++) {
-            if (result.rescuedIndices.contains(i)) continue;
-            if (entries[i].fromFailed) {
-              remainingFailed.add(entries[i].label);
-            } else {
-              remainingNotFound.add(entries[i].label);
-            }
-          }
-        }
-        if (result.tracks.isNotEmpty) {
-          rescuedCount = result.tracks.length;
-          final missingSourceIndices = <int>{
-            for (final e in entries)
-              if (e.sourceIndex != null) e.sourceIndex!,
-          };
-          // Splice rescued tracks into their exact native playlist positions instead
-          // of calling `addTracksToPlaylist`, which prepends tracks to the very top!
-          final orderedTracks = mergeRescuedTracksInSourceOrder(
-            savedTracks: savedTracks,
-            rescuedBySourceIndex: result.bySourceIndex,
-            unindexedRescued: result.unindexedTracks,
-            sourceItems: sourceItems,
-            missingSourceIndices: missingSourceIndices,
-          );
-          if (j.playlistId.isNotEmpty) {
-            try {
-              await reorderPlaylistTracks(
-                id: j.playlistId,
-                tracks: orderedTracks,
-              );
-              final allPlaylists = await playlists();
-              var refreshed = false;
-              for (final p in allPlaylists) {
-                if (p.id == j.playlistId) {
-                  savedTracks = List<Track>.of(p.tracks);
-                  refreshed = true;
-                  break;
-                }
-              }
-              if (!refreshed) {
-                savedTracks = orderedTracks;
-              }
-            } catch (_) {
-              savedTracks = orderedTracks;
-            }
-          } else {
-            savedTracks = orderedTracks;
-          }
-          if (_fav) {
-            try {
-              await likeTracks(tracks: result.tracks);
-              final currentFavs = await favorites();
-              final importedKeys = <String>{
-                for (final t in savedTracks) '${t.source}:${t.id}',
-              };
-              final orderedFavs = <Track>[
-                ...savedTracks,
-                for (final f in currentFavs)
-                  if (!importedKeys.contains('${f.source}:${f.id}')) f,
-              ];
-              await reorderFavorites(tracks: orderedFavs);
-            } catch (_) {}
-          }
-          playlistsVersion.value++;
-          favoritesVersion.value++;
-          scheduleSync();
-        }
-      } finally {
-        if (mounted) {
-          setState(() => _rescuing = false);
-        } else {
-          _rescuing = false;
-        }
-      }
-    }
-
-    if (Api.instance.sessionGeneration != sessionGen) return;
 
     if (recordHistory && !j.cancelled) {
       final url = _activeNormalizedUrl;
@@ -1937,19 +1247,16 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
             target: target,
             count: savedTracks.isNotEmpty
                 ? savedTracks.length
-                : (j.found + rescuedCount),
+                : j.found,
             at: DateTime.now().millisecondsSinceEpoch,
           ),
-          expectedSessionGen: sessionGen,
         );
       }
       playlistsVersion.value++;
       favoritesVersion.value++;
-      scheduleSync();
     } else if (recordHistory && j.cancelled) {
       playlistsVersion.value++;
       favoritesVersion.value++;
-      scheduleSync();
     }
 
     if (!mounted) return;
@@ -1961,7 +1268,7 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
       _doneListsReady = true;
       _doneFoundCount = savedTracks.isNotEmpty
           ? savedTracks.length
-          : (j.found + rescuedCount);
+          : j.found;
       _donePlaylistId = j.playlistId;
       _donePlaylistName = j.name.isNotEmpty ? j.name : (_list?.name ?? '');
       _doneLiked = _fav;
@@ -2082,53 +1389,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
     } catch (e) {
       if (mounted) setState(() => _error = friendlyImportError(e));
     }
-  }
-
-  Future<ImportList> _hydrateServerImportTracks(ImportList list) async {
-    var needsHydration = false;
-    for (final it in list.items) {
-      if (it.track != null && it.track!.url.isEmpty) {
-        needsHydration = true;
-        break;
-      }
-    }
-    if (!needsHydration) return list;
-    final hydrated = <ImportItem>[];
-    for (final it in list.items) {
-      final t = it.track;
-      if (t != null && t.url.isEmpty) {
-        try {
-          final rebuilt = await trackFromLink(
-            source: t.source,
-            id: t.id,
-            title: t.title,
-            artist: t.artist,
-            artwork: t.artwork,
-          );
-          hydrated.add(
-            ImportItem(
-              title: it.title,
-              artist: it.artist,
-              durationSec: it.durationSec,
-              track: rebuilt.durationSec > 0 || it.durationSec <= 0
-                  ? rebuilt
-                  : Track(
-                      source: rebuilt.source,
-                      id: rebuilt.id,
-                      title: rebuilt.title,
-                      artist: rebuilt.artist,
-                      artwork: rebuilt.artwork,
-                      durationSec: it.durationSec,
-                      url: rebuilt.url,
-                    ),
-            ),
-          );
-          continue;
-        } catch (_) {}
-      }
-      hydrated.add(it);
-    }
-    return ImportList(service: list.service, name: list.name, items: hydrated);
   }
 
   Future<List<Track>> _existingTracksForCurrentTarget() async {
@@ -2274,21 +1534,7 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
       try {
         list = await importFetch(link: link);
       } catch (localErr) {
-        if (Api.instance.signedIn &&
-            shouldTryServerImportFallback(link, localErr)) {
-          try {
-            final raw = await Api.instance.importFetchServer(link);
-            list = await _hydrateServerImportTracks(parseServerImportList(raw));
-          } catch (serverErr) {
-            if (serverErr is ApiException &&
-                (serverErr.code == 'network' || serverErr.code == 'timeout')) {
-              throw localErr;
-            }
-            rethrow;
-          }
-        } else {
-          rethrow;
-        }
+        rethrow;
       }
       if (!mounted) return;
 
@@ -2444,10 +1690,8 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
     required bool like,
     required List<Track> existingTracks,
   }) async {
-    final startGen = Api.instance.sessionGeneration;
     _localRunning = true;
     _localCancelled = false;
-    final matchedSlots = List<Track?>.filled(list.items.length, null);
     final matched = <Track>[];
     final notFound = <String>[];
     final seenIds = <String>{
@@ -2575,7 +1819,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
           if (dupId || dupMeta) {
             extraDups++;
           } else {
-            matchedSlots[i] = resolved;
             matched.add(resolved);
           }
         } else {
@@ -2594,54 +1837,7 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
         setState(() => _stage = _TransferStage.saving);
       }
 
-      if (!_localCancelled &&
-          notFound.isNotEmpty &&
-          (debugImportRescueOverride != null || Api.instance.signedIn)) {
-        if (mounted) setState(() => _rescuing = true);
-        try {
-          final entries = buildRescueEntries(
-            notFound: notFound,
-            failed: const <String>[],
-            sourceItems: list.items,
-          );
-          final res = await _runServerRescueEntries(
-            entries,
-            existingTracks: <Track>[...existingTracks, ...matched],
-          );
-          if (res.rescuedIndices.isNotEmpty) {
-            final remaining = <String>[];
-            for (var i = 0; i < entries.length; i++) {
-              if (!res.rescuedIndices.contains(i)) {
-                remaining.add(entries[i].label);
-              }
-            }
-            notFound
-              ..clear()
-              ..addAll(remaining);
-          }
-          if (res.tracks.isNotEmpty) {
-            for (final e in res.bySourceIndex.entries) {
-              if (e.key >= 0 &&
-                  e.key < matchedSlots.length &&
-                  matchedSlots[e.key] == null) {
-                matchedSlots[e.key] = e.value;
-              }
-            }
-            matched
-              ..clear()
-              ..addAll(matchedSlots.whereType<Track>())
-              ..addAll(res.unindexedTracks);
-          }
-        } finally {
-          if (mounted) {
-            setState(() => _rescuing = false);
-          } else {
-            _rescuing = false;
-          }
-        }
-      }
 
-      if (Api.instance.sessionGeneration != startGen) return;
 
       if (matched.isNotEmpty) {
         await addTracksToPlaylist(id: playlistId, tracks: matched);
@@ -2650,7 +1846,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
         }
       }
 
-      if (Api.instance.sessionGeneration != startGen) return;
 
       final url = _activeNormalizedUrl;
       if (!_localCancelled && url != null && url.isNotEmpty) {
@@ -2663,13 +1858,11 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
             count: matched.length,
             at: DateTime.now().millisecondsSinceEpoch,
           ),
-          expectedSessionGen: startGen,
         );
       }
 
       playlistsVersion.value++;
       favoritesVersion.value++;
-      scheduleSync();
 
       if (!mounted) return;
       setState(() {
@@ -2746,7 +1939,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
       _doneFailed = const <String>[];
       _doneListsReady = false;
       _doneFoundCount = 0;
-      _rescuing = false;
       _donePlaylistId = '';
       _donePlaylistName = '';
       _doneLiked = false;
@@ -3481,9 +2673,7 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
             ),
           ] else if (_stage == _TransferStage.saving) ...[
             Text(
-              _rescuing
-                  ? tr('Buscando as faixas restantes pelo servidor…')
-                  : (savingName.isNotEmpty
+              (savingName.isNotEmpty
                       ? tr('Salvando faixas em «{name}»…')
                           .replaceAll('{name}', savingName)
                       : tr('Salvando faixas nas Curtidas…')),
@@ -3494,13 +2684,6 @@ class _ImportFlowViewState extends State<_ImportFlowView> {
                 color: ink,
               ),
             ),
-            if (_rescuing) ...[
-              const SizedBox(height: 6),
-              Text(
-                tr('Verificando no servidor as faixas não encontradas'),
-                style: TextStyle(fontSize: 12.2, color: inkSoft),
-              ),
-            ],
           ] else ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,

@@ -6,9 +6,7 @@
 import 'api/core.dart';
 import 'api/import.dart';
 import 'api/library.dart';
-import 'api/simple.dart';
 import 'api/spotify.dart';
-import 'api/update.dart';
 import 'api/win_audio.dart';
 
 import 'dart:async';

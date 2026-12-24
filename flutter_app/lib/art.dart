@@ -24,10 +24,8 @@ import 'anim_settings.dart' show AnimationQuality, animQuality;
 const _maxBytes = 300 * 1024 * 1024;
 const _maxNetworkArtBytes = 10 * 1024 * 1024; // 10 MB cap for remote covers/avatars
 const _maxLocalArtBytes = 15 * 1024 * 1024; // 15 MB cap for local file:// covers
-const _origin = 'https://music.polyhrome.online';
 
 const List<String> _allowedRemoteArtHosts = <String>[
-  'music.polyhrome.online',
   'ytimg.com',
   'sndcdn.com',
   'spotifycdn.com',
@@ -85,17 +83,13 @@ bool _isAllowedRemoteArtHost(String rawHost) {
 
 /// Validates and normalizes an untrusted remote artwork/avatar URL.
 /// Returns `null` for `file://`, `http://`, IP literals, loopback/private hosts,
-/// non-443 ports, credentials, or any host outside the CDN/origin allowlist.
+/// non-443 ports, credentials, or any host outside the CDN allowlist.
 String? sanitizeRemoteArtUrl(String? raw) {
   if (raw == null) return null;
-  var s = raw.trim();
+  final s = raw.trim();
   if (s.isEmpty || s.length > 2048) return null;
   for (final cu in s.codeUnits) {
     if (cu <= 0x20 || cu == 0x7F) return null;
-  }
-  if (s.startsWith('/')) {
-    if (s.startsWith('//') || s.contains('\\') || s.contains('..')) return null;
-    s = '$_origin$s';
   }
   final uri = Uri.tryParse(s);
   if (uri == null || uri.scheme.toLowerCase() != 'https') return null;
@@ -640,12 +634,6 @@ String sizedArtUrl(String url, int px) {
     if (px <= 160) return url.replaceFirst(RegExp(r'_(16|10|5|2)\.jpg$'), '_7.jpg');
     if (px <= 350) return url.replaceFirst(RegExp(r'_(16|10|5)\.jpg$'), '_2.jpg');
     return url;
-  }
-  if (u.path.startsWith('/avatars/')) {
-    // Our server keeps a 192 px thumbnail of every avatar.
-    final q = Map.of(u.queryParameters)..remove('size');
-    if (px <= 192) q['size'] = '192';
-    return u.replace(queryParameters: q.isEmpty ? null : q).toString();
   }
   return url;
 }

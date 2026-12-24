@@ -5,7 +5,6 @@ import 'dart:ui' show ImageFilter;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior, kBackMouseButton, kForwardMouseButton;
 import 'package:flutter/material.dart';
-import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
 
 import '../ambient_pulse.dart';
@@ -14,7 +13,6 @@ import '../artist_page.dart' show DesktopTrackMenuAnchor;
 import '../album_page.dart' show peekCachedCatalogAlbum;
 import '../anim_settings.dart'
     show AnimPausePolicy, animPausePolicy, isAnimationsOff;
-import '../api.dart';
 import '../app_gradient.dart' show AppGradient, appGradient;
 import '../apple_artist_art.dart' show appleArtistArt;
 import '../art.dart';
@@ -23,21 +21,17 @@ import '../avatar.dart';
 import '../client_album_resolver.dart' show ArtistAlbumSummary;
 import '../confirm_dialog.dart';
 import '../downloads_page.dart' show downloadsTileId;
-import '../feedback_sheet.dart' show showDesktopFeedbackDialog;
 import '../flow_surface.dart'
     show FlowPlasmaTarget, FlowSurfaceCanvas, FlowSurfaceMode;
 import '../history.dart' show historyVersion, listenHistory;
 import '../i18n.dart';
 import '../lava_glass.dart';
-import '../library_page.dart' show playlistsVersion;
+import '../library_page.dart' show playlistsVersion, sharePlaylist;
+import '../local_profile.dart' show profileVersion;
 import '../main.dart' show audio;
-import '../maintenance.dart' show MaintenanceBanner, MaintenanceController;
-import '../notifications.dart' show initNotifications, unreadNotifications;
+import '../new_releases.dart' show unreadNotifications;
 import '../offline_manager.dart' show OfflineManager;
 import '../player_extras.dart' show favoritesVersion;
-import '../profile_model.dart' show ProfileUser;
-import '../profile_page.dart' show profileVersion;
-import '../profile_view.dart' show relTime;
 import '../search_source_preset.dart'
     show
         activeSearchSource,
@@ -46,19 +40,15 @@ import '../search_source_preset.dart'
 import '../settings_page.dart' show tick;
 import '../silk_wave.dart'
     show DesktopCrossPaneSilkWaveOverlay, DesktopWaveBridge;
-import '../shared_playlist_page.dart' show sharePlaylist;
 import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
 import '../snow_overlay.dart';
-import '../social.dart' show loadFriends;
 import '../spotify_mode.dart';
 import '../src/rust/api/core.dart';
 import '../src/rust/api/library.dart';
 import '../src/rust/api/spotify.dart' show SpotifyItem, spotifyOpen;
-import '../sync.dart' show scheduleSync, syncVersion;
 import '../poly_minimal_icons.dart' show PolyIconKind, PolyMinimalIcon;
 import '../theme.dart' show isFlowSurfacePreset, isLavaGlassPreset, themePreset;
 import '../tile_order.dart' show TileOrder;
-import '../together.dart' show Together, TogetherLobbyHero, joinRoom;
 import '../wave_collection_page.dart' show DesktopWaveCollectionView;
 import '../wave_collections.dart' show WaveCollection;
 import 'desktop_account_view.dart';
@@ -79,47 +69,11 @@ import 'desktop_side_panel.dart';
 import 'desktop_theme_tokens.dart';
 import 'desktop_week_view.dart';
 import 'desktop_window_chrome.dart';
+import 'feedback.dart';
 import 'library_shelf.dart';
 import 'update_toast.dart';
 import 'win_platform_service.dart'
-    show WinDeepLink, WinDeepLinkKind, WinPlatformService;
-
-/// Opens the desktop «Ouvir junto» lobby modal matching `/desktop`'s dialog.
-Future<void> showDesktopTogetherDialog(BuildContext context) {
-  return showDialog<void>(
-    context: context,
-    builder: (ctx) => Theme(
-      data: desktopSolidDialogTheme(ctx),
-      child: ValueListenableBuilder<Map<String, dynamic>?>(
-        valueListenable: Together.instance.room,
-        builder: (ctx, room, _) {
-          final inRoom = room != null;
-          final dark = Theme.of(ctx).brightness == Brightness.dark;
-          final bg = dark ? const Color(0xFF000000) : const Color(0xFFF4F3EE);
-          final borderCol = dark
-              ? Colors.white.withValues(alpha: 0.10)
-              : Colors.black.withValues(alpha: 0.10);
-          final content = ConstrainedBox(
-            constraints: inRoom
-                ? const BoxConstraints(maxWidth: 680, maxHeight: 620)
-                : const BoxConstraints(maxWidth: 480),
-            child: const _DesktopTogetherView(inDialog: true),
-          );
-          return Dialog(
-            backgroundColor: bg,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: borderCol, width: 1),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: content,
-          );
-        },
-      ),
-    ),
-  );
-}
+    show WinPlatformService;
 
 /// Core 3-column + bottom-dock desktop shell mirroring `/desktop` for Windows.
 class DesktopShell extends StatefulWidget {
@@ -210,23 +164,7 @@ class _DesktopShellState extends State<DesktopShell> {
     _nav,
   ]);
   bool _sideInitDone = false;
-  VoidCallback? _togetherClosedCb;
 
-  void _onPendingDeepLinkChanged() {
-    _drainPendingDeepLink();
-  }
-
-  void _drainPendingDeepLink() {
-    final link = WinPlatformService.instance.pendingDeepLink.value;
-    if (link == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final cur = WinPlatformService.instance.pendingDeepLink.value;
-      if (!identical(cur, link)) return;
-      WinPlatformService.instance.pendingDeepLink.value = null;
-      unawaited(_handleDesktopDeepLink(link));
-    });
-  }
   bool _draggingNav = false;
   bool _draggingSide = false;
   double _dragNavWidth = DesktopTokens.navWidth;
@@ -278,19 +216,12 @@ class _DesktopShellState extends State<DesktopShell> {
     unawaited(ensureSearchSourcePrefsLoaded());
     unawaited(DesktopLocalHotkeys.instance.ensureLoaded());
     WinPlatformService.instance.onMediaActionHook = _handleNativeMediaAction;
-    WinPlatformService.instance.onDeepLink = _handleDesktopDeepLink;
-    WinPlatformService.instance.pendingDeepLink.addListener(
-      _onPendingDeepLinkChanged,
-    );
-    _drainPendingDeepLink();
     _nav.addListener(_onNavChanged);
     _searchFocus.addListener(_onSearchFocusChanged);
     HardwareKeyboard.instance.addHandler(_handleHardwareKey);
     playlistsVersion.addListener(_loadPlaylists);
-    syncVersion.addListener(_loadPlaylists);
     favoritesVersion.addListener(_invalidateLocalTrackCache);
     historyVersion.addListener(_invalidateLocalTrackCache);
-    syncVersion.addListener(_invalidateLocalTrackCache);
     unawaited(_loadPlaylists());
 
     final a = _safeAudio;
@@ -318,65 +249,6 @@ class _DesktopShellState extends State<DesktopShell> {
           playing: playing,
         );
       });
-    }
-
-    if (!_isWidgetTest) {
-      MaintenanceController.instance.startMonitoring();
-      _togetherClosedCb = () {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(tr('Sala fechada'))),
-          );
-        }
-      };
-      Together.instance.onClosed = _togetherClosedCb;
-      initNotifications(onOpen: _handleNotificationPayload).catchError((_) {});
-    }
-  }
-
-  Future<void> _handleDesktopDeepLink(WinDeepLink link) async {
-    if (!mounted) return;
-    unawaited(WinPlatformService.instance.showMainWindow());
-    switch (link.kind) {
-      case WinDeepLinkKind.playlist:
-        final code = link.code;
-        if (code != null && code.isNotEmpty) {
-          _nav.openSharedPlaylistView(code);
-        }
-      case WinDeepLinkKind.profile:
-        final username = link.username;
-        if (username != null && username.isNotEmpty) {
-          _nav.openUserProfileView(username);
-        }
-      case WinDeepLinkKind.shortTrack:
-      case WinDeepLinkKind.track:
-        await WinPlatformService.instance.dispatchDeepLink(link);
-    }
-  }
-
-  void _handleNotificationPayload(String payload) {
-    if (!mounted) return;
-    if (payload.startsWith('u:')) {
-      final handle = payload.substring(2).trim();
-      if (handle.isNotEmpty) {
-        _nav.openUserProfileView(handle);
-      }
-    } else if (payload.startsWith('r:')) {
-      final code = payload.substring(2).trim();
-      if (code.isNotEmpty) {
-        unawaited(
-          joinRoom(context, code).then((_) {
-            if (mounted && Together.instance.room.value != null) {
-              _selectTab(DesktopNavTab.together);
-            }
-          }).catchError((_) {}),
-        );
-      }
-    } else if (payload.startsWith('p:')) {
-      final code = payload.substring(2).trim();
-      if (code.isNotEmpty) {
-        _nav.openSharedPlaylistView(code);
-      }
     }
   }
 
@@ -409,21 +281,9 @@ class _DesktopShellState extends State<DesktopShell> {
         _handleNativeMediaAction) {
       WinPlatformService.instance.onMediaActionHook = null;
     }
-    WinPlatformService.instance.pendingDeepLink.removeListener(
-      _onPendingDeepLinkChanged,
-    );
-    if (WinPlatformService.instance.onDeepLink == _handleDesktopDeepLink) {
-      WinPlatformService.instance.onDeepLink = null;
-    }
-    if (_togetherClosedCb != null &&
-        identical(Together.instance.onClosed, _togetherClosedCb)) {
-      Together.instance.onClosed = null;
-    }
     playlistsVersion.removeListener(_loadPlaylists);
-    syncVersion.removeListener(_loadPlaylists);
     favoritesVersion.removeListener(_invalidateLocalTrackCache);
     historyVersion.removeListener(_invalidateLocalTrackCache);
-    syncVersion.removeListener(_invalidateLocalTrackCache);
     _nav.removeListener(_onNavChanged);
     _scrollProgress.dispose();
     _searchFocus.removeListener(_onSearchFocusChanged);
@@ -758,7 +618,6 @@ class _DesktopShellState extends State<DesktopShell> {
     try {
       final liked = await toggleTrackFavoriteWithWave(track);
       favoritesVersion.value++;
-      scheduleSync();
       if (!mounted) return;
       final next = Set<String>.of(_likedTrackKeys);
       if (liked) {
@@ -963,7 +822,6 @@ class _DesktopShellState extends State<DesktopShell> {
     try {
       final created = await createPlaylist(name: name);
       playlistsVersion.value++;
-      scheduleSync();
       if (mounted) _openPlaylist(created.id);
     } catch (_) {
       if (mounted) {
@@ -986,6 +844,12 @@ class _DesktopShellState extends State<DesktopShell> {
     } catch (_) {}
   }
 
+  Future<void> _sendFeedback() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final problem = await openFeedback();
+    if (problem != null) messenger.showSnackBar(SnackBar(content: Text(problem)));
+  }
+
   Future<void> _renamePlaylist(PlaylistInfo p) async {
     tick();
     final nextName = await showDesktopPlaylistNameDialog(
@@ -1003,11 +867,10 @@ class _DesktopShellState extends State<DesktopShell> {
     if (clean.isEmpty || clean == p.name) return;
 
     try {
-      final ok = await renameDesktopPlaylistSafely(p.id, clean);
+      final ok = await renamePlaylist(id: p.id, name: clean);
       if (!ok) return;
       playlistsVersion.value++;
       profileVersion.value++;
-      scheduleSync();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('Salvo'))),
@@ -1044,7 +907,6 @@ class _DesktopShellState extends State<DesktopShell> {
       }
       playlistsVersion.value++;
       profileVersion.value++;
-      scheduleSync();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1079,9 +941,7 @@ class _DesktopShellState extends State<DesktopShell> {
     }
     if (_nav.fullscreenPlayer ||
         _nav.tab == DesktopNavTab.player ||
-        _nav.tab == DesktopNavTab.userProfile ||
         _nav.tab == DesktopNavTab.artist ||
-        _nav.tab == DesktopNavTab.sharedPlaylist ||
         _nav.tab == DesktopNavTab.album ||
         _nav.tab == DesktopNavTab.collection) {
       tick();
@@ -1134,9 +994,7 @@ class _DesktopShellState extends State<DesktopShell> {
       }
       if (_nav.fullscreenPlayer ||
           _nav.tab == DesktopNavTab.player ||
-          _nav.tab == DesktopNavTab.userProfile ||
-          _nav.tab == DesktopNavTab.artist ||
-          _nav.tab == DesktopNavTab.sharedPlaylist ||
+            _nav.tab == DesktopNavTab.artist ||
           _nav.tab == DesktopNavTab.album ||
           _nav.tab == DesktopNavTab.collection) {
         _nav.goBack();
@@ -1854,34 +1712,6 @@ class _DesktopShellState extends State<DesktopShell> {
                             button(PolyIconKind.library, tr('Biblioteca'),
                                 tab: DesktopNavTab.library),
                             button(PolyIconKind.week, tr('Minha semana'), tab: DesktopNavTab.week),
-                            ListenableBuilder(
-                              listenable: Listenable.merge([
-                                Together.instance.room,
-                                Together.instance.unreadChat,
-                              ]),
-                              builder: (context, _) {
-                                final unread = Together.instance.unreadChat.value > 0;
-                                return button(
-                                  PolyIconKind.together,
-                                  tr('Ouvir junto'),
-                                  tab: DesktopNavTab.together,
-                                  onTap: () {
-                                    tick();
-                                    unawaited(showDesktopTogetherDialog(context));
-                                  },
-                                  badge: !unread && Together.instance.room.value == null
-                                      ? null
-                                      : Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: BoxDecoration(
-                                            color: unread ? cs.error : cs.primary,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                );
-                              },
-                            ),
                             divider(),
                             button(PolyIconKind.history, tr('Histórico'),
                                 tab: DesktopNavTab.history),
@@ -1894,7 +1724,7 @@ class _DesktopShellState extends State<DesktopShell> {
                               tr('Feedback'),
                               onTap: () {
                                 tick();
-                                unawaited(showDesktopFeedbackDialog(context));
+                                unawaited(_sendFeedback());
                               },
                             ),
                             button(PolyIconKind.settings, tr('Configurações'),
@@ -1907,17 +1737,14 @@ class _DesktopShellState extends State<DesktopShell> {
                 ),
               ),
               const SizedBox(height: 8),
-              ValueListenableBuilder<Account?>(
-                valueListenable: Api.instance.account,
-                builder: (context, acc, _) => Tooltip(
-                  message: acc?.title ?? tr('Conta'),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => _selectTab(DesktopNavTab.account),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: AccountAvatar(account: acc, radius: 16),
-                    ),
+              Tooltip(
+                message: tr('Conta'),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _selectTab(DesktopNavTab.account),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: ProfileAvatar(radius: 16),
                   ),
                 ),
               ),
@@ -2251,25 +2078,20 @@ class _DesktopShellState extends State<DesktopShell> {
   static FlowPlasmaTarget _plasmaTargetForTab(
     DesktopNavTab tab, {
     bool profileHasBanner = false,
-    bool accountHasBanner = false,
   }) =>
       switch (tab) {
         DesktopNavTab.home => FlowPlasmaTarget.home,
         DesktopNavTab.search => FlowPlasmaTarget.search,
         DesktopNavTab.library ||
         DesktopNavTab.favorites ||
-        DesktopNavTab.sharedPlaylist ||
         DesktopNavTab.album ||
         DesktopNavTab.collection =>
           FlowPlasmaTarget.library,
-        DesktopNavTab.profile || DesktopNavTab.userProfile =>
+        DesktopNavTab.profile =>
           profileHasBanner
               ? FlowPlasmaTarget.hidden
               : FlowPlasmaTarget.profile,
-        DesktopNavTab.account =>
-          accountHasBanner
-              ? FlowPlasmaTarget.hidden
-              : FlowPlasmaTarget.profile,
+        DesktopNavTab.account => FlowPlasmaTarget.profile,
         DesktopNavTab.artist ||
         DesktopNavTab.week ||
         DesktopNavTab.player =>
@@ -2302,7 +2124,6 @@ class _DesktopShellState extends State<DesktopShell> {
               nav: _nav,
               topHeadroom: DesktopPlayerBar.defaultTopHeadroom,
               bottomHeadroom: DesktopPlayerBar.defaultBottomHeadroom,
-              onOpenTogether: () => unawaited(showDesktopTogetherDialog(context)),
             ),
           ),
         ),
@@ -2328,12 +2149,7 @@ class _DesktopShellState extends State<DesktopShell> {
                   right: 0,
                   height: 396,
                   child: IgnorePointer(
-                    child: ValueListenableBuilder<Account?>(
-                      valueListenable: Api.instance.account,
-                      builder: (context, acc, _) {
-                        final accHasBanner = acc?.bannerUrl != null &&
-                            acc!.bannerUrl!.trim().isNotEmpty;
-                        return ValueListenableBuilder<bool>(
+                    child: ValueListenableBuilder<bool>(
                           valueListenable: desktopProfileHasBanner,
                           builder: (context, hasProfileBanner, _) =>
                               ValueListenableBuilder<double>(
@@ -2349,13 +2165,10 @@ class _DesktopShellState extends State<DesktopShell> {
                                 plasmaTarget: _plasmaTargetForTab(
                                   activeTab,
                                   profileHasBanner: hasProfileBanner,
-                                  accountHasBanner: accHasBanner,
                                 ).withScroll(scrollP),
                               ),
                             ),
                           ),
-                        );
-                      },
                     ),
                   ),
                 ),
@@ -2368,7 +2181,6 @@ class _DesktopShellState extends State<DesktopShell> {
                 ),
                 child: Column(
                   children: [
-                    const MaintenanceBanner(desktop: true),
                     Expanded(
                 child: NotificationListener<ScrollNotification>(
                       onNotification: (n) {
@@ -2388,18 +2200,14 @@ class _DesktopShellState extends State<DesktopShell> {
                             String,
                             String,
                             String,
-                            String,
-                            String,
                             Object?,
                           )>(
                         nav: _nav,
                         selector: (n) => (
                           n.tab,
                           n.activePlaylistId ?? '',
-                          n.activeUserHandle ?? '',
                           n.activeArtistName ?? '',
                           n.activeArtistSource ?? '',
-                          n.activeSharedCode ?? '',
                           n.activeAlbumSeed == null
                               ? (n.activeCatalogAlbum?.id ?? '')
                               : '${n.activeCatalogAlbum?.id ?? ''}|${n.activeAlbumSeed!.source}:${n.activeAlbumSeed!.id}',
@@ -2613,8 +2421,7 @@ class _DesktopShellState extends State<DesktopShell> {
     if (url == null || url.isEmpty || _isWidgetTest) return false;
     return url.startsWith('https://') ||
         url.startsWith('http://') ||
-        url.startsWith('file://') ||
-        url.startsWith('/avatars/');
+        url.startsWith('file://');
   }
 
   static String _fmtQuickDuration(double sec) {
@@ -3128,11 +2935,7 @@ class _DesktopShellState extends State<DesktopShell> {
         return 5;
       case DesktopNavTab.notifications:
         return 50;
-      case DesktopNavTab.together:
-        return 51;
-      case DesktopNavTab.userProfile:
       case DesktopNavTab.artist:
-      case DesktopNavTab.sharedPlaylist:
       case DesktopNavTab.album:
         return 60;
       case DesktopNavTab.collection:
@@ -3168,16 +2971,8 @@ class _DesktopShellState extends State<DesktopShell> {
         ),
       DesktopNavTab.week => DesktopWeekView(nav: _nav),
       DesktopNavTab.history => DesktopHistoryView(nav: _nav),
-      DesktopNavTab.notifications => const DesktopNotificationsView(),
-      DesktopNavTab.together => const Padding(
-          padding: EdgeInsets.only(bottom: DesktopTokens.pageEndPadding - 16),
-          child: _DesktopTogetherView(),
-        ),
+      DesktopNavTab.notifications => DesktopNotificationsView(nav: _nav),
       DesktopNavTab.profile => DesktopProfileView(nav: _nav),
-      DesktopNavTab.userProfile => DesktopProfileView(
-          nav: _nav,
-          handle: _nav.activeUserHandle,
-        ),
       DesktopNavTab.account => DesktopAccountView(nav: _nav),
       DesktopNavTab.settings => DesktopSettingsView(nav: _nav),
       DesktopNavTab.player => DesktopPlayerView(nav: _nav),
@@ -3185,10 +2980,6 @@ class _DesktopShellState extends State<DesktopShell> {
           nav: _nav,
           artistName: _nav.activeArtistName ?? '',
           source: _nav.activeArtistSource,
-        ),
-      DesktopNavTab.sharedPlaylist => DesktopSharedPlaylistView(
-          nav: _nav,
-          code: _nav.activeSharedCode ?? '',
         ),
       DesktopNavTab.album => (_nav.activeAlbumSeed != null ||
               _nav.activeCatalogAlbum != null)
@@ -3468,952 +3259,6 @@ class _ShelfRowState extends State<_ShelfRow> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Inline desktop «Ouvir junto» lobby, chat, queue & friend invite view.
-class _DesktopTogetherView extends StatefulWidget {
-  const _DesktopTogetherView({this.inDialog = false});
-
-  final bool inDialog;
-
-  @override
-  State<_DesktopTogetherView> createState() => _DesktopTogetherViewState();
-}
-
-class _DesktopTogetherViewState extends State<_DesktopTogetherView> {
-  int _tab = 0;
-  bool _busy = false;
-  final Set<String> _invited = <String>{};
-  late final Future<List<ProfileUser>> _friends = _safeFriends();
-  final TextEditingController _chatCtrl = TextEditingController();
-  final ScrollController _chatScroll = ScrollController();
-  final TextEditingController _searchCtrl = TextEditingController();
-  Timer? _searchDebounce;
-  bool _searching = false;
-  List<Track>? _searchResults;
-  late final Future<List<Track>> _likesFuture = _safeFavorites();
-  final Set<String> _addedKeys = <String>{};
-  bool _sendingChat = false;
-  int _lastMsgId = 0;
-
-  static Future<List<ProfileUser>> _safeFriends() async {
-    try {
-      return (await loadFriends()).friends;
-    } catch (_) {
-      return const <ProfileUser>[];
-    }
-  }
-
-  static Future<List<Track>> _safeFavorites() async {
-    try {
-      return await favorites();
-    } catch (_) {
-      return const <Track>[];
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    Together.instance.setChatVisible(false);
-  }
-
-  @override
-  void dispose() {
-    Together.instance.setChatVisible(false);
-    _searchDebounce?.cancel();
-    _chatCtrl.dispose();
-    _chatScroll.dispose();
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _run(Future<void> Function() fn) async {
-    setState(() => _busy = true);
-    try {
-      await fn();
-    } on ApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('Não deu certo — verifique a internet'))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _selectTab(int idx) {
-    tick();
-    setState(() => _tab = idx);
-    Together.instance.setChatVisible(idx == 1);
-  }
-
-  Future<void> _confirmLeave(Together tg) async {
-    final closing = tg.isHost;
-    if (!await showPolyConfirmDialog(
-      context,
-      title: closing ? tr('Fechar a sala?') : tr('Sair da sala?'),
-      message: closing
-          ? tr('A sala será encerrada para todos os participantes.')
-          : tr('Você sairá da audição compartilhada.'),
-    )) {
-      return;
-    }
-    if (!mounted || _busy) return;
-    await _run(tg.leave);
-  }
-
-  Future<void> _submitChat() async {
-    final text = _chatCtrl.text.trim();
-    if (text.isEmpty || _sendingChat) return;
-    setState(() => _sendingChat = true);
-    try {
-      await Together.instance.sendChat(text);
-      if (!mounted) return;
-      _chatCtrl.clear();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _chatScroll.hasClients) {
-          _chatScroll.animateTo(
-            _chatScroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-          );
-        }
-      });
-    } on ApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('Não foi possível enviar a mensagem'))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sendingChat = false);
-    }
-  }
-
-  void _onSearchChanged(String raw) {
-    _searchDebounce?.cancel();
-    final q = raw.trim();
-    if (q.isEmpty) {
-      setState(() {
-        _searching = false;
-        _searchResults = null;
-      });
-      return;
-    }
-    setState(() => _searching = true);
-    _searchDebounce = Timer(const Duration(milliseconds: 300), () async {
-      try {
-        final found = await searchIn(query: q, source: 'all');
-        if (!mounted || _searchCtrl.text.trim() != q) return;
-        setState(() {
-          _searching = false;
-          _searchResults = found;
-        });
-      } catch (_) {
-        if (!mounted || _searchCtrl.text.trim() != q) return;
-        setState(() {
-          _searching = false;
-          _searchResults = const [];
-        });
-      }
-    });
-  }
-
-  Future<void> _addTrackToRoom(Track t, String position) async {
-    tick();
-    final markKey = '${t.source}:${t.id}:$position';
-    try {
-      await Together.instance.addTracks([t], position: position);
-      if (!mounted) return;
-      setState(() => _addedKeys.add(markKey));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: const Duration(milliseconds: 1400),
-          content: Text(
-            position == 'after_next'
-                ? tr('Adicionado depois da próxima faixa')
-                : tr('Adicionado ao fim da fila'),
-          ),
-        ),
-      );
-    } on ApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('Não deu certo — verifique a internet'))),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tg = Together.instance;
-
-    return ValueListenableBuilder<String>(
-      valueListenable: appLang,
-      builder: (context, _, _) => ValueListenableBuilder<Map<String, dynamic>?>(
-        valueListenable: tg.room,
-        builder: (context, room, _) {
-          final cs = Theme.of(context).colorScheme;
-          final t = Theme.of(context);
-
-          if (room == null) {
-            final lobbyHero = TogetherLobbyHero(
-              busy: _busy,
-              inDialog: widget.inDialog,
-              onCreate: () => _run(tg.create),
-              onJoinCode: (code) => _run(() => tg.join(code)),
-              onClose:
-                  widget.inDialog ? () => Navigator.of(context).pop() : null,
-            );
-            if (widget.inDialog) {
-              return SingleChildScrollView(child: lobbyHero);
-            }
-            return Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 500),
-                  child: DesktopCascadeItem(
-                    index: 0,
-                    child: lobbyHero,
-                  ),
-                ),
-              ),
-            );
-          }
-
-          final memberCount =
-              (room['members'] as List? ?? const []).whereType<Map>().length;
-
-          return Padding(
-            padding: widget.inDialog
-                ? const EdgeInsets.fromLTRB(24, 20, 24, 18)
-                : const EdgeInsets.fromLTRB(22, 8, 22, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        tr('Ouvir junto'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: (widget.inDialog
-                                ? t.textTheme.titleLarge
-                                : t.textTheme.headlineMedium)
-                            ?.copyWith(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: ShapeDecoration(
-                        color: cs.primary.withValues(alpha: 0.14),
-                        shape: const StadiumBorder(),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: cs.primary,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '$memberCount',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: cs.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Spacer(),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: cs.onSurface,
-                        side: BorderSide(
-                          color: cs.primary.withValues(alpha: 0.28),
-                        ),
-                      ),
-                      onPressed: _busy ? null : () => _confirmLeave(tg),
-                      icon: Icon(
-                        Icons.logout_rounded,
-                        size: 18,
-                        color: cs.primary,
-                      ),
-                      label: Text(
-                        tg.isHost
-                            ? tr('Fechar sala')
-                            : tr('Sair da sala'),
-                      ),
-                    ),
-                    if (widget.inDialog) ...[
-                      const SizedBox(width: 8),
-                      IconButton(
-                        tooltip: tr('Fechar'),
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: IconButton.styleFrom(
-                          backgroundColor: cs.surfaceContainerHigh,
-                        ),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          size: 19,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: tg.unreadChat,
-                    builder: (_, unread, _) {
-                      final flow = isFlowSurfacePreset();
-                      final items = [
-                        (Icons.queue_music_rounded, tr('Fila')),
-                        (
-                          Icons.chat_bubble_outline_rounded,
-                          unread > 0 ? '${tr('Chat')} ($unread)' : tr('Chat'),
-                        ),
-                        (Icons.add_rounded, tr('+ Faixa')),
-                      ];
-                      final lineColor = flow
-                          ? cs.onSurface.withValues(alpha: 0.10)
-                          : cs.outlineVariant.withValues(alpha: 0.25);
-                      return Container(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: lineColor, width: 1),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (var i = 0; i < items.length; i++)
-                              InkWell(
-                                onTap: () => _selectTab(i),
-                                borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(6),
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    border: Border(
-                                      bottom: BorderSide(
-                                        color: _tab == i
-                                            ? cs.onSurface
-                                            : Colors.transparent,
-                                        width: 2,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        items[i].$1,
-                                        size: 16,
-                                        color: _tab == i
-                                            ? cs.onSurface
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        items[i].$2,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: _tab == i
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: _tab == i
-                                              ? cs.onSurface
-                                              : cs.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: switch (_tab) {
-                    1 => _buildChat(context, room),
-                    2 => _buildAddTrack(context),
-                    _ => _buildQueueAndMembers(context, room),
-                  },
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildQueueAndMembers(
-    BuildContext context,
-    Map<String, dynamic> room,
-  ) {
-    final cs = Theme.of(context).colorScheme;
-    final t = Theme.of(context);
-    final tg = Together.instance;
-    final members = [
-      for (final m in (room['members'] as List? ?? const []))
-        if (m is Map) m,
-    ];
-    final rawQueue = [
-      for (final q in (room['queue'] as List? ?? const []))
-        if (q is Map) q,
-    ];
-    final curIdx = rawQueue.isEmpty
-        ? 0
-        : ((room['index'] as num?)?.toInt() ?? 0).clamp(0, rawQueue.length - 1);
-
-    return ListView(
-      children: [
-        Text(
-          tr('Na sala agora'),
-          style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            for (final m in members)
-              Chip(
-                backgroundColor: cs.surfaceContainerHigh,
-                side: BorderSide(color: cs.primary.withValues(alpha: 0.20)),
-                avatar: CircleAvatar(
-                  backgroundColor: cs.primaryContainer,
-                  child: Text(
-                    (() {
-                      final raw = ((m['name'] as String?) ?? '').trim();
-                      return raw.isNotEmpty
-                          ? raw.characters.first.toUpperCase()
-                          : '?';
-                    })(),
-                    style: TextStyle(
-                      color: cs.onPrimaryContainer,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                label: Text(
-                  m['name'] as String? ?? '',
-                  style: TextStyle(color: cs.onSurface),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text(
-          tr('Chamar amigos'),
-          style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 6),
-        FutureBuilder<List<ProfileUser>>(
-          future: _friends,
-          builder: (context, snap) {
-            final inRoomIds = {
-              for (final m in members)
-                if (m['id'] != null) m['id'],
-            };
-            final list = [
-              for (final u in snap.data ?? const <ProfileUser>[])
-                if (u.handle.isNotEmpty && !inRoomIds.contains(u.id)) u,
-            ];
-            if (snap.connectionState != ConnectionState.done) {
-              return const Padding(
-                padding: EdgeInsets.all(12),
-                child: PolyLiquidLoader(),
-              );
-            }
-            if (list.isEmpty) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  tr('Ninguém para chamar — adicione amigos no perfil'),
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
-              );
-            }
-            return Column(
-              children: [
-                for (final u in list.take(8))
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 6),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainer,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: cs.outlineVariant.withValues(alpha: 0.28),
-                      ),
-                    ),
-                    child: ListTile(
-                      tileColor: Colors.transparent,
-                      dense: true,
-                      leading: CircleAvatar(
-                        radius: 17,
-                        backgroundColor: cs.primaryContainer,
-                        child: Text(
-                          (u.name.isEmpty ? '?' : u.name.characters.first)
-                              .toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: cs.onPrimaryContainer,
-                          ),
-                        ),
-                      ),
-                      title: Text(u.name),
-                      trailing: _invited.contains(u.handle)
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: ShapeDecoration(
-                                color: cs.primary.withValues(alpha: 0.14),
-                                shape: const StadiumBorder(),
-                              ),
-                              child: Text(
-                                tr('Chamado'),
-                                style: TextStyle(
-                                  color: cs.primary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            )
-                          : FilledButton.tonal(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _run(() async {
-                                        await tg.invite(u.handle);
-                                        _invited.add(u.handle);
-                                      }),
-                              child: Text(tr('Chamar')),
-                            ),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                tr('Fila da sala'),
-                style: t.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => _selectTab(2),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: Text(tr('Adicionar faixa')),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        if (rawQueue.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainer,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: cs.outlineVariant.withValues(alpha: 0.28),
-              ),
-            ),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.queue_music_rounded,
-                  size: 32,
-                  color: cs.primary,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  tr('A fila está vazia — adicione a primeira faixa para todos'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: () => _selectTab(2),
-                  icon: const Icon(Icons.search_rounded, size: 18),
-                  label: Text(tr('Encontrar faixa')),
-                ),
-              ],
-            ),
-          )
-        else
-          for (var qi = curIdx; qi < math.min(rawQueue.length, curIdx + 40); qi++)
-            Builder(builder: (_) {
-              final item = rawQueue[qi];
-              final isCurrent = qi == curIdx;
-              final art = sanitizeRemoteArtUrl(item['artwork'] as String?);
-              final flow = isFlowSurfacePreset();
-              final itemBg = flow
-                  ? (isCurrent
-                      ? cs.onSurface.withValues(alpha: 0.08)
-                      : Colors.transparent)
-                  : (isCurrent ? cs.secondaryContainer : cs.surfaceContainer);
-              final itemFg = flow
-                  ? cs.onSurface
-                  : (isCurrent ? cs.onSecondaryContainer : cs.onSurface);
-              final itemSubFg = flow
-                  ? cs.onSurfaceVariant
-                  : (isCurrent
-                      ? cs.onSecondaryContainer.withValues(alpha: 0.80)
-                      : cs.onSurfaceVariant);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Material(
-                  color: itemBg,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(flow ? 10 : 16),
-                    side: flow
-                        ? BorderSide(
-                            color: cs.onSurface.withValues(
-                              alpha: isCurrent ? 0.18 : 0.08,
-                            ),
-                          )
-                        : (isCurrent
-                            ? BorderSide(color: cs.primary.withValues(alpha: 0.30))
-                            : BorderSide.none),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: ListTile(
-                    tileColor: Colors.transparent,
-                    onTap: () {
-                      tick();
-                      tg.local('jump', index: qi);
-                    },
-                    leading: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: SizedBox.square(
-                        dimension: 42,
-                        child: art == null || art.isEmpty
-                            ? ColoredBox(
-                                color: cs.surfaceContainerHigh,
-                                child: const Icon(Icons.music_note_rounded),
-                              )
-                            : artImage(art, size: 42),
-                      ),
-                    ),
-                    title: Text(
-                      item['title'] as String? ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight:
-                            isCurrent ? FontWeight.w700 : FontWeight.w500,
-                        color: itemFg,
-                      ),
-                    ),
-                    subtitle: Text(
-                      item['artist'] as String? ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: itemSubFg,
-                      ),
-                    ),
-                    trailing: isCurrent
-                        ? Icon(
-                            Icons.graphic_eq_rounded,
-                            color: flow ? cs.onSurface : cs.primary,
-                          )
-                        : null,
-                  ),
-                ),
-              );
-            }),
-      ],
-    );
-  }
-
-  Widget _buildChat(BuildContext context, Map<String, dynamic> room) {
-    final cs = Theme.of(context).colorScheme;
-    final msgs = Together.instance.messagesOf(room);
-    final myId = Api.instance.account.value?.id ?? 0;
-    if (msgs.isNotEmpty && msgs.last.id != _lastMsgId) {
-      _lastMsgId = msgs.last.id;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_chatScroll.hasClients) {
-          _chatScroll.jumpTo(_chatScroll.position.maxScrollExtent);
-        }
-      });
-    }
-    return Column(
-      children: [
-        Expanded(
-          child: msgs.isEmpty
-              ? Center(
-                  child: Text(
-                    tr('Escreva no chat — todos na sala verão a mensagem'),
-                    style: TextStyle(color: cs.onSurfaceVariant),
-                  ),
-                )
-              : ListView.builder(
-                  controller: _chatScroll,
-                  itemCount: msgs.length,
-                  itemBuilder: (_, i) {
-                    final m = msgs[i];
-                    final mine = myId > 0 && m.userId == myId;
-                    final flow = isFlowSurfacePreset();
-                    final bubbleBg = flow
-                        ? (mine
-                            ? cs.onSurface
-                            : DesktopTokens.cardSurface(context))
-                        : (mine ? cs.primaryContainer : cs.surfaceContainerHigh);
-                    final bubbleFg = flow
-                        ? (mine ? cs.surface : cs.onSurface)
-                        : (mine ? cs.onPrimaryContainer : cs.onSurface);
-                    final bubbleMetaFg = flow
-                        ? (mine
-                            ? cs.surface.withValues(alpha: 0.72)
-                            : cs.onSurfaceVariant)
-                        : (mine
-                            ? cs.onPrimaryContainer.withValues(alpha: 0.80)
-                            : cs.primary);
-                    return Align(
-                      alignment:
-                          mine ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: bubbleBg,
-                          borderRadius: BorderRadius.circular(flow ? 12 : 18),
-                          border: flow
-                              ? Border.all(
-                                  color: cs.onSurface.withValues(alpha: 0.10),
-                                )
-                              : (mine
-                                  ? Border.all(
-                                      color: cs.primary.withValues(alpha: 0.25),
-                                    )
-                                  : null),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${mine ? tr('Você') : m.name} · ${relTime(m.createdAt)}',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: bubbleMetaFg,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              m.text,
-                              style: TextStyle(
-                                color: bubbleFg,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _chatCtrl,
-                onSubmitted: (_) => _submitChat(),
-                decoration: InputDecoration(
-                  hintText: tr('Mensagem para a sala…'),
-                  filled: true,
-                  fillColor: cs.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(22),
-                    borderSide: BorderSide.none,
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(22),
-                    borderSide: BorderSide(
-                      color: cs.outlineVariant.withValues(alpha: 0.30),
-                    ),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(22),
-                    borderSide: BorderSide(color: cs.primary, width: 1.4),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              onPressed: _sendingChat ? null : _submitChat,
-              icon: const Icon(Icons.send_rounded),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAddTrack(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    Widget buildList(List<Track> tracks) {
-      if (tracks.isEmpty) {
-        return Center(
-          child: Text(
-            tr('Nada encontrado'),
-            style: TextStyle(color: cs.onSurfaceVariant),
-          ),
-        );
-      }
-      return ListView.builder(
-        itemCount: tracks.length,
-        itemBuilder: (_, idx) {
-          final trk = tracks[idx];
-          final key = '${trk.source}:${trk.id}';
-          final nextAdded = _addedKeys.contains('$key:after_next');
-          final endAdded = _addedKeys.contains('$key:end');
-          return ListTile(
-            tileColor: Colors.transparent,
-            leading: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox.square(
-                dimension: 42,
-                child: trk.artwork == null
-                    ? ColoredBox(
-                        color: cs.surfaceContainerHigh,
-                        child: const Icon(Icons.music_note_rounded),
-                      )
-                    : artImage(trk.artwork!, size: 42),
-              ),
-            ),
-            title: Text(trk.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle:
-                Text(trk.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-            trailing: Wrap(
-              spacing: 6,
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: () => _addTrackToRoom(trk, 'after_next'),
-                  icon: Icon(
-                    nextAdded ? Icons.check_rounded : Icons.playlist_play_rounded,
-                    size: 17,
-                  ),
-                  label: Text(tr('Após a próx.')),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _addTrackToRoom(trk, 'end'),
-                  icon: Icon(
-                    endAdded ? Icons.check_rounded : Icons.add_to_queue_rounded,
-                    size: 16,
-                  ),
-                  label: Text(tr('No fim')),
-                ),
-              ],
-            ),
-          );
-        },
-      );
-    }
-
-    return Column(
-      children: [
-        TextField(
-          controller: _searchCtrl,
-          onChanged: _onSearchChanged,
-          decoration: InputDecoration(
-            hintText: tr('Encontrar uma faixa para a fila da sala…'),
-            prefixIcon: const Icon(Icons.search_rounded),
-            filled: true,
-            fillColor: cs.surfaceContainerHigh,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(20),
-              borderSide: BorderSide.none,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(20),
-              borderSide: BorderSide(
-                color: cs.outlineVariant.withValues(alpha: 0.30),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(20),
-              borderSide: BorderSide(color: cs.primary, width: 1.4),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Expanded(
-          child: _searching
-              ? const Center(child: PolyLiquidLoader())
-              : _searchResults != null
-                  ? buildList(_searchResults!)
-                  : FutureBuilder<List<Track>>(
-                      future: _likesFuture,
-                      builder: (context, snap) => buildList(
-                        (snap.data ?? const <Track>[])
-                            .where((t) => t.source != 'local')
-                            .take(25)
-                            .toList(),
-                      ),
-                    ),
-        ),
-      ],
     );
   }
 }
