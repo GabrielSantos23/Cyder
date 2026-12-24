@@ -6,6 +6,9 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
+#include <shobjidl.h>
+#include <wrl/client.h>
+
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -64,6 +67,14 @@ class FlutterWindow : public Win32Window {
   void TrimProcessMemory();
   void EmitWindowStateChanged(bool maximized, bool minimized, bool focused);
   void QuitApplication();
+
+  // The small always-on-top player. It is this same window, resized.
+  void SetMiniPlayer(bool enabled, int width, int height);
+
+  // Previous, play/pause and next under the taskbar thumbnail.
+  void AddThumbButtons();
+  void UpdateThumbButtons();
+  void FillThumbButtons(THUMBBUTTON (&buttons)[3]);
   void ApplyTaskbarWindowProperties(HWND hwnd,
                                     const std::wstring& explicit_launcher = {});
   void ClearTaskbarWindowProperties(HWND hwnd);
@@ -88,6 +99,16 @@ class FlutterWindow : public Win32Window {
   std::wstring tray_tooltip_ = L"Waveform";
   HICON tray_icon_ = nullptr;
   UINT taskbar_created_msg_ = 0;
+  UINT taskbar_button_created_msg_ = 0;
+  Microsoft::WRL::ComPtr<ITaskbarList3> taskbar_;
+  HICON thumb_icons_[4] = {};  // previous, play, pause, next
+  bool playing_ = false;
+  bool start_hidden_ = false;
+  SIZE mini_size_ = {};  // logical pixels; zero when the window is normal
+  WINDOWPLACEMENT normal_placement_ = {};
+  RECT mini_rect_ = {};  // where the mini player was last left
+  // Texts of the tray menu and the thumbnail buttons, in the app's language.
+  std::unordered_map<std::string, std::wstring> labels_;
   std::unordered_map<int, std::string> custom_hotkey_actions_;
   WinSmtc win_smtc_;
 };

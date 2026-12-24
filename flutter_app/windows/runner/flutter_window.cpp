@@ -46,6 +46,21 @@ constexpr UINT kTrayCmdPlayPause = 1002;
 constexpr UINT kTrayCmdNext = 1003;
 constexpr UINT kTrayCmdQuit = 1004;
 
+constexpr UINT kThumbPrev = 1101;
+constexpr UINT kThumbPlayPause = 1102;
+constexpr UINT kThumbNext = 1103;
+
+constexpr const wchar_t kRunKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+// Set by Windows when the user turns the entry off in the Task Manager.
+constexpr const wchar_t kRunApprovedKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\"
+    L"StartupApproved\\Run";
+// Cyder used the same name, and the uninstaller removes it.
+constexpr const wchar_t kRunValue[] = L"Cyder";
+// The old Cyder wrote this one too, so its entries keep working.
+constexpr const wchar_t kMinimizedArg[] = L"--autostart";
+
 constexpr int kHotkeyPlayPause = 1;
 constexpr int kHotkeyNext = 2;
 constexpr int kHotkeyPrev = 3;
@@ -566,6 +581,88 @@ bool IsWindowOrChildForeground(HWND hwnd) noexcept {
   return fg != nullptr && (fg == hwnd || ::IsChild(hwnd, fg) != FALSE);
 }
 
+// A white glyph of the system's icon font on a transparent square.
+HICON GlyphIcon(wchar_t glyph) {
+  const int size = ::GetSystemMetrics(SM_CXSMICON);
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(info.bmiHeader);
+  info.bmiHeader.biWidth = size;
+  info.bmiHeader.biHeight = -size;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = ::CreateCompatibleDC(nullptr);
+  HBITMAP color =
+      ::CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (dc == nullptr || color == nullptr) {
+    if (color != nullptr) ::DeleteObject(color);
+    if (dc != nullptr) ::DeleteDC(dc);
+    return nullptr;
+  }
+  HFONT font = ::CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                             DEFAULT_PITCH, L"Segoe MDL2 Assets");
+  HGDIOBJ old_bitmap = ::SelectObject(dc, color);
+  HGDIOBJ old_font = ::SelectObject(dc, font);
+  RECT box{0, 0, size, size};
+  ::SetBkMode(dc, TRANSPARENT);
+  ::SetTextColor(dc, RGB(255, 255, 255));
+  ::DrawTextW(dc, &glyph, 1, &box,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+  ::GdiFlush();
+  // GDI leaves no alpha: the brightness it drew is the coverage.
+  auto* pixels = static_cast<DWORD*>(bits);
+  for (int i = 0; i < size * size; ++i) {
+    const DWORD a = pixels[i] & 0xFF;
+    pixels[i] = (a << 24) | (a << 16) | (a << 8) | a;
+  }
+  ::SelectObject(dc, old_font);
+  ::SelectObject(dc, old_bitmap);
+  HBITMAP mask = ::CreateBitmap(size, size, 1, 1, nullptr);
+  ICONINFO icon{};
+  icon.fIcon = TRUE;
+  icon.hbmColor = color;
+  icon.hbmMask = mask;
+  HICON result = ::CreateIconIndirect(&icon);
+  ::DeleteObject(mask);
+  ::DeleteObject(font);
+  ::DeleteObject(color);
+  ::DeleteDC(dc);
+  return result;
+}
+
+bool IsAutostartOn() {
+  if (::RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                     nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+    return false;
+  }
+  BYTE approved[12] = {};
+  DWORD size = sizeof(approved);
+  // An odd first byte is "disabled".
+  return ::RegGetValueW(HKEY_CURRENT_USER, kRunApprovedKey, kRunValue,
+                        RRF_RT_REG_BINARY, nullptr, approved,
+                        &size) != ERROR_SUCCESS ||
+         (approved[0] & 1) == 0;
+}
+
+bool SetAutostart(bool enabled, const std::wstring& exe) {
+  if (!enabled) {
+    const LSTATUS status =
+        ::RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
+    return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+  }
+  if (exe.empty()) {
+    return false;
+  }
+  const std::wstring command = L"\"" + exe + L"\" " + kMinimizedArg;
+  ::RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunApprovedKey, kRunValue);
+  return ::RegSetKeyValueW(
+             HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ, command.c_str(),
+             static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) ==
+         ERROR_SUCCESS;
+}
+
 void CenterWindowInWorkArea(HWND hwnd) {
   if (hwnd == nullptr) {
     return;
@@ -618,6 +715,9 @@ bool FlutterWindow::OnCreate() {
                      SWP_FRAMECHANGED);
   CenterWindowInWorkArea(hwnd);
   taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
+  taskbar_button_created_msg_ =
+      ::RegisterWindowMessageW(L"TaskbarButtonCreated");
+  start_hidden_ = ::wcsstr(::GetCommandLineW(), kMinimizedArg) != nullptr;
 
   RECT frame = GetClientArea();
 
@@ -635,6 +735,10 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([this]() {
+    if (start_hidden_) {
+      HideToTray();
+      return;
+    }
     this->Show();
     if (HWND frame_hwnd = this->GetHandle()) {
       ::SetForegroundWindow(frame_hwnd);
@@ -669,6 +773,13 @@ void FlutterWindow::OnDestroy() {
     ::RemovePropW(hwnd, kPolyMainWindowProp);
     ::RemovePropW(hwnd, kPolyHiddenToTrayProp);
     ::RemovePropW(hwnd, kPolyWasMinimizedProp);
+  }
+
+  for (HICON& icon : thumb_icons_) {
+    if (icon != nullptr) {
+      ::DestroyIcon(icon);
+      icon = nullptr;
+    }
   }
 
   if (windows_channel_) {
@@ -727,6 +838,41 @@ void FlutterWindow::HandleMethodCall(
     }
     close_to_tray_ = *enabled;
     result->Success();
+    return;
+  }
+
+  if (method == "setMiniPlayer") {
+    SetMiniPlayer(GetBoolArg(args, "enabled").value_or(false),
+                  GetIntArg(args, "width").value_or(0),
+                  GetIntArg(args, "height").value_or(0));
+    result->Success();
+    return;
+  }
+
+  if (method == "setLabels") {
+    if (const auto* map = std::get_if<flutter::EncodableMap>(args)) {
+      for (const auto& [key, value] : *map) {
+        const auto* k = std::get_if<std::string>(&key);
+        const auto* v = std::get_if<std::string>(&value);
+        if (k != nullptr && v != nullptr) {
+          labels_[*k] = Utf16FromUtf8(*v);
+        }
+      }
+    }
+    UpdateThumbButtons();
+    result->Success();
+    return;
+  }
+
+  if (method == "getAutostart") {
+    result->Success(flutter::EncodableValue(IsAutostartOn()));
+    return;
+  }
+
+  if (method == "setAutostart") {
+    const bool ok = SetAutostart(GetBoolArg(args, "enabled").value_or(false),
+                                 ResolveStableLauncherExePath(L""));
+    result->Success(flutter::EncodableValue(ok));
     return;
   }
 
@@ -856,6 +1002,10 @@ void FlutterWindow::HandleMethodCall(
     const bool playing = GetBoolArg(args, "playing").value_or(false);
     const bool stopped = GetBoolArg(args, "stopped").value_or(false);
     win_smtc_.UpdatePlaybackState(playing, stopped);
+    if (playing != playing_) {
+      playing_ = playing;
+      UpdateThumbButtons();
+    }
     result->Success();
     return;
   }
@@ -1055,22 +1205,21 @@ void FlutterWindow::ShowTrayMenu(HWND hwnd) {
   if (menu == nullptr) {
     return;
   }
-  // "Abrir Waveform"
+  const auto label = [this](const char* key, const wchar_t* fallback) {
+    const auto it = labels_.find(key);
+    return it == labels_.end() || it->second.empty() ? std::wstring(fallback)
+                                                     : it->second;
+  };
   ::AppendMenuW(menu, MF_STRING, kTrayCmdShow,
-                L"Abrir Waveform");
+                label("open", L"Abrir Waveform").c_str());
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  // "Reproduzir / Pausar"
-  ::AppendMenuW(
-      menu, MF_STRING, kTrayCmdPlayPause,
-      L"Reproduzir / Pausar");
-  // "Próxima faixa"
-  ::AppendMenuW(
-      menu, MF_STRING, kTrayCmdNext,
-      L"Pr\u00F3xima faixa");
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdPlayPause,
+                label("playPause", L"Reproduzir / Pausar").c_str());
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdNext,
+                label("next", L"Pr\u00F3xima faixa").c_str());
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  // "Sair"
   ::AppendMenuW(menu, MF_STRING, kTrayCmdQuit,
-                L"Sair");
+                label("quit", L"Sair").c_str());
   ::SetMenuDefaultItem(menu, kTrayCmdShow, FALSE);
 
   POINT pt{};
@@ -1278,6 +1427,101 @@ void FlutterWindow::ClearTaskbarWindowProperties(HWND hwnd) {
   }
 }
 
+void FlutterWindow::SetMiniPlayer(bool enabled, int width, int height) {
+  HWND hwnd = GetHandle();
+  if (hwnd == nullptr || enabled == (mini_size_.cx > 0) ||
+      (enabled && (width <= 0 || height <= 0))) {
+    return;
+  }
+  const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
+  if (!enabled) {
+    ::GetWindowRect(hwnd, &mini_rect_);
+    mini_size_ = {};
+    ::SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_MAXIMIZEBOX);
+    ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (normal_placement_.showCmd != SW_SHOWMAXIMIZED) {
+      normal_placement_.showCmd = SW_SHOWNORMAL;
+    }
+    ::SetWindowPlacement(hwnd, &normal_placement_);
+    return;
+  }
+
+  normal_placement_.length = sizeof(WINDOWPLACEMENT);
+  ::GetWindowPlacement(hwnd, &normal_placement_);
+  mini_size_ = {width, height};
+  if (::IsZoomed(hwnd)) {
+    ::ShowWindow(hwnd, SW_RESTORE);
+  }
+  // Without it Windows neither snaps nor maximizes the small window.
+  ::SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~(WS_MAXIMIZEBOX | WS_MAXIMIZE));
+
+  HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  POINT at{mini_rect_.left, mini_rect_.top};
+  if (!::IsRectEmpty(&mini_rect_)) {
+    if (HMONITOR last = ::MonitorFromRect(&mini_rect_, MONITOR_DEFAULTTONULL)) {
+      monitor = last;
+    } else {
+      mini_rect_ = {};  // Its screen is gone.
+    }
+  }
+  const double scale = ::FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
+  const int w = static_cast<int>(width * scale);
+  const int h = static_cast<int>(height * scale);
+  if (::IsRectEmpty(&mini_rect_)) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    ::GetMonitorInfoW(monitor, &info);
+    const int margin = static_cast<int>(16 * scale);
+    at = {info.rcWork.right - w - margin, info.rcWork.bottom - h - margin};
+  }
+  ::SetWindowPos(hwnd, HWND_TOPMOST, at.x, at.y, w, h, SWP_FRAMECHANGED);
+}
+
+void FlutterWindow::FillThumbButtons(THUMBBUTTON (&buttons)[3]) {
+  const auto set = [this](THUMBBUTTON& b, UINT id, HICON icon, const char* key) {
+    b = {};
+    b.dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
+    b.iId = id;
+    b.hIcon = icon;
+    b.dwFlags = THBF_ENABLED;
+    CopyWStringToBuffer(labels_[key], b.szTip,
+                        sizeof(b.szTip) / sizeof(b.szTip[0]));
+  };
+  set(buttons[0], kThumbPrev, thumb_icons_[0], "previous");
+  set(buttons[1], kThumbPlayPause, thumb_icons_[playing_ ? 2 : 1],
+      playing_ ? "pause" : "play");
+  set(buttons[2], kThumbNext, thumb_icons_[3], "next");
+}
+
+void FlutterWindow::AddThumbButtons() {
+  if (taskbar_ == nullptr &&
+      (FAILED(::CoCreateInstance(CLSID_TaskbarList, nullptr,
+                                 CLSCTX_INPROC_SERVER,
+                                 IID_PPV_ARGS(&taskbar_))) ||
+       FAILED(taskbar_->HrInit()))) {
+    taskbar_.Reset();
+    return;
+  }
+  if (thumb_icons_[0] == nullptr) {
+    const wchar_t glyphs[] = {0xE892, 0xE768, 0xE769, 0xE893};
+    for (int i = 0; i < 4; ++i) {
+      thumb_icons_[i] = GlyphIcon(glyphs[i]);
+    }
+  }
+  THUMBBUTTON buttons[3];
+  FillThumbButtons(buttons);
+  taskbar_->ThumbBarAddButtons(GetHandle(), 3, buttons);
+}
+
+void FlutterWindow::UpdateThumbButtons() {
+  if (taskbar_ != nullptr && GetHandle() != nullptr) {
+    THUMBBUTTON buttons[3];
+    FillThumbButtons(buttons);
+    taskbar_->ThumbBarUpdateButtons(GetHandle(), 3, buttons);
+  }
+}
+
 void FlutterWindow::QuitApplication() {
   quitting_ = true;
   win_smtc_.Shutdown();
@@ -1441,7 +1685,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
 
+  if (taskbar_button_created_msg_ != 0 &&
+      message == taskbar_button_created_msg_) {
+    AddThumbButtons();
+    return 0;
+  }
+
   switch (message) {
+    case WM_COMMAND: {
+      if (HIWORD(wparam) != THBN_CLICKED) {
+        break;
+      }
+      const UINT id = LOWORD(wparam);
+      InvokeChannelMethod("onMediaAction",
+                          std::make_unique<flutter::EncodableValue>(
+                              id == kThumbPrev   ? "previous"
+                              : id == kThumbNext ? "next"
+                                                 : "playPause"));
+      return 0;
+    }
+
     case WM_NCCALCSIZE: {
       if (wparam == TRUE && lparam != 0) {
         if (::IsZoomed(hwnd)) {
@@ -1470,10 +1733,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         const UINT dpi = ::FlutterDesktopGetDpiForMonitor(
             ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
         const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
-        info->ptMinTrackSize.x =
-            static_cast<LONG>(kMinWindowWidthLogical * scale);
-        info->ptMinTrackSize.y =
-            static_cast<LONG>(kMinWindowHeightLogical * scale);
+        const bool mini = mini_size_.cx > 0;
+        info->ptMinTrackSize.x = static_cast<LONG>(
+            (mini ? mini_size_.cx : kMinWindowWidthLogical) * scale);
+        info->ptMinTrackSize.y = static_cast<LONG>(
+            (mini ? mini_size_.cy : kMinWindowHeightLogical) * scale);
+        if (mini) {
+          info->ptMaxTrackSize = info->ptMinTrackSize;
+        }
       }
       return 0;
     }

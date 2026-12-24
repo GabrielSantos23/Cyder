@@ -54,6 +54,7 @@ import '../settings_page.dart' show tick;
 import '../smart_wave.dart' show smartWave;
 import '../src/rust/api/core.dart' show Track, related;
 import '../src/rust/api/library.dart' show lyrics;
+import '../lyrics_translation.dart';
 import '../word_lyrics.dart' show LyricWord, WordLine;
 import 'desktop_motion.dart'
     show
@@ -1202,7 +1203,18 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
   final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
 
   late String _trackKey;
-  LyricsData? _data;
+  LyricsData? _shown;
+  LyricsData? get _data => _shown;
+  set _data(LyricsData? next) {
+    if (next == _shown) return;
+    _shown = next;
+    unawaited(_translate());
+  }
+
+  /// The translation of each line, by its text.
+  LineTranslations _translated = const {};
+  int _translateGen = 0;
+
   String? _sourceLabel;
   bool _loading = true;
   bool _refreshing = false;
@@ -1234,6 +1246,52 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
       });
     }
   }
+
+  /// [asked] when the reader just turned it on, and wants to know why nothing shows.
+  Future<void> _translate({bool asked = false}) async {
+    final gen = ++_translateGen;
+    _translated = const {};
+    final data = _data;
+    if (!translateLyricsOn.value || data == null || data.isEmpty || data.instrumental) return;
+    final to = translateLyricsTo.value;
+    // Skipping through songs must not spend the daily limit.
+    if (!asked) await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (!mounted || gen != _translateGen) return;
+    String? problem;
+    try {
+      final lines = await translateLyricLines(_lyricTexts(data), to);
+      if (!mounted || gen != _translateGen) return;
+      setState(() => _translated = lines);
+      _scrollSoon(instant: true);
+      if (lines.isEmpty) {
+        problem = tr('Esta letra já está em {l}').replaceAll('{l}', translationLanguages[to]!);
+      }
+    } on TranslationLimitReached {
+      problem = tr('O limite de traduções de hoje acabou. Aumente em Configurações, na aba Som');
+    } catch (e) {
+      debugPrint('lyrics translation: $e');
+      problem = tr('Não foi possível traduzir a letra agora');
+    }
+    if (asked && problem != null && mounted && gen == _translateGen) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(problem)));
+    }
+  }
+
+  static List<String> _lyricTexts(LyricsData data) => [
+        for (final text in data.synced.isEmpty
+            ? data.plain.split('\n')
+            : [for (final l in data.synced) l.text])
+          _oneLine(text),
+      ];
+
+  static String _oneLine(String text) => text.trim().replaceAll(RegExp(r'\s*\n\s*'), ' ');
+
+  void _onTranslationSetting() {
+    if (mounted) setState(() => unawaited(_translate(asked: translateLyricsOn.value)));
+  }
+
+  late final Listenable _translationSetting =
+      Listenable.merge([translateLyricsOn, translateLyricsTo, translationEmail]);
 
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration?>? _durSub;
@@ -1369,6 +1427,7 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
   void initState() {
     super.initState();
     lyricsRevision.addListener(_onLyricsRevision);
+    _translationSetting.addListener(_onTranslationSetting);
     DesktopSmoothScrollWrapper.scrollingListenable
         .addListener(_syncStageScrolling);
     _windowVisibilityListenable.addListener(_onWindowVisibilityChanged);
@@ -1402,6 +1461,7 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
     _posSub?.cancel();
     _durSub?.cancel();
     lyricsRevision.removeListener(_onLyricsRevision);
+    _translationSetting.removeListener(_onTranslationSetting);
     DesktopSmoothScrollWrapper.scrollingListenable
         .removeListener(_syncStageScrolling);
     _windowVisibilityListenable.removeListener(_onWindowVisibilityChanged);
@@ -1975,6 +2035,22 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
           ),
         const PopupMenuDivider(height: 8),
       ],
+      if (l != null && !l.instrumental)
+        PopupMenuItem<_LyricsMenuAction>(
+          value: _LyricsMenuAction.translate,
+          height: 40,
+          child: Row(
+            children: [
+              Icon(Icons.translate_rounded, size: 17, color: cs.onSurface),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  translateLyricsOn.value ? tr('Esconder a tradução') : tr('Traduzir a letra'),
+                ),
+              ),
+            ],
+          ),
+        ),
       PopupMenuItem<_LyricsMenuAction>(
         value: _LyricsMenuAction.cycle,
         enabled: !_refreshing,
@@ -2018,6 +2094,8 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
         unawaited(_adjustTempo(kLyricsTempoStep));
       case _LyricsMenuAction.tempoReset:
         unawaited(_resetTempo());
+      case _LyricsMenuAction.translate:
+        unawaited(setTranslateLyricsOn(!translateLyricsOn.value));
       case _LyricsMenuAction.cycle:
         unawaited(_cycleLyrics());
     }
@@ -2267,6 +2345,20 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
                     0.78,
                   ),
                 ),
+              if (_translated[_oneLine(line.text)] case final text?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    text,
+                    textAlign: align,
+                    style: TextStyle(
+                      fontSize: math.max(13, fontSize * 0.66),
+                      height: 1.3,
+                      fontWeight: FontWeight.w500,
+                      color: baseColor.withValues(alpha: active ? 0.8 : math.max(0.5, dimAlpha)),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -2442,8 +2534,29 @@ class _DesktopLyricsViewState extends State<DesktopLyricsView>
           widget.stage ? 14 : (widget.immersive ? 6 : 14),
           widget.stage ? 72 : 48,
         ),
-        child: SelectableText(
-          l.plain,
+        child: SelectableText.rich(
+          TextSpan(
+            children: [
+              for (final (i, line) in l.plain.split('\n').indexed) ...[
+                TextSpan(text: i == 0 ? line : '\n$line'),
+                if (_translated[_oneLine(line)] case final text?) ...[
+                  TextSpan(
+                    text: '\n$text\n',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.35,
+                      color: (widget.immersive ? Colors.white : cs.onSurface)
+                          .withValues(alpha: 0.6),
+                    ),
+                  ),
+                  // A thin empty line keeps each line with its own translation.
+                  const TextSpan(text: '\u200B', style: TextStyle(fontSize: 5)),
+                ],
+              ],
+            ],
+          ),
+          // The strut would make the thin lines as tall as the others.
+          strutStyle: StrutStyle.disabled,
           style: TextStyle(
             fontSize: widget.stage ? 18.5 : (widget.immersive ? 19 : 15.5),
             height: widget.stage ? 1.72 : 1.62,
@@ -2595,6 +2708,7 @@ enum _LyricsMenuAction {
   tempoSlower,
   tempoFaster,
   tempoReset,
+  translate,
   cycle,
 }
 

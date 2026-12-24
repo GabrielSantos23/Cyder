@@ -24,6 +24,7 @@ import 'audio.dart';
 import 'color_pipette.dart' show appScreenBoundaryKey, screenPipetteArmed;
 import 'confirm_dialog.dart';
 import 'desktop/desktop_home_view.dart' show resetDesktopHomeMemoryCache;
+import 'desktop/desktop_player_bar.dart' show MiniPlayerHost;
 import 'desktop/desktop_shell.dart';
 import 'desktop/audio_devices.dart' show initAudioOutput;
 import 'desktop/soloist.dart';
@@ -34,6 +35,7 @@ import 'http_proxy.dart';
 import 'i18n.dart';
 import 'lava_glass.dart';
 import 'library_page.dart';
+import 'lyrics_translation.dart' show loadLyricsTranslation;
 import 'marquee.dart';
 import 'offline_manager.dart';
 import 'player_extras.dart';
@@ -96,6 +98,7 @@ Future<void> main() async {
     audio.loadAudioSettings(),
     initWaveSettings(),
     loadLocalProfile().catchError((_) {}),
+    loadLyricsTranslation().catchError((_) {}),
   ]);
   await initAudioOutput().catchError((_) {});
   await SoloistService.instance.init().catchError((_) {});
@@ -218,7 +221,7 @@ class PolyApp extends StatelessWidget {
               Widget body = ClampedTextScale.app(
                 child: _Fit(
                   child: _PipetteBoundaryHost(
-                    child: GradientBackdrop(child: child!),
+                    child: GradientBackdrop(child: MiniPlayerHost(child: child!)),
                   ),
                 ),
               );

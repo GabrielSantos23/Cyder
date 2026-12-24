@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../anim_settings.dart' show AnimPausePolicy, animPausePolicy;
 import '../art.dart' show configureArtCache, resolveAllowedLocalArtFilePath, sanitizeRemoteArtUrl;
+import '../i18n.dart' show appLang, tr;
 import '../main.dart' show audio;
 import '../player_extras.dart' show favoritesVersion;
 import '../smart_wave.dart' show toggleTrackFavoriteWithWave;
@@ -39,6 +40,12 @@ class WinPlatformService {
   final ValueNotifier<bool> windowMinimized = ValueNotifier<bool>(false);
   final ValueNotifier<bool> windowFocused = ValueNotifier<bool>(true);
   final ValueNotifier<bool> userIdle = ValueNotifier<bool>(false);
+
+  /// The window is the small always-on-top player.
+  final ValueNotifier<bool> miniPlayer = ValueNotifier<bool>(false);
+
+  /// Windows opens the app when the user signs in.
+  final ValueNotifier<bool> openAtLogin = ValueNotifier<bool>(false);
   /// Optional hook for executing media/global hotkey actions in DesktopShell
   /// (returns true if handled).
   FutureOr<bool> Function(String action)? onMediaActionHook;
@@ -204,6 +211,9 @@ class WinPlatformService {
 
     await _invoke<void>('initTray', {'tooltip': 'Waveform'});
     await _invoke<void>('setCloseToTray', {'enabled': closeToTray.value});
+    await _syncLabels();
+    appLang.addListener(_syncLabels);
+    openAtLogin.value = await _invoke<bool>('getAutostart') ?? false;
     await _syncHotkeysToNative();
     final stateNow = await _invoke<Map<Object?, Object?>>('getWindowState');
     if (stateNow != null) {
@@ -237,6 +247,40 @@ class WinPlatformService {
     } catch (_) {
       // `audio` may be uninitialized in isolated widget tests.
     }
+  }
+
+  /// Texts Windows itself shows: the tray menu and the taskbar buttons.
+  Future<void> _syncLabels() => _invoke<void>('setLabels', {
+        'open': tr('Abrir Waveform'),
+        'playPause': tr('Reproduzir / Pausar'),
+        'previous': tr('Faixa anterior'),
+        'play': tr('Reproduzir'),
+        'pause': tr('Pausar'),
+        'next': tr('Próxima faixa'),
+        'quit': tr('Sair'),
+      });
+
+  Future<void> setMiniPlayer(bool on, Size size) async {
+    if (miniPlayer.value == on) return;
+    final resize = {
+      'enabled': on,
+      'width': size.width.round(),
+      'height': size.height.round(),
+    };
+    // The full app is never laid out at the small size.
+    if (on) miniPlayer.value = true;
+    await _invoke<void>('setMiniPlayer', resize);
+    if (!on) {
+      if (!_isWidgetTest) await WidgetsBinding.instance.endOfFrame;
+      miniPlayer.value = false;
+    }
+  }
+
+  /// False when Windows refused.
+  Future<bool> setOpenAtLogin(bool on) async {
+    final ok = await _invoke<bool>('setAutostart', {'enabled': on}) ?? false;
+    openAtLogin.value = await _invoke<bool>('getAutostart') ?? false;
+    return ok;
   }
 
   Future<void> setCloseToTray(bool enabled) async {
@@ -625,6 +669,9 @@ class WinPlatformService {
     globalHotkeys.value = true;
     globalHotkeyBindings.value = defaultGlobalHotkeys();
     globalHotkeyStatus.value = const {};
+    miniPlayer.value = false;
+    openAtLogin.value = false;
+    appLang.removeListener(_syncLabels);
     debugResetWindowState();
     _channel.setMethodCallHandler(null);
   }
