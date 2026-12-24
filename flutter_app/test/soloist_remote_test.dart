@@ -59,6 +59,7 @@ class _FakeSoloist {
     switch (c['command']) {
       case 'play':
         if (c['uri'] != null) {
+          ws.add(jsonEncode({'type': 'playback_state', 'status': 'playing', 'is_active': true, 'item': {}}));
           uri = c['uri'] as String;
           pos = 0;
           played.add(uri.split(':').last.substring(21));

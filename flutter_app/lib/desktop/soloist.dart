@@ -400,7 +400,8 @@ class SoloistService extends ChangeNotifier {
         if (e['is_active'] is bool) active = e['is_active'] as bool;
         _item(e['item']);
         _status(e['status']);
-        _position(e['position']);
+        // Without an item, the position is the previous track's.
+        if (_uriOf(e['item']).isNotEmpty) _position(e['position']);
       case 'track_changed':
         _item(e['item']);
         // The event may lack the title and cover.
@@ -424,9 +425,12 @@ class SoloistService extends ChangeNotifier {
     status = s;
   }
 
+  static String _uriOf(Object? item) => item is Map ? '${item['uri'] ?? ''}' : '';
+
   void _item(Object? item) {
-    if (item is! Map) return;
-    final uri = '${item['uri'] ?? ''}';
+    // A play command is first answered "playing" with an empty item.
+    final uri = _uriOf(item);
+    if (item is! Map || uri.isEmpty) return;
     if (uri != itemUri) {
       itemUri = uri;
       itemSeq++;
@@ -618,6 +622,8 @@ class SoloistBridge implements WinAudioBridge {
       d.waitingSince = null;
       if (d.pos > 0.5) _svc.seek(d.pos);
     }
+    // A late event of the previous track can come before the requested one.
+    if (_svc.itemUri == d.uri) d.actual = d.uri;
     if (_svc.itemUri != d.actual || _svc.status == 'idle') {
       final ended = d.duration <= 0 || d.pos >= d.duration - 3;
       if (_svc.active && (ended || _svc.status == 'idle')) {
