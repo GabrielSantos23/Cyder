@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../src/rust/api/library.dart' show getSetting, setSetting;
@@ -14,8 +15,19 @@ import 'win_platform_service.dart';
 const soloistDeviceName = 'Waveform';
 const _enabledKey = 'soloist_enabled';
 const _exeKey = 'soloist_exe';
+const _checkedKey = 'soloist_checked';
 
-enum SoloistState { off, noProgram, noKey, starting, pairing, ready, expired, error }
+/// Always Spotify's current build. The program cannot be shipped with the app.
+const _download = 'https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip';
+
+/// A build stops working 90 days after it is made; the last 30 look for the next one.
+const _renewAfter = Duration(days: 60);
+
+/// When a build was made, from "soloist 1.4.0.32 build 1796191297 (20261202) ...".
+int? soloistBuild(String version) =>
+    int.tryParse(RegExp(r'^soloist \S+ build (\d+)').firstMatch(version.trim())?[1] ?? '');
+
+enum SoloistState { off, downloading, noProgram, noKey, starting, pairing, ready, expired, error }
 
 /// Runs Spotify Soloist (Spotify's official headless Connect player) and talks to
 /// its loopback WebSocket. The program and the API key are supplied by the user.
@@ -104,7 +116,98 @@ class SoloistService extends ChangeNotifier {
         debugPrint('old soloist: $e');
       }
     }
+    await _cleanBuilds().catchError((Object e) => debugPrint('old soloist builds: $e'));
     if (await getSetting(key: _enabledKey) == '1') await start();
+    Timer.periodic(const Duration(hours: 24), (_) => unawaited(_keepFresh()));
+    await _keepFresh();
+  }
+
+  /// Fetches the next build before this one expires; it is used from the next start on.
+  Future<void> _keepFresh() async {
+    if (!enabled) return;
+    if (state == SoloistState.noProgram || state == SoloistState.expired) return start();
+    try {
+      final exe = exePath;
+      final build = exe == null ? null : await _buildOf(exe);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      if (build == null || now - build < _renewAfter.inSeconds) return;
+      final checked = int.tryParse(await getSetting(key: _checkedKey) ?? '') ?? 0;
+      if (now - checked < const Duration(hours: 20).inSeconds) return;
+      await _fetch();
+      await setSetting(key: _checkedKey, value: '$now');
+    } catch (e) {
+      debugPrint('soloist update: $e');
+    }
+  }
+
+  Future<int?> _buildOf(String exe) async {
+    final r = await Process.run(exe, const ['--version']).timeout(const Duration(seconds: 10));
+    return soloistBuild('${r.stdout}');
+  }
+
+  Future<bool>? _fetching;
+
+  /// Downloads Spotify's current build and makes it the program to use.
+  /// Returns false when it is not newer than the one in use.
+  // shortcut: a new build that crashes stays in use, go back to the previous one if that ever happens.
+  Future<bool> _fetch() => _fetching ??= () async {
+        final dir = Directory('${(await getApplicationSupportDirectory()).path}\\soloist-app')
+          ..createSync(recursive: true);
+        final tmp = dir.createTempSync('new');
+        try {
+          final res = await http.get(Uri.parse(_download)).timeout(const Duration(minutes: 5));
+          if (res.statusCode != 200) throw HttpException('${res.statusCode}');
+          final zip = File('${tmp.path}\\soloist.zip')..writeAsBytesSync(res.bodyBytes);
+          // Windows' own tar opens zip files.
+          final tar = await Process.run(
+            '${Platform.environment['SystemRoot']}\\System32\\tar.exe',
+            ['-xf', zip.path, '-C', tmp.path, 'soloist.exe'],
+          );
+          if (tar.exitCode != 0) throw FileSystemException('${tar.stderr}'.trim());
+          final next = File('${tmp.path}\\soloist.exe');
+          final build = await _buildOf(next.path);
+          if (build == null) throw const FormatException('soloist --version');
+          final current = exePath;
+          if (current != null &&
+              File(current).existsSync() &&
+              build <= (await _buildOf(current).catchError((_) => null) ?? 0)) {
+            return false;
+          }
+          final exe = '${dir.path}\\soloist-$build.exe';
+          if (!File(exe).existsSync()) next.renameSync(exe);
+          await setSetting(key: _exeKey, value: exe);
+          exePath = exe;
+          notifyListeners();
+          return true;
+        } finally {
+          // The antivirus may still be reading them; the next start tries again.
+          await tmp.delete(recursive: true).catchError((_) => tmp);
+        }
+      }()
+          .whenComplete(() => _fetching = null);
+
+  /// Removes the builds that are no longer used.
+  Future<void> _cleanBuilds() async {
+    final dir = Directory('${(await getApplicationSupportDirectory()).path}\\soloist-app');
+    if (!dir.existsSync()) return;
+    for (final f in dir.listSync()) {
+      if (f.path != exePath) await f.delete(recursive: true).catchError((_) => f);
+    }
+  }
+
+  /// Gets a program that works and starts it; [without] tells what is left when there is none.
+  Future<void> _renew(int run, String? failed, SoloistState without) async {
+    _set(SoloistState.downloading);
+    var ok = false;
+    String? why;
+    try {
+      // The next build may have come while this one still ran.
+      ok = await _fetch() || exePath != failed;
+    } catch (e) {
+      why = '$e';
+    }
+    if (run != _run) return;
+    return ok ? start() : _set(without, why);
   }
 
   /// The Cyder before 0.15 set Soloist up on its own: takes over its program, key and
@@ -192,8 +295,7 @@ class SoloistService extends ChangeNotifier {
     final run = ++_run;
     final exe = exePath;
     if (exe == null || exe.isEmpty || !File(exe).existsSync()) {
-      _set(SoloistState.noProgram);
-      return;
+      return _renew(run, exe, SoloistState.noProgram);
     }
     _set(SoloistState.starting);
     try {
@@ -230,7 +332,7 @@ class SoloistService extends ChangeNotifier {
         if (run != _run) return;
         _proc = null;
         winAudioListenTo(pid: 0);
-        if (code == 10) return _set(SoloistState.expired);
+        if (code == 10) return _renew(run, exe, SoloistState.expired);
         if (err.contains('setup-api-key')) return _set(SoloistState.noKey);
         final lines = err.trim().split('\n');
         _set(SoloistState.error, lines.last.trim().isEmpty ? '$code' : lines.last.trim());
