@@ -12,10 +12,11 @@ import 'package:flutter/material.dart';
 
 import 'ambient_pulse.dart' show AmbientPulse;
 import 'anim_settings.dart'
-    show AnimationQuality, animPausePolicy, animQuality;
+    show AnimationQuality, animPausePolicy, animQuality, isReducedMotion;
 import 'audio.dart' show PolyAudioHandler;
 import 'desktop/win_platform_service.dart' show WinPlatformService;
 import 'main.dart' show audio;
+import 'music_sway.dart' show MusicSway;
 
 PolyAudioHandler? _safeFlowAudio() {
   try {
@@ -225,6 +226,7 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
   final ValueNotifier<double> _time = ValueNotifier<double>(0.85);
   double _energy = 0.25;
   double _speed = 1.05;
+  final MusicSway _music = MusicSway();
   late double _curCenterX = widget.plasmaTarget.centerX;
   late double _curCenterY = widget.plasmaTarget.centerY;
   late double _curSpread = widget.plasmaTarget.spread;
@@ -271,7 +273,8 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
     if (!TickerMode.valuesOf(context).enabled) return false;
     if (_isLifecyclePaused) return false;
     if (AmbientPulse.instance.isPaused) return false;
-    if (!WinPlatformService.instance.shouldRunAmbientMotion) {
+    if (!WinPlatformService.instance.isWindowVisible ||
+        !WinPlatformService.instance.shouldRunAmbientMotion) {
       return false;
     }
     return true;
@@ -373,6 +376,11 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
     }
     final dt = AmbientPulse.instance.lastDtSec;
 
+    // Follows the song; with nothing playing it settles back to the plain drift.
+    final onBeat = _anyPlaying && !isReducedMotion;
+    final (level, beats) = onBeat ? MusicSway.read() : (0.0, 0);
+    _music.step(dt, playing: onBeat, level: level, beats: beats);
+
     final targetEnergy = _anyPlaying ? 1.0 : 0.30;
     final energyK = (dt * 1.35).clamp(0.0, 0.12);
     _energy += (targetEnergy - _energy) * energyK;
@@ -392,7 +400,7 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
     // Smoothly ease playback speed so Play <-> Pause decelerates like silk with zero jerk.
     final targetSpeed = _anyPlaying ? 1.55 : 1.05;
     _speed += (targetSpeed - _speed) * (dt * 1.45).clamp(0.0, 0.14);
-    _time.value = (_time.value + dt * _speed) % 6283.185;
+    _time.value = (_time.value + dt * (_speed + _music.bass * 1.4)) % 6283.185;
 
     if (_isSettledHidden) {
       _curIntensity = 0.0;
@@ -429,10 +437,11 @@ class _FlowSurfaceCanvasState extends State<FlowSurfaceCanvas>
           shader: _shader,
           timeNotifier: _time,
           energyGetter: () => _energy,
+          swayGetter: () => _music.sway,
           plasmaGetter: () => (
             _curCenterX,
             _curCenterY,
-            _curSpread,
+            _curSpread * (1 + 0.20 * _music.bass),
             _curIntensity,
             _curPaletteMix,
             _curSafeLeftPx,
@@ -454,6 +463,7 @@ class _FlowSurfacePainter extends CustomPainter {
     required this.shader,
     required this.timeNotifier,
     required this.energyGetter,
+    required this.swayGetter,
     required this.plasmaGetter,
     required this.plasmaTarget,
     required this.mode,
@@ -463,6 +473,7 @@ class _FlowSurfacePainter extends CustomPainter {
   final ui.FragmentShader? shader;
   final ValueNotifier<double> timeNotifier;
   final double Function() energyGetter;
+  final double Function() swayGetter;
   final (double, double, double, double, double, double, double, double) Function()
       plasmaGetter;
   final FlowPlasmaTarget plasmaTarget;
@@ -532,6 +543,7 @@ class _FlowSurfacePainter extends CustomPainter {
       s.setFloat(9, intensity);
       s.setFloat(10, palMix);
       s.setFloat(11, safeLeft);
+      s.setFloat(12, swayGetter());
       canvas.drawRect(Offset.zero & size, Paint()..shader = s);
       return;
     }

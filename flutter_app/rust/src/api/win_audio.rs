@@ -65,3 +65,17 @@ pub fn win_audio_device_id(name: String) -> Option<String> {
 pub fn win_audio_set_device(name: Option<String>) -> anyhow::Result<()> {
     crate::win_audio_imp::set_device(name)
 }
+
+/// How hard the bass of the playing song hits (0-1) and a count of its beats.
+/// Taking the level clears it, so a stopped deck reads as silence.
+#[flutter_rust_bridge::frb(sync)]
+pub fn win_audio_beat() -> (f64, u32) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        let level = f32::from_bits(polyhrome_audio::BASS_LEVEL.swap(0, Relaxed));
+        (level as f64, polyhrome_audio::BEATS.load(Relaxed))
+    }
+    #[cfg(not(windows))]
+    (0.0, 0)
+}

@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 549836748;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1067562352;
 
 // Section: executor
 
@@ -3045,6 +3045,35 @@ fn wire__crate__api__library__unlike_tracks_impl(
         },
     )
 }
+fn wire__crate__api__win_audio__win_audio_beat_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "win_audio_beat",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Result::<_, ()>::Ok(crate::api::win_audio::win_audio_beat())?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__win_audio__win_audio_device_id_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3919,6 +3948,15 @@ impl SseDecode for crate::api::library::PlaylistInfo {
     }
 }
 
+impl SseDecode for (f64, u32) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <f64>::sse_decode(deserializer);
+        let mut var_field1 = <u32>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for (String, u32) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4263,38 +4301,38 @@ fn pde_ffi_dispatcher_primary_impl(
         82 => wire__crate__api__core__trending_impl(port, ptr, rust_vec_len, data_len),
         83 => wire__crate__api__library__unfollow_artist_impl(port, ptr, rust_vec_len, data_len),
         84 => wire__crate__api__library__unlike_tracks_impl(port, ptr, rust_vec_len, data_len),
-        85 => {
+        86 => {
             wire__crate__api__win_audio__win_audio_device_id_impl(port, ptr, rust_vec_len, data_len)
         }
-        86 => wire__crate__api__win_audio__win_audio_list_devices_impl(
+        87 => wire__crate__api__win_audio__win_audio_list_devices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        87 => wire__crate__api__win_audio__win_audio_load_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__win_audio__win_audio_pause_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__win_audio__win_audio_play_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__win_audio__win_audio_poll_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__win_audio__win_audio_seek_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__win_audio__win_audio_set_device_impl(
+        88 => wire__crate__api__win_audio__win_audio_load_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__win_audio__win_audio_pause_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__win_audio__win_audio_play_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__win_audio__win_audio_poll_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__win_audio__win_audio_seek_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__win_audio__win_audio_set_device_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        93 => wire__crate__api__win_audio__win_audio_set_eq_impl(port, ptr, rust_vec_len, data_len),
-        94 => {
+        94 => wire__crate__api__win_audio__win_audio_set_eq_impl(port, ptr, rust_vec_len, data_len),
+        95 => {
             wire__crate__api__win_audio__win_audio_set_speed_impl(port, ptr, rust_vec_len, data_len)
         }
-        95 => wire__crate__api__win_audio__win_audio_set_volume_impl(
+        96 => wire__crate__api__win_audio__win_audio_set_volume_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => wire__crate__api__win_audio__win_audio_stop_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__win_audio__win_deck_state_default_impl(
+        97 => wire__crate__api__win_audio__win_audio_stop_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__win_audio__win_deck_state_default_impl(
             port,
             ptr,
             rust_vec_len,
@@ -4313,6 +4351,7 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         71 => wire__crate__api__spotify__spotify_set_active_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__win_audio__win_audio_beat_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5025,6 +5064,14 @@ impl SseEncode for crate::api::library::PlaylistInfo {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <Vec<crate::api::core::Track>>::sse_encode(self.tracks, serializer);
+    }
+}
+
+impl SseEncode for (f64, u32) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.0, serializer);
+        <u32>::sse_encode(self.1, serializer);
     }
 }
 

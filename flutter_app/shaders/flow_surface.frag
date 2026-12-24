@@ -22,6 +22,7 @@ uniform float uSpread;     // 8: morphable plume scale
 uniform float uIntensity;  // 9: morphable global opacity/intensity (0..1)
 uniform float uPaletteMix; // 10: 0.0 = Thermal (Home/Week), 1.0 = Cryo Ice-Blue (Profile/Library)
 uniform float uSafeLeft;   // 11: normalized left text-clearance boundary (0..0.85)
+uniform float uSway;       // 12: swing with the beat, about -1..1 (0 = plain drift)
 
 out vec4 fragColor;
 
@@ -138,6 +139,9 @@ float evalFluid(vec2 uv, float t, float energy, float cx, float cy, float spread
     fbm(uv * vec2(2.7, 3.2) + vec2(5.2 + t * drift * 0.52, -1.1 - t * drift * 0.58)) - 0.5
   );
   vec2 w = uv + q * (0.145 + 0.028 * energy);
+
+  // The beat leans the whole plume, more at the top than at its foot
+  w.x -= uSway * (0.045 + (cy - w.y) * 0.36);
 
   // Sculpted Thermal S-ribbon posture with continuous flowing wave & orbital lobes
   float spineX = cx
