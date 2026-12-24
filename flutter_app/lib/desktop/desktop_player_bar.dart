@@ -48,7 +48,10 @@ import 'desktop_motion.dart'
     show DesktopSmoothScrollWrapper, DesktopTapScale;
 import 'desktop_progress_bar.dart';
 import 'desktop_theme_tokens.dart';
+import 'desktop_window_chrome.dart' show DesktopWindowDragArea;
 import 'win_platform_service.dart';
+
+part 'desktop_mini_player.dart';
 
 PolyAudioHandler? _safeAudio() {
   try {
@@ -1716,6 +1719,15 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
               ),
             ],
             _buildVolumeControl(context, handler, cs, slider: volumeSlider),
+            _BarIconButton(
+              tooltip: tr('Mini player'),
+              icon: Icons.picture_in_picture_alt_rounded,
+              iconSize: 16.5,
+              onPressed: () {
+                tick();
+                unawaited(WinPlatformService.instance.setMiniPlayer(true, miniPlayerSize));
+              },
+            ),
             _BarIconButton(
               tooltip: expanded ? tr('Recolher') : tr('Expandir'),
               icon: expanded

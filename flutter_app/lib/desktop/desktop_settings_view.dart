@@ -45,6 +45,7 @@ import 'desktop_theme_tokens.dart';
 import 'feedback.dart';
 import '../spotify_mode.dart';
 import 'soloist.dart';
+import '../lyrics_translation.dart';
 import 'updater.dart';
 import 'win_platform_service.dart';
 
@@ -798,6 +799,22 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
         tabLabel: tr('Som'),
         icon: PolyIconKind.lyrics,
         keywords: 'letras lyrics karaokê sílaba palavra provedor fonte ordem unison lrclib netease qq',
+      ),
+      _SettingsSearchItem(
+        title: tr('Traduzir letras'),
+        subtitle: tr('Embaixo de cada linha. A letra é enviada ao MyMemory'),
+        tab: 1,
+        tabLabel: tr('Som'),
+        icon: PolyIconKind.globe,
+        keywords: 'tradução traduzir letra idioma translate translation lyrics',
+      ),
+      _SettingsSearchItem(
+        title: tr('Abrir com o Windows'),
+        subtitle: tr('Começa minimizado, perto do relógio'),
+        tab: 0,
+        tabLabel: tr('Interface'),
+        icon: PolyIconKind.windowPause,
+        keywords: 'iniciar inicialização startup boot ligar computador login windows abrir',
       ),
       _SettingsSearchItem(
         title: tr('Timer de sono'),
@@ -2328,6 +2345,25 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
                 },
               ),
             ),
+            ValueListenableBuilder<bool>(
+              valueListenable: WinPlatformService.instance.openAtLogin,
+              builder: (_, on, _) => _SettingsRow(
+                icon: Icons.login_rounded,
+                iconColor: ink2,
+                title: tr('Abrir com o Windows'),
+                subtitle: tr('Começa minimizado, perto do relógio'),
+                trailing: PolySettingsSwitch(
+                  key: const Key('open_at_login_switch'),
+                  value: on,
+                  onChanged: (v) async {
+                    tick();
+                    if (!await WinPlatformService.instance.setOpenAtLogin(v)) {
+                      _snack(tr('O Windows não aceitou a mudança'));
+                    }
+                  },
+                ),
+              ),
+            ),
             _SettingsRow(
               icon: Icons.keyboard_rounded,
               minimalIcon: PolyIconKind.keyboard,
@@ -2898,6 +2934,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
                   ),
                 ),
               ),
+              _buildTranslationRows(ink2),
             ],
           ),
           const SizedBox(height: 24),
@@ -2950,6 +2987,60 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       _snack('${tr('Erro')}: $e');
     }
   }
+
+  Widget _buildTranslationRows(Color ink2) => ListenableBuilder(
+        listenable: Listenable.merge([translateLyricsOn, translateLyricsTo, translationEmail]),
+        builder: (_, _) => Column(
+          children: [
+            _SettingsRow(
+              icon: Icons.translate_rounded,
+              iconColor: ink2,
+              title: tr('Traduzir letras'),
+              subtitle: tr('Embaixo de cada linha. A letra é enviada ao MyMemory'),
+              trailing: PolySettingsSwitch(
+                value: translateLyricsOn.value,
+                onChanged: (v) {
+                  tick();
+                  unawaited(setTranslateLyricsOn(v));
+                },
+              ),
+            ),
+            if (translateLyricsOn.value) ...[
+              _SettingsRow(
+                icon: Icons.language_rounded,
+                minimalIcon: PolyIconKind.globe,
+                iconColor: ink2,
+                title: tr('Traduzir para'),
+                subtitle: tr('Letras já nesse idioma ficam como estão'),
+                trailing: PolySettingsDropdown<String>(
+                  value: translateLyricsTo.value,
+                  minMenuWidth: 155,
+                  options: [
+                    for (final e in translationLanguages.entries)
+                      PolyDropdownOption(value: e.key, label: e.value),
+                  ],
+                  onChanged: (v) => unawaited(setTranslateLyricsTo(v)),
+                ),
+              ),
+              _SettingsRow(
+                icon: Icons.speed_rounded,
+                iconColor: ink2,
+                title: tr('Limite diário'),
+                subtitle: translationEmail.value.isEmpty
+                    ? tr('Cerca de 3 músicas novas por dia. Com um e-mail, cerca de 30')
+                    : '${tr('Cerca de 30 músicas novas por dia')} · ${translationEmail.value}',
+                trailing: PolySettingsButton(
+                  label: translationEmail.value.isEmpty ? tr('Aumentar') : tr('Alterar'),
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => const _TranslationEmailDialog(),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
 
   Widget _buildSoloistSection(Color ink2) {
     final s = SoloistService.instance;
@@ -5107,6 +5198,85 @@ class _SoloistKeyDialogState extends State<_SoloistKeyDialog> {
       ),
     );
   }
+}
+
+class _TranslationEmailDialog extends StatefulWidget {
+  const _TranslationEmailDialog();
+
+  @override
+  State<_TranslationEmailDialog> createState() => _TranslationEmailDialogState();
+}
+
+class _TranslationEmailDialogState extends State<_TranslationEmailDialog> {
+  final TextEditingController _ctrl = TextEditingController(text: translationEmail.value);
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final email = _ctrl.text.trim();
+    if (email.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      setState(() => _error = tr('Digite um e-mail completo, como nome@site.com'));
+      return;
+    }
+    unawaited(setTranslationEmail(email));
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => _buildSettingsDialog(
+        context,
+        maxWidth: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              tr('Traduzir mais músicas por dia'),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              tr('O e-mail vai para o MyMemory, o serviço que traduz, junto com cada letra. Deixe vazio para não enviar.'),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.emailAddress,
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: tr('E-mail'),
+                errorText: _error,
+                errorMaxLines: 2,
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(tr('Cancelar')),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _submit, child: Text(tr('Salvar'))),
+              ],
+            ),
+          ],
+        ),
+      );
 }
 
 class _DesktopWasapiDialog extends StatelessWidget {

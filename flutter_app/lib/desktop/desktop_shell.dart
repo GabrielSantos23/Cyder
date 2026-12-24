@@ -50,7 +50,8 @@ import '../poly_minimal_icons.dart' show PolyIconKind, PolyMinimalIcon;
 import '../theme.dart' show isFlowSurfacePreset, isLavaGlassPreset, themePreset;
 import '../tile_order.dart' show TileOrder;
 import '../wave_collection_page.dart' show DesktopWaveCollectionView;
-import '../wave_collections.dart' show WaveCollection;
+import '../auto_playlists.dart' show buildAutoPlaylists;
+import '../wave_collections.dart' show WaveCollection, playWaveCollection;
 import 'desktop_account_view.dart';
 import 'desktop_dialogs.dart' show desktopSolidDialogTheme;
 import 'desktop_fullscreen_player.dart';
@@ -105,6 +106,7 @@ class _DesktopShellState extends State<DesktopShell> {
   late final Listenable _shelfListenable = Listenable.merge([
     _shelfSearch,
     _nav,
+    _autoPlaylists,
     pinnedShelf,
     recentShelf,
     closedShelves,
@@ -151,6 +153,23 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   List<PlaylistInfo> _playlists = const [];
+  final ValueNotifier<List<WaveCollection>> _autoPlaylists = ValueNotifier(const []);
+  int _autoGen = 0;
+
+  /// What the automatic playlists depend on; the account's likes come with [spotifyLibrary].
+  late final Listenable _autoSources =
+      Listenable.merge([historyVersion, favoritesVersion, appLang, spotifyLibrary]);
+
+  Future<void> _loadAutoPlaylists() async {
+    final gen = ++_autoGen;
+    try {
+      final made = await buildAutoPlaylists();
+      if (mounted && gen == _autoGen) _autoPlaylists.value = made;
+    } catch (e) {
+      debugPrint('automatic playlists: $e');
+    }
+  }
+
   Set<String> _likedTrackKeys = const {};
   final ValueNotifier<_SearchOverlayData> _searchOverlay =
       ValueNotifier<_SearchOverlayData>(const _SearchOverlayData());
@@ -223,6 +242,8 @@ class _DesktopShellState extends State<DesktopShell> {
     favoritesVersion.addListener(_invalidateLocalTrackCache);
     historyVersion.addListener(_invalidateLocalTrackCache);
     unawaited(_loadPlaylists());
+    _autoSources.addListener(_loadAutoPlaylists);
+    unawaited(_loadAutoPlaylists());
 
     final a = _safeAudio;
     if (a != null) {
@@ -284,6 +305,8 @@ class _DesktopShellState extends State<DesktopShell> {
     playlistsVersion.removeListener(_loadPlaylists);
     favoritesVersion.removeListener(_invalidateLocalTrackCache);
     historyVersion.removeListener(_invalidateLocalTrackCache);
+    _autoSources.removeListener(_loadAutoPlaylists);
+    _autoPlaylists.dispose();
     _nav.removeListener(_onNavChanged);
     _scrollProgress.dispose();
     _searchFocus.removeListener(_onSearchFocusChanged);
@@ -921,6 +944,10 @@ class _DesktopShellState extends State<DesktopShell> {
         event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.escape) {
       return false;
+    }
+    if (WinPlatformService.instance.miniPlayer.value) {
+      unawaited(WinPlatformService.instance.setMiniPlayer(false, miniPlayerSize));
+      return true;
     }
     final nav = Navigator.maybeOf(context);
     if (nav != null && nav.canPop()) {
@@ -1885,13 +1912,16 @@ class _DesktopShellState extends State<DesktopShell> {
     if (query.isNotEmpty) {
       final found = {...own, ...spotify, ...pinned.where((i) => i.isPlaylist)}
           .where((i) => shelfMatches(i.title, query));
-      final rows = [for (final i in found) ?_shelfRow(i)];
+      final rows = [
+        for (final i in found) ?_shelfRow(i),
+        for (final c in _autoPlaylists.value)
+          if (shelfMatches(c.title, query)) _autoRow(c),
+      ];
       return rows.isEmpty ? [note(tr('Nenhuma playlist encontrada'))] : rows;
     }
 
-    List<Widget> section(String title, Iterable<ShelfItem> items, {int? limit, Widget? extra}) {
+    List<Widget> rowSection(String title, List<Widget> rows, {int? limit, Widget? extra}) {
       final closed = closedShelves.value.contains(title);
-      final rows = [for (final i in items) ?_shelfRow(i)];
       if (rows.isEmpty && extra == null) return const [];
       return [
         Semantics(
@@ -1933,9 +1963,13 @@ class _DesktopShellState extends State<DesktopShell> {
       ];
     }
 
+    List<Widget> section(String title, Iterable<ShelfItem> items, {int? limit, Widget? extra}) =>
+        rowSection(title, [for (final i in items) ?_shelfRow(i)], limit: limit, extra: extra);
+
     return [
       ...section('Fixadas', pinned),
       ...section('Recentes', recentShelf.value.where((i) => !pinned.contains(i)), limit: 5),
+      ...rowSection('Automáticas', [for (final c in _autoPlaylists.value) _autoRow(c)]),
       ...section(
         'Playlists do Spotify',
         spotify,
@@ -1957,6 +1991,24 @@ class _DesktopShellState extends State<DesktopShell> {
       ),
     ];
   }
+
+  Widget _autoRow(WaveCollection c) => _ShelfRow(
+        name: c.title,
+        subtitle: c.subtitle,
+        artwork: c.seedTracks.where((t) => t.artwork?.isNotEmpty ?? false).firstOrNull?.artwork,
+        icon: c.icon,
+        round: false,
+        active: _nav.tab == DesktopNavTab.collection &&
+            (_nav.activeCollection as WaveCollection?)?.id == c.id,
+        playing: _isQueue(c.seedTracks),
+        pinned: false,
+        onTap: () {
+          tick();
+          _hideSuggestions();
+          _nav.openCollectionView(c);
+        },
+        onPlay: () => unawaited(playWaveCollection(context, c)),
+      );
 
   /// Null for what can't be opened now: a deleted playlist, Spotify turned off.
   Widget? _shelfRow(ShelfItem item) {
@@ -3101,7 +3153,7 @@ class _ShelfRow extends StatefulWidget {
     required this.playing,
     required this.pinned,
     required this.onTap,
-    required this.onPin,
+    this.onPin,
     this.onPlay,
     this.onRename,
     this.onShare,
@@ -3119,7 +3171,7 @@ class _ShelfRow extends StatefulWidget {
   final bool playing;
   final bool pinned;
   final VoidCallback onTap;
-  final VoidCallback onPin;
+  final VoidCallback? onPin;
   final VoidCallback? onPlay;
   final VoidCallback? onRename;
   final VoidCallback? onShare;
@@ -3237,11 +3289,12 @@ class _ShelfRowState extends State<_ShelfRow> {
                       itemBuilder: (_) => [
                         if (widget.onPlay case final play?)
                           item(play, Icons.play_arrow_rounded, tr('Ouvir')),
-                        item(
-                          widget.onPin,
-                          widget.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                          widget.pinned ? tr('Desafixar') : tr('Fixar'),
-                        ),
+                        if (widget.onPin case final pin?)
+                          item(
+                            pin,
+                            widget.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                            widget.pinned ? tr('Desafixar') : tr('Fixar'),
+                          ),
                         if (widget.onRename case final rename?)
                           item(rename, Icons.edit_outlined, tr('Renomear')),
                         if (widget.onShare case final share?)
