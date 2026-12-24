@@ -71,6 +71,11 @@ Future<String?> winAudioDeviceId({required String name}) =>
 Future<void> winAudioSetDevice({String? name}) =>
     RustLib.instance.api.crateApiWinAudioWinAudioSetDevice(name: name);
 
+/// How hard the bass of the playing song hits (0-1) and a count of its beats.
+/// Taking the level clears it, so a stopped deck reads as silence.
+(double, int) winAudioBeat() =>
+    RustLib.instance.api.crateApiWinAudioWinAudioBeat();
+
 class WinDeckState {
   final bool playing;
   final bool completed;
