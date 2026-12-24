@@ -92,7 +92,48 @@ class SoloistService extends ChangeNotifier {
 
   Future<void> init() async {
     exePath = await getSetting(key: _exeKey);
-    if (await getSetting(key: _enabledKey) == '1') unawaited(start());
+    // Not awaited by the app's start: the program may take its time.
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    if (exePath == null) {
+      try {
+        await _adoptOldCyder();
+      } catch (e) {
+        debugPrint('old soloist: $e');
+      }
+    }
+    if (await getSetting(key: _enabledKey) == '1') await start();
+  }
+
+  /// The Cyder before 0.15 set Soloist up on its own: takes over its program, key and
+  /// pairing, so who updates keeps playing through Spotify.
+  Future<void> _adoptOldCyder() async {
+    final env = Platform.environment;
+    final old = '${env['LOCALAPPDATA']}\\cyder\\soloist';
+    final exe = '$old\\soloist.exe';
+    if (!File(exe).existsSync()) return;
+    final data = await _dataDir;
+    if (data.listSync().isEmpty) copyPairing(Directory('$old\\data'), data);
+    final key = File('${env['APPDATA']}\\cyder\\soloist-key');
+    if (key.existsSync()) await _storeKey(exe, key.readAsStringSync().trim());
+    await setSetting(key: _exeKey, value: exe);
+    exePath = exe;
+    notifyListeners();
+  }
+
+  /// Copies the files of [from] to [to], without the lock of the program that used them.
+  @visibleForTesting
+  static void copyPairing(Directory from, Directory to) {
+    if (!from.existsSync()) return;
+    for (final f in from.listSync(recursive: true).whereType<File>()) {
+      final name = f.path.substring(from.path.length + 1);
+      if (name == '.lock' || name == 'ws.port') continue;
+      final copy = File('${to.path}\\$name');
+      copy.parent.createSync(recursive: true);
+      f.copySync(copy.path);
+    }
   }
 
   /// Soloist only takes its output when it starts.
@@ -126,8 +167,15 @@ class SoloistService extends ChangeNotifier {
   /// Hands the key to Soloist through stdin; the app itself never stores it.
   Future<bool> saveKey(String key) async {
     final exe = exePath;
-    if (exe == null || !RegExp(r'^[!-~]{1,4096}$').hasMatch(key)) return false;
+    if (exe == null) return false;
     await stop();
+    final ok = await _storeKey(exe, key);
+    await start();
+    return ok;
+  }
+
+  Future<bool> _storeKey(String exe, String key) async {
+    if (!RegExp(r'^[!-~]{1,4096}$').hasMatch(key)) return false;
     final p = await Process.start(
       exe,
       ['setup-api-key', '--data-dir', (await _dataDir).path],
@@ -136,9 +184,7 @@ class SoloistService extends ChangeNotifier {
     unawaited(p.stderr.drain<void>());
     p.stdin.writeln(key);
     await p.stdin.close();
-    final ok = await p.exitCode == 0;
-    await start();
-    return ok;
+    return await p.exitCode == 0;
   }
 
   Future<void> start() async {

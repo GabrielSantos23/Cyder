@@ -110,6 +110,22 @@ void main() {
     await server.close(force: true);
   });
 
+  test('the pairing of the old Cyder is copied without its lock', () {
+    final tmp = Directory.systemTemp.createTempSync('soloist');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final from = Directory('${tmp.path}\\old')..createSync();
+    final to = Directory('${tmp.path}\\new')..createSync();
+    File('${from.path}\\.lock').createSync();
+    File('${from.path}\\cache\\user_settings')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('x');
+
+    SoloistService.copyPairing(from, to);
+    expect(File('${to.path}\\cache\\user_settings').readAsStringSync(), 'x');
+    expect(File('${to.path}\\.lock').existsSync(), isFalse);
+    SoloistService.copyPairing(Directory('${tmp.path}\\none'), to);
+  });
+
   test('only Spotify proxy URLs become Spotify URIs', () {
     expect(spotifyUriFromProxy(_url), _uri);
     expect(spotifyUriFromProxy(_url.replaceFirst('/spotify/', '/youtube/')), isNull);
