@@ -327,6 +327,35 @@ impl RodioAudioEngine {
         }
     }
 
+    /// The Windows endpoint id behind a name of `list_output_devices`; Soloist wants the id.
+    #[cfg(windows)]
+    pub fn output_device_id(name: &str) -> Option<String> {
+        use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+        use windows::Win32::Media::Audio::{
+            eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
+        };
+        unsafe {
+            // Fails when the thread already has COM, which is just as good.
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let list = all.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok()?;
+            (0..list.GetCount().ok()?).find_map(|i| {
+                let d = list.Item(i).ok()?;
+                let label = d.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()?;
+                if label.to_string() != name {
+                    return None;
+                }
+                let raw = d.GetId().ok()?;
+                let id = raw.to_string().ok();
+                CoTaskMemFree(Some(raw.0 as *const _));
+                id
+            })
+        }
+    }
+
     /// Name of the current OS default audio output device as reported by cpal,
     /// or `None` when no default output endpoint is currently available.
     pub fn default_output_device_name() -> Option<String> {
@@ -744,6 +773,17 @@ mod tests {
     use rodio::buffer::SamplesBuffer;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+
+    /// Passes without a sound card, where the list is empty.
+    #[cfg(windows)]
+    #[test]
+    fn every_listed_output_has_an_endpoint_id() {
+        for name in RodioAudioEngine::list_output_devices() {
+            let id = RodioAudioEngine::output_device_id(&name);
+            assert!(id.is_some_and(|id| id.starts_with("{0.0.0.")), "{name}");
+        }
+        assert_eq!(RodioAudioEngine::output_device_id("no such output"), None);
+    }
 
     fn idle_engine_with_tone(
         seconds: usize,

@@ -2233,6 +2233,7 @@ dependencies = [
  "polyhrome-shared",
  "rodio",
  "symphonia",
+ "windows 0.54.0",
 ]
 
 [[package]]

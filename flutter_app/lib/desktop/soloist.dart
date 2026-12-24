@@ -25,6 +25,9 @@ class SoloistService extends ChangeNotifier {
   SoloistState state = SoloistState.off;
   String? exePath;
 
+  /// Windows endpoint id of the output to play on; null follows the system.
+  String? audioDevice;
+
   /// Last failure worth showing to the user.
   String? detail;
 
@@ -91,6 +94,13 @@ class SoloistService extends ChangeNotifier {
     if (await getSetting(key: _enabledKey) == '1') unawaited(start());
   }
 
+  /// Soloist only takes its output when it starts.
+  Future<void> setAudioDevice(String? id) async {
+    if (id == audioDevice) return;
+    audioDevice = id;
+    if (_proc != null) await start();
+  }
+
   Future<void> setEnabled(bool on) async {
     await setSetting(key: _enabledKey, value: on ? '1' : '0');
     if (on) {
@@ -149,6 +159,7 @@ class SoloistService extends ChangeNotifier {
         '--cache-dir', '$data\\cache',
         '--ws', '127.0.0.1:0',
         '--integrator-name', 'Waveform',
+        if (audioDevice case final id?) ...['--audio-device', id],
       ]);
       if (run != _run) {
         p.kill();

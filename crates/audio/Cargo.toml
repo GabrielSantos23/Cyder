@@ -13,3 +13,7 @@ rodio = { version = "0.19", features = ["symphonia-aac", "symphonia-isomp4"] }
 # `enable_gapless: true`, and symphonia's MP4 reader answers that with a
 # `SeekError` on some YouTube m4a files — which rodio turns into `unreachable!()`.
 symphonia = { version = "0.5", features = ["aac", "isomp4", "mp3"] }
+
+[target.'cfg(windows)'.dependencies]
+# The version cpal already uses.
+windows = { version = "0.54", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_Foundation"] }

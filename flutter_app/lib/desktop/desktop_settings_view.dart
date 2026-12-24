@@ -45,6 +45,7 @@ import '../src/rust/api/win_audio.dart';
 import '../theme.dart';
 import '../year_review_data.dart';
 import '../year_review_page.dart';
+import 'audio_devices.dart' show audioOutput, setAudioOutput;
 import 'desktop_dialogs.dart';
 import 'desktop_hotkeys.dart';
 import 'desktop_motion.dart';
@@ -129,7 +130,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
   int _fadeSec = 0;
   bool _normLoudness = true;
   List<String> _wasapiDevices = const [];
-  String? _selectedWasapiDevice;
   bool _loadingPlayback = false;
 
   // Storage & app info
@@ -148,6 +148,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
   @override
   void initState() {
     super.initState();
+    audioOutput.addListener(_onAudioOutput);
     _tab = widget.nav.settingsTab.clamp(0, 4);
     historyVersion.addListener(_onHistoryChanged);
     _loadInitial();
@@ -155,6 +156,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
 
   @override
   void dispose() {
+    audioOutput.removeListener(_onAudioOutput);
     _scrollCtrl.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
@@ -296,7 +298,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       final kbps = await getSetting(key: 'stream_kbps');
       final fade = await getSetting(key: 'audio_fade');
       final norm = await getSetting(key: 'audio_norm_loudness');
-      final wasapiSaved = await getSetting(key: 'win_audio_device');
       List<String> devices = const [];
       try {
           devices = await winAudioListDevices();
@@ -326,8 +327,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
           if (a != null) _normLoudness = a.normLoudness;
         }
         _wasapiDevices = devices;
-        _selectedWasapiDevice =
-            (wasapiSaved != null && wasapiSaved.isNotEmpty) ? wasapiSaved : null;
       });
     } catch (_) {
     } finally {
@@ -517,6 +516,8 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
     );
   }
 
+  void _onAudioOutput() => setState(() {});
+
   Future<void> _openWasapiDialog() async {
     final dialogTitle = _outputDeviceLabel;
     await _loadPlaybackState();
@@ -526,13 +527,10 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       builder: (_) => _DesktopWasapiDialog(
         title: dialogTitle,
         devices: _wasapiDevices,
-        selectedName: _selectedWasapiDevice,
+        selectedName: audioOutput.value,
         onSelect: (name) async {
           try {
-            await winAudioSetDevice(name: name);
-            await setSetting(key: 'win_audio_device', value: name ?? '');
-            if (!mounted) return;
-            setState(() => _selectedWasapiDevice = name);
+            await setAudioOutput(name);
             _snack(
               '${tr('Saída de áudio')}: ${name ?? tr('Padrão do sistema')}',
             );
@@ -2753,7 +2751,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
             minimalIcon: PolyIconKind.speaker,
             iconColor: ink2,
             title: _outputDeviceLabel,
-            subtitle: _selectedWasapiDevice ?? tr('Padrão do sistema'),
+            subtitle: audioOutput.value ?? tr('Padrão do sistema'),
             trailing: PolySettingsButton(
               label: tr('Escolher'),
               onPressed: _openWasapiDialog,

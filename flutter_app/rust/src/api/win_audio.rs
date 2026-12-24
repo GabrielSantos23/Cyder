@@ -51,6 +51,17 @@ pub fn win_audio_list_devices() -> Vec<String> {
     crate::win_audio_imp::list_devices()
 }
 
+/// The id Windows gives to an output of `win_audio_list_devices`, while it is connected.
+pub fn win_audio_device_id(name: String) -> Option<String> {
+    #[cfg(windows)]
+    return polyhrome_audio::RodioAudioEngine::output_device_id(&name);
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        None
+    }
+}
+
 pub fn win_audio_set_device(name: Option<String>) -> anyhow::Result<()> {
     crate::win_audio_imp::set_device(name)
 }

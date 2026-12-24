@@ -64,6 +64,10 @@ Future<WinDeckState> winAudioPoll({required int deck}) =>
 Future<List<String>> winAudioListDevices() =>
     RustLib.instance.api.crateApiWinAudioWinAudioListDevices();
 
+/// The id Windows gives to an output of `win_audio_list_devices`, while it is connected.
+Future<String?> winAudioDeviceId({required String name}) =>
+    RustLib.instance.api.crateApiWinAudioWinAudioDeviceId(name: name);
+
 Future<void> winAudioSetDevice({String? name}) =>
     RustLib.instance.api.crateApiWinAudioWinAudioSetDevice(name: name);
 

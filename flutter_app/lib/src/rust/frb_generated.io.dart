@@ -31,6 +31,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<SpotifyPlayback> dco_decode_StreamSink_spotify_playback_Sse(
+    dynamic raw,
+  );
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -106,6 +111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, int)> dco_decode_list_record_string_u_32(dynamic raw);
 
   @protected
+  List<SpotifyDevice> dco_decode_list_spotify_device(dynamic raw);
+
+  @protected
   List<SpotifyItem> dco_decode_list_spotify_item(dynamic raw);
 
   @protected
@@ -157,7 +165,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpotifyCollection dco_decode_spotify_collection(dynamic raw);
 
   @protected
+  SpotifyDevice dco_decode_spotify_device(dynamic raw);
+
+  @protected
   SpotifyItem dco_decode_spotify_item(dynamic raw);
+
+  @protected
+  SpotifyPlayback dco_decode_spotify_playback(dynamic raw);
 
   @protected
   SpotifySearch dco_decode_spotify_search(dynamic raw);
@@ -191,6 +205,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<SpotifyPlayback> sse_decode_StreamSink_spotify_playback_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -276,6 +295,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SpotifyDevice> sse_decode_list_spotify_device(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SpotifyItem> sse_decode_list_spotify_item(SseDeserializer deserializer);
 
   @protected
@@ -335,7 +359,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpotifyCollection sse_decode_spotify_collection(SseDeserializer deserializer);
 
   @protected
+  SpotifyDevice sse_decode_spotify_device(SseDeserializer deserializer);
+
+  @protected
   SpotifyItem sse_decode_spotify_item(SseDeserializer deserializer);
+
+  @protected
+  SpotifyPlayback sse_decode_spotify_playback(SseDeserializer deserializer);
 
   @protected
   SpotifySearch sse_decode_spotify_search(SseDeserializer deserializer);
@@ -370,6 +400,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_spotify_playback_Sse(
+    RustStreamSink<SpotifyPlayback> self,
     SseSerializer serializer,
   );
 
@@ -485,6 +521,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_spotify_device(
+    List<SpotifyDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_spotify_item(
     List<SpotifyItem> self,
     SseSerializer serializer,
@@ -563,7 +605,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_spotify_device(SpotifyDevice self, SseSerializer serializer);
+
+  @protected
   void sse_encode_spotify_item(SpotifyItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_spotify_playback(
+    SpotifyPlayback self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_spotify_search(SpotifySearch self, SseSerializer serializer);

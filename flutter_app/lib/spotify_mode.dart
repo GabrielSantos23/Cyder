@@ -1,7 +1,7 @@
 // Spotify mode: while Soloist is on and a Spotify account is signed in, every
 // search, artist, album, playlist and radio comes from Spotify (through librespot)
 // and every track plays from there. Otherwise the app keeps its usual sources.
-import 'dart:async' show unawaited;
+import 'dart:async' show StreamSubscription, Timer, unawaited;
 
 import 'package:flutter/foundation.dart';
 
@@ -49,9 +49,35 @@ Future<void> loadSpotifyLibrary() async {
   }
 }
 
+/// What the account plays and on which devices; null while unknown.
+final ValueNotifier<SpotifyPlayback?> spotifyPlayback = ValueNotifier<SpotifyPlayback?>(null);
+StreamSubscription<SpotifyPlayback>? _watch;
+Timer? _rewatch;
+
+void _watchPlayback() {
+  _rewatch?.cancel();
+  unawaited(_watch?.cancel());
+  _watch = null;
+  spotifyPlayback.value = null;
+  if (spotifyUser.value == null) return;
+  _watch = spotifyWatch().listen(
+    (p) => spotifyPlayback.value = p,
+    onDone: () {
+      spotifyPlayback.value = null;
+      _rewatch = Timer(const Duration(seconds: 30), _watchPlayback);
+    },
+  );
+}
+
+/// The device that plays the account's music now, unless it is this one ([here]).
+SpotifyDevice? listeningElsewhere(SpotifyPlayback? p, {required bool here}) =>
+    here || p == null || !p.playing ? null : p.devices.where((d) => d.active).firstOrNull;
+
 Future<void> initSpotifyMode(String supportDir) async {
   spotifyUser.value = await spotifyInit(dir: '$supportDir/spotify');
   spotifyUser.addListener(_update);
+  spotifyUser.addListener(_watchPlayback);
+  _watchPlayback();
   SoloistService.instance.addListener(_update);
   _update();
 }
