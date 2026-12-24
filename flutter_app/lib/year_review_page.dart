@@ -1,4 +1,4 @@
-// Waveform — «Retrospectiva de 2026» (Pure 1-to-1 BLACK HOLE Coll. 01: pitch-black void,
+// Cyder — «Retrospectiva de 2026» (Pure 1-to-1 BLACK HOLE Coll. 01: pitch-black void,
 // centered horizontal stadium-pill portals with liquid metaball bridge, vertical hairlines,
 // and all stats living directly inside the portals themselves).
 import 'dart:async';
@@ -334,7 +334,7 @@ class _YearReviewPageState extends State<YearReviewPage>
           dir = await getTemporaryDirectory();
         }
         final sep = Platform.pathSeparator;
-        final out = File('${dir.path}${sep}waveform-2026.png');
+        final out = File('${dir.path}${sep}cyder-2026.png');
         await out.writeAsBytes(bytes, flush: true);
         if (!mounted) return;
         messenger?.showSnackBar(
@@ -342,12 +342,12 @@ class _YearReviewPageState extends State<YearReviewPage>
         );
       } else {
         final tmp = await getTemporaryDirectory();
-        final file = File('${tmp.path}${Platform.pathSeparator}waveform-2026.png');
+        final file = File('${tmp.path}${Platform.pathSeparator}cyder-2026.png');
         await file.writeAsBytes(bytes, flush: true);
         await SharePlus.instance.share(
           ShareParams(
             files: [XFile(file.path, mimeType: 'image/png')],
-            text: tr('Minha retrospectiva de 2026 no Waveform'),
+            text: tr('Minha retrospectiva de 2026 no Cyder'),
           ),
         );
       }

@@ -76,7 +76,7 @@ class RoomChatMessage {
       handle: j['handle'] is String && (j['handle'] as String).isNotEmpty
           ? j['handle'] as String
           : (rawUser ?? (uid > 0 ? 'id:$uid' : '')),
-      name: j['name'] is String && (j['name'] as String).isNotEmpty ? j['name'] as String : (rawUser ?? 'Waveform'),
+      name: j['name'] is String && (j['name'] as String).isNotEmpty ? j['name'] as String : (rawUser ?? 'Cyder'),
       avatarUrl: _normAvatar(j['avatar_url']),
       text: j['text'] is String ? j['text'] as String : '',
       createdAt: DateTime.fromMillisecondsSinceEpoch(ms),

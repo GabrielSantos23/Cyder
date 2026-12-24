@@ -78,7 +78,7 @@ class _TechSnapshot {
   final String logs;
 }
 
-/// Opens the responsive Waveform Feedback & Support bottom sheet.
+/// Opens the responsive Cyder Feedback & Support bottom sheet.
 ///
 /// [initialKind]: `'bug'`, `'idea'`, or `'my'` (tickets view when signed in).
 /// [initialTicketId]: when set (and signed in), opens directly on «Meus chamados»
@@ -891,8 +891,8 @@ class _FeedbackSheetState extends State<_FeedbackSheet> {
           const SizedBox(height: 6),
           Text(
             _fbTr(
-              'A equipe do Waveform receberá sua mensagem. Quando o status mudar ou chegar uma resposta, você verá uma notificação.',
-              'The Waveform team has received your message. You will get a notification when the status changes or a reply arrives.',
+              'A equipe do Cyder receberá sua mensagem. Quando o status mudar ou chegar uma resposta, você verá uma notificação.',
+              'The Cyder team has received your message. You will get a notification when the status changes or a reply arrives.',
             ),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12.6, color: inkSoft, height: 1.42),
@@ -1010,8 +1010,8 @@ class _FeedbackSheetState extends State<_FeedbackSheet> {
             decoration: InputDecoration(
               hintText: isIdea
                   ? _fbTr(
-                      'Conte qual função ou melhoria você gostaria de ver no Waveform…',
-                      'Describe the feature or improvement you would love to see in Waveform…',
+                      'Conte qual função ou melhoria você gostaria de ver no Cyder…',
+                      'Describe the feature or improvement you would love to see in Cyder…',
                     )
                   : _fbTr(
                       'Descreva o que deu errado, em qual tela e como reproduzir…',
@@ -2221,7 +2221,7 @@ class _ThreadBubble extends StatelessWidget {
               Expanded(
                 child: Text(
                   msg.isAdmin
-                      ? _fbTr('Equipe Waveform', 'Waveform Team')
+                      ? _fbTr('Equipe Cyder', 'Cyder Team')
                       : _fbTr('Você', 'You'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

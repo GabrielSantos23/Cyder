@@ -1,6 +1,6 @@
 #include <flutter/runtime_effect.glsl>
 
-// Waveform — Lava Graphite Special Theme GPU Fragment Shader
+// Cyder — Lava Graphite Special Theme GPU Fragment Shader
 // Renders a continuous, velvety grainy thermal lava-lamp wave ribbon
 // (fiery burnt-amber -> incandescent cream core -> cool ice-teal/sapphire ->
 // deep pitch-obsidian darkness below) with subtle fine film grain.

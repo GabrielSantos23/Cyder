@@ -443,7 +443,7 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    tr('Conta Waveform'),
+                    tr('Conta Cyder'),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 22,
@@ -849,7 +849,7 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
                                   Icons.cloud_outlined,
                                   ink2,
                                 ),
-                                title: tr('Nuvem Waveform'),
+                                title: tr('Nuvem Cyder'),
                                 subtitle:
                                     '$_favCount ${plural(_favCount, 'faixa', 'faixas', 'track', 'tracks')} · $_playlistCount ${plural(_playlistCount, 'playlist', 'playlists', 'playlist', 'playlists')} · $syncText',
                                 trailing: _accButton(

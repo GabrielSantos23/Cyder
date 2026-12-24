@@ -63,8 +63,8 @@ constexpr int kMinWindowHeightLogical = 600;
 constexpr size_t kMaxTrayTooltipChars = 127;
 constexpr DWORD kMaxDeepLinkCopyDataBytes = 4096;
 constexpr size_t kMaxDeepLinkChars = 2048;
-constexpr const wchar_t kPolyHiddenToTrayProp[] = L"WaveformHiddenToTray";
-constexpr const wchar_t kPolyWasMinimizedProp[] = L"WaveformWasMinimized";
+constexpr const wchar_t kPolyHiddenToTrayProp[] = L"CyderHiddenToTray";
+constexpr const wchar_t kPolyWasMinimizedProp[] = L"CyderWasMinimized";
 
 bool IsDeepLinkArg(const std::string& arg) {
   if (arg.empty() || arg.size() > kMaxDeepLinkChars) {
@@ -116,13 +116,13 @@ bool IsEphemeralPolyPath(const std::wstring& path) {
   if (lower.find(L"\\ota_update\\") != std::wstring::npos) {
     return true;
   }
-  if (lower.find(L"\\waveform\\runtime\\v-") != std::wstring::npos) {
+  if (lower.find(L"\\cyder\\runtime\\v-") != std::wstring::npos) {
     return true;
   }
   if (lower.find(L"\\appdata\\local\\temp\\") != std::wstring::npos) {
     return true;
   }
-  constexpr const wchar_t kRuntimeExeSuffix[] = L"\\runtime\\waveform.exe";
+  constexpr const wchar_t kRuntimeExeSuffix[] = L"\\runtime\\cyder.exe";
   constexpr size_t kSuffixLen =
       (sizeof(kRuntimeExeSuffix) / sizeof(wchar_t)) - 1;
   if (lower.size() >= kSuffixLen &&
@@ -139,11 +139,11 @@ bool IsStalePolyShortcutTarget(const std::wstring& target) {
       lower.compare(lower.size() - 4, 4, L".exe") != 0) {
     return false;
   }
-  if (lower.find(L"\\waveform\\runtime\\v-") != std::wstring::npos &&
-      lower.find(L"\\waveform.exe") != std::wstring::npos) {
+  if (lower.find(L"\\cyder\\runtime\\v-") != std::wstring::npos &&
+      lower.find(L"\\cyder.exe") != std::wstring::npos) {
     return true;
   }
-  if (lower.find(L"\\ota_update\\waveform-update-") != std::wstring::npos) {
+  if (lower.find(L"\\ota_update\\cyder-update-") != std::wstring::npos) {
     return true;
   }
   return false;
@@ -242,14 +242,14 @@ std::wstring ResolveStableLauncherExePath(
   const std::wstring local_app_data = GetKnownFolderPathW(FOLDERID_LocalAppData);
   if (!local_app_data.empty()) {
     const std::wstring marker_path =
-        local_app_data + L"\\Waveform\\launcher.path";
+        local_app_data + L"\\Cyder\\launcher.path";
     const std::wstring persisted = ReadSmallUtf8FileAsWide(marker_path);
     if (!persisted.empty() && !IsEphemeralPolyPath(persisted) &&
         FileExistsW(persisted)) {
       return persisted;
     }
     const std::wstring canonical =
-        local_app_data + L"\\Waveform\\Waveform.exe";
+        local_app_data + L"\\Cyder\\Cyder.exe";
     if (FileExistsW(canonical)) {
       return canonical;
     }
@@ -806,7 +806,7 @@ void FlutterWindow::HandleMethodCall(
       const std::wstring w_title = Utf16FromUtf8(title);
       const std::wstring w_artist = Utf16FromUtf8(artist);
       if (!w_artist.empty()) {
-        // "Waveform — artist - title"
+        // "Cyder — artist - title"
         display = std::wstring(kPolyWindowTitle) + L" \u2014 " + w_artist +
                   L" - " + w_title;
       } else {
@@ -1081,9 +1081,9 @@ void FlutterWindow::ShowTrayMenu(HWND hwnd) {
   if (menu == nullptr) {
     return;
   }
-  // "Abrir Waveform"
+  // "Abrir Cyder"
   ::AppendMenuW(menu, MF_STRING, kTrayCmdShow,
-                L"Abrir Waveform");
+                L"Abrir Cyder");
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   // "Reproduzir / Pausar"
   ::AppendMenuW(

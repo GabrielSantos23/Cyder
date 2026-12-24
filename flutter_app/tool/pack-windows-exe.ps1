@@ -1,6 +1,6 @@
 ﻿# Packs P:\flutter_app\build\windows\x64\runner\Release + VC++ 2022 CRT redist DLLs
 # into one self-contained standalone GUI executable:
-#   P:\flutter_app\dist\Waveform.exe
+#   P:\flutter_app\dist\cyder.exe
 #
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File P:\flutter_app\tool\pack-windows-exe.ps1
 $ErrorActionPreference = 'Stop'
@@ -16,10 +16,10 @@ $crateDir = 'P:\flutter_app\windows\single_exe'
 $stubTargetDir = 'P:\flutter_app\build\windows\single_exe_target'
 $packerTargetDir = 'P:\flutter_app\build\windows\single_exe_packer_target'
 $releaseDir = 'P:\flutter_app\build\windows\x64\runner\Release'
-$outExe = 'P:\flutter_app\dist\Waveform.exe'
+$outExe = 'P:\flutter_app\dist\cyder.exe'
 
 foreach ($req in @(
-    (Join-Path $releaseDir 'waveform.exe'),
+    (Join-Path $releaseDir 'cyder.exe'),
     (Join-Path $releaseDir 'poly_core.dll'),
     (Join-Path $releaseDir 'flutter_windows.dll'),
     (Join-Path $releaseDir 'data\flutter_assets\FontManifest.json')
@@ -36,7 +36,7 @@ $vcRedistDir = if ($vcRedist) { $vcRedist.DirectoryName } else { '' }
 
 Push-Location $crateDir
 try {
-    # Build poly_stub with static CRT so Waveform.exe runs even without VC++ Redist installed,
+    # Build poly_stub with static CRT so cyder.exe runs even without VC++ Redist installed,
     # and strip local build paths from embedded panic/metadata strings.
     $prevRustFlags = $env:RUSTFLAGS
     $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=P:\=/src --remap-path-prefix=$env:USERPROFILE=/u"

@@ -51,6 +51,7 @@ import 'desktop_motion.dart';
 import 'desktop_theme_tokens.dart';
 import '../spotify_mode.dart';
 import 'soloist.dart';
+import 'updater.dart';
 import 'win_platform_service.dart';
 
 bool get _inWidgetTest =>
@@ -140,7 +141,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
   int _cacheLimitMb = 2048;
   int _listenCount = 0;
   int _searchCount = 0;
-  String _versionLabel = 'Waveform Desktop';
+  String _versionLabel = 'Cyder Desktop';
 
   String get _outputDeviceLabel => tr('Dispositivo de saída (WASAPI)');
 
@@ -370,9 +371,18 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       final info = await PackageInfo.fromPlatform();
       if (!mounted) return;
       setState(() {
-        _versionLabel = 'Waveform ${info.version} (${info.buildNumber})';
+        _versionLabel = 'Cyder ${info.version} (${info.buildNumber})';
       });
     } catch (_) {}
+  }
+
+  Future<void> _checkForUpdate() async {
+    _snack(tr('Verificando atualizações…'));
+    _snack(switch (await checkForUpdate()) {
+      UpdateResult.upToDate => tr('O Cyder está atualizado'),
+      UpdateResult.installed => tr('Atualização instalada. Reabra o Cyder para usar.'),
+      UpdateResult.failed => tr('Não foi possível verificar atualizações'),
+    });
   }
 
   void _snack(String msg) {
@@ -2954,7 +2964,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
         SoloistState.noKey => tr('Adicione a chave de API para continuar'),
         SoloistState.starting => tr('Iniciando...'),
         SoloistState.pairing => tr(
-            'Abra o Spotify na mesma rede, toque em Dispositivos e escolha Waveform',
+            'Abra o Spotify na mesma rede, toque em Dispositivos e escolha Cyder',
           ),
         SoloistState.ready when s.detail != null =>
           '${tr('A última faixa do Spotify tocou por outra fonte')}'
@@ -3217,7 +3227,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
               title: tr('Faixas baixadas'),
               subtitle: _loadingStorage
                   ? tr('Calculando...')
-                  : '${_formatCacheStat(_downloadsCount, _downloadsMb)} · Music/Waveform',
+                  : '${_formatCacheStat(_downloadsCount, _downloadsMb)} · Music/Cyder',
               trailing: Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -3334,6 +3344,10 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
               iconColor: ink2,
               title: _versionLabel,
               subtitle: tr('Cliente de desktop para Windows'),
+              trailing: PolySettingsButton(
+                label: tr('Verificar atualizações'),
+                onPressed: _checkForUpdate,
+              ),
             ),
           ],
         ),

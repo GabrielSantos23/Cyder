@@ -245,7 +245,7 @@ class WinPlatformService {
     } catch (_) {}
     await DesktopLocalHotkeys.instance.ensureLoaded();
 
-    await _invoke<void>('initTray', {'tooltip': 'Waveform'});
+    await _invoke<void>('initTray', {'tooltip': 'Cyder'});
     await _invoke<void>('setCloseToTray', {'enabled': closeToTray.value});
     await _syncHotkeysToNative();
     final stateNow = await _invoke<Map<Object?, Object?>>('getWindowState');

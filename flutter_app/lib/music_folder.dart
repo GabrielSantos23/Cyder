@@ -205,7 +205,7 @@ Future<File?> _resolveContainedMusicFile(Directory dir, String fileName) async {
 Future<Directory?> _resolveDesktopMusicDir() async {
   final profile = Platform.environment['USERPROFILE'];
     if (profile != null && profile.trim().isNotEmpty) {
-      final dir = Directory('$profile\\Music\\Waveform');
+      final dir = Directory('$profile\\Music\\Cyder');
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
@@ -214,7 +214,7 @@ Future<Directory?> _resolveDesktopMusicDir() async {
   try {
     final docs = await getApplicationDocumentsDirectory();
     final sep = Platform.pathSeparator;
-    final dir = Directory('${docs.path}${sep}Waveform');
+    final dir = Directory('${docs.path}${sep}Cyder');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
@@ -227,7 +227,7 @@ Future<Directory?> _resolveDesktopMusicDir() async {
 Future<String> getMusicFolderDisplayPath() async {
   final dir = await _resolveDesktopMusicDir();
   if (dir != null) return dir.path;
-  return r'Music\Waveform';
+  return r'Music\Cyder';
 }
 
 Future<File?> _offlineFileFor(Track track) async {
@@ -328,7 +328,7 @@ Future<String> _detectFileExt(File file) async {
   }
 }
 
-/// Mirrors a downloaded offline track into the user-visible `Music/Waveform` folder.
+/// Mirrors a downloaded offline track into the user-visible `Music/Cyder` folder.
 Future<bool> mirrorTrackToMusicFolder(
   Track track, {
   bool skipIfExists = false,
@@ -358,7 +358,7 @@ Future<bool> mirrorTrackToMusicFolder(
   }
 }
 
-/// Removes the mirrored file for [track] from `Music/Waveform` (best effort).
+/// Removes the mirrored file for [track] from `Music/Cyder` (best effort).
 Future<void> removeTrackFromMusicFolder(Track track) async {
   if (track.source == 'local') return;
   const exts = ['m4a', 'mp3', 'ogg', 'webm', 'flac', 'wav'];
@@ -379,7 +379,7 @@ Future<void> removeTrackFromMusicFolder(Track track) async {
   }
 }
 
-/// Clears all mirrored files inside `Music/Waveform` when user clears all downloads.
+/// Clears all mirrored files inside `Music/Cyder` when user clears all downloads.
 Future<void> clearMusicFolder() async {
   final dir = await _resolveDesktopMusicDir();
   if (dir == null) return;
@@ -396,7 +396,7 @@ Future<void> clearMusicFolder() async {
   } catch (_) {}
 }
 
-/// Ensures every downloaded track in [tracks] has a readable copy in `Music/Waveform`.
+/// Ensures every downloaded track in [tracks] has a readable copy in `Music/Cyder`.
 Future<int> syncTracksToMusicFolder(
   List<Track> tracks, {
   bool skipIfExists = true,
@@ -409,7 +409,7 @@ Future<int> syncTracksToMusicFolder(
   return synced;
 }
 
-/// Syncs missing downloads to `Music/Waveform` and opens the folder in the OS file manager
+/// Syncs missing downloads to `Music/Cyder` and opens the folder in the OS file manager
 /// (Windows Explorer / Linux xdg-open / Android Files). Returns the opened path on success.
 Future<String?> openMusicFolder(List<Track> tracks) async {
   await syncTracksToMusicFolder(tracks, skipIfExists: true);
@@ -594,7 +594,7 @@ Future<void> clearOfflineIndex() => _serializedOfflineIndex(() async {
       } catch (_) {}
     });
 
-/// Parses `Artist - Title.ext` from a mirrored file in `Music/Waveform`.
+/// Parses `Artist - Title.ext` from a mirrored file in `Music/Cyder`.
 ({String artist, String title})? parseMirroredTrackFilename(String fileName) {
   final dot = fileName.lastIndexOf('.');
   final base = (dot > 0 ? fileName.substring(0, dot) : fileName).trim();

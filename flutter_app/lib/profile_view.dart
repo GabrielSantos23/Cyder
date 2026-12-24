@@ -2151,7 +2151,7 @@ class _ProfileViewState extends State<ProfileView> {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              tr('No Waveform desde {date}').replaceAll('{date}', dateStr),
+              tr('No Cyder desde {date}').replaceAll('{date}', dateStr),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
             ),

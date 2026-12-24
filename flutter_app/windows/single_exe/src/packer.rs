@@ -152,7 +152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let final_size = stub_bytes.len() + compressed.len() + 56;
     println!(
-        "Packed {} files ({} VC++ CRT DLLs) -> {} | raw {:.2} MB -> compressed {:.2} MB | Waveform.exe {:.2} MB",
+        "Packed {} files ({} VC++ CRT DLLs) -> {} | raw {:.2} MB -> compressed {:.2} MB | Cyder.exe {:.2} MB",
         entries.len(),
         vc_added,
         out_exe.display(),

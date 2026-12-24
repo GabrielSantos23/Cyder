@@ -21,7 +21,7 @@ const int kWinModShift = 0x0004;
 const int kWinModWin = 0x0008;
 const int kWinModMask = kWinModAlt | kWinModControl | kWinModShift | kWinModWin;
 
-/// Customizable system-wide global hotkeys (work outside the Waveform window).
+/// Customizable system-wide global hotkeys (work outside the Cyder window).
 enum GlobalHotkeyAction {
   playPause('playPause', 'Reproduzir / pausar'),
   nextTrack('nextTrack', 'Próxima faixa'),
@@ -44,7 +44,7 @@ enum GlobalHotkeyAction {
   }
 }
 
-/// Customizable in-app desktop hotkeys (work while the Waveform window is active).
+/// Customizable in-app desktop hotkeys (work while the Cyder window is active).
 enum LocalHotkeyAction {
   playPause('playPause', 'Reprodução / pausa'),
   prevTrack('prevTrack', 'Faixa anterior'),

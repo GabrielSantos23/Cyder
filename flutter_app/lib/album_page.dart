@@ -431,7 +431,7 @@ Future<AlbumData?> _fetchAlbumClientFirst(
     if (found != null) return spotifyAlbumData(found, seed: seed);
   }
 
-  // Priority 0: Curated custom albums API on Waveform server (fast 2.2s
+  // Priority 0: Curated custom albums API on Cyder server (fast 2.2s
   // timeout; silently skipped if home server is offline/unreachable).
   final customAlb = await resolveCustomAlbumForSeed(seed);
   if (customAlb != null && customAlb.tracks.isNotEmpty) {
@@ -450,7 +450,7 @@ Future<AlbumData?> _fetchAlbumClientFirst(
     localError = e;
   }
 
-  // Fallback to the Waveform server ONLY when local discovery missed/failed
+  // Fallback to the Cyder server ONLY when local discovery missed/failed
   // and the user has an active session.
   if (Api.instance.signedIn) {
     try {

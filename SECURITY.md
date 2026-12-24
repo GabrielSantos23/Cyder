@@ -1,8 +1,8 @@
-# Security & Privacy Policy — Waveform
+# Security & Privacy Policy — Cyder
 
 ## Transparency
 
-Waveform publishes its complete **client source code** (`flutter_app/` and `crates/`) so users and security researchers can independently verify the application's behavior on Windows.
+Cyder publishes its complete **client source code** (`flutter_app/` and `crates/`) so users and security researchers can independently verify the application's behavior on Windows.
 
 ### Network Destinations
 
@@ -33,7 +33,7 @@ Official binaries distributed through `music.polyhrome.online` and GitHub Releas
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in Waveform (client or backend), please do **not** open a public issue containing exploit details.
+If you discover a security vulnerability in Cyder (client or backend), please do **not** open a public issue containing exploit details.
 
 Instead, report it through:
 
@@ -44,7 +44,7 @@ Security reports are reviewed promptly. Contributors who wish to be acknowledged
 
 ## License
 
-Waveform is licensed under the **MIT License**.
+Cyder is licensed under the **MIT License**.
 
 You are free to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the software, subject to the conditions of the MIT License.
 

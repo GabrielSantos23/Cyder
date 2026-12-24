@@ -544,7 +544,7 @@ void main() {
     PathProviderPlatform.instance = _FakePathProviderPlatform(tempDirPath);
 
     PackageInfo.setMockInitialValues(
-      appName: 'Waveform',
+      appName: 'Cyder',
       packageName: 'com.polyhrom.waveform',
       version: '1.4.60',
       buildNumber: '86',
