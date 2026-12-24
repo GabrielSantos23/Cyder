@@ -26,7 +26,6 @@ void main() {
       asked.add(source);
       return [_track('1', 'x')];
     };
-    debugIsSignedInOverride = () => false;
     Future<void> searchAll() async {
       for (final source in ['all', 'youtube', 'custom']) {
         await searchWithSelectedSource(query: 'q', source: source);

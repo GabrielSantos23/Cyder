@@ -354,7 +354,7 @@ class _DesktopCropDialogState extends State<_DesktopCropDialog> {
         outH = math.max(1, (maxW / targetAr).round());
       }
 
-      // Server caps avatars at 512 KB and banners/covers at 2 MB.
+      // Keeps avatars under 512 KB and banners/covers under 2 MB.
       final maxBytes = (widget.circle || (maxW <= 512 && maxH <= 512))
           ? 490 * 1024
           : 1900 * 1024;

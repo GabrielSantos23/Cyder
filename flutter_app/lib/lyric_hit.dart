@@ -15,7 +15,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-import 'api.dart';
 import 'client_catalog_utils.dart'
     show CatalogSpeedHint, detectSpeedInText, extractExplicitSpeedMultiplier;
 import 'client_lyrics_resolver.dart'
@@ -25,7 +24,6 @@ import 'client_lyrics_resolver.dart'
         peekClientLyricsPoolCount,
         resolveLyricsLocally;
 import 'i18n.dart';
-import 'smart_wave.dart' show trackFromServerJson;
 import 'spotify_mode.dart' show spotifyActive;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart' show LyricLine, SongLyrics, getSetting, lyrics, setSetting;
@@ -1010,40 +1008,6 @@ void seedLyricsMemoryCache(
   lyricsRevision.value++;
 }
 
-Future<(LyricsData, String?)?> _fetchServerLyrics(
-  Track t, {
-  required bool refresh,
-  required int alt,
-}) async {
-  final path = Uri(
-    path: '/api/music/lyrics',
-    queryParameters: {
-      'title': t.title,
-      'artist': t.artist,
-      'source': t.source,
-      'id': t.id,
-      if (t.durationSec > 0) 'duration': '${t.durationSec.round()}',
-      if (t.durationSec > 0) 'dur': '${t.durationSec.round()}',
-      if (refresh) 'refresh': '1',
-      if (alt > 0) 'alt': '$alt',
-    },
-  ).toString();
-
-  final r = await Api.instance.get(
-    path,
-    noCache: refresh,
-    timeout: const Duration(seconds: 6),
-  );
-  final raw = r['lyrics'];
-  if (raw is! Map<String, dynamic>) return null;
-  final parsed = LyricsData.fromJson(raw);
-  if (parsed.isEmpty) return null;
-  final aligned = alignLyrics(parsed, t);
-  if (aligned.isEmpty) return null;
-  final label = formatLyricsProvider(aligned.provider) ?? 'LRCLIB';
-  return (aligned, label);
-}
-
 Future<(LyricsData, String?)?> _fetchLocalFfiLyrics(Track t) async {
   // It asks LRCLIB.
   if (lyricSourceRank('lrclib', LyricKind.line) == null) return null;
@@ -1124,29 +1088,12 @@ Future<(LyricsData, String?)?> _resolveLyricsWaterfall(
     }
   }
 
-  // 4. Server fallback (`/api/music/lyrics`) ONLY when local missed or only found plain text
-  //    AND the user has an active server session (skipped when a warm local pool already served `alt`).
-  if (Api.instance.signedIn && !(alt > 0 && isClientLyricsPoolWarm(t))) {
-    try {
-      final serverHit = await _fetchServerLyrics(t, refresh: refresh, alt: alt);
-      if (serverHit != null) {
-        final data = serverHit.$1;
-        if (alt > 0 ||
-            data.instrumental ||
-            data.synced.isNotEmpty ||
-            plainFallback == null) {
-          return serverHit;
-        }
-      }
-    } catch (_) {}
-  }
-
   return plainFallback;
 }
 
 /// Fetches lyrics for [t] with shared LRU caching, in-flight Future deduplication,
 /// local `.lrc` sidecar support, Variant A Client-First multi-provider lookup on
-/// native platforms, and automatic `/api/music/lyrics` server fallback.
+/// native platforms.
 Future<(LyricsData, String?)?> fetchLyricsWithFallback(
   Track t, {
   bool refresh = false,
@@ -1317,20 +1264,6 @@ Future<(Track, String)?> _find(String q) async {
         } catch (_) {}
       }
     } catch (_) {}
-
-  // Fallback to server (or primary on Web where direct upstream fetch is blocked by CORS).
-  if (Api.instance.signedIn) {
-    try {
-      final r = await Api.instance
-          .get('/api/music/lyric-hit?q=${Uri.encodeQueryComponent(q)}');
-      final hit = r['hit'];
-      if (hit is Map<String, dynamic> && hit['track'] is Map<String, dynamic>) {
-        final line = (hit['line'] as String? ?? '').trim();
-        final t = await trackFromServerJson(hit['track'] as Map<String, dynamic>);
-        if (t != null && line.isNotEmpty) return (t, line);
-      }
-    } catch (_) {}
-  }
 
   return null;
 }

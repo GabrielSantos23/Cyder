@@ -15,8 +15,6 @@ import 'player_extras.dart' show favoritesVersion;
 import 'smart_wave.dart' show setTracksLiked;
 import 'src/rust/api/core.dart';
 import 'theme.dart' show isFlowSurfacePreset;
-import 'together.dart' show Together;
-import 'wave_feedback.dart' show WaveFeedback;
 
 /// Attached to each selectable track row via [MetaData] so touch drag-to-select
 /// can hit-test tracks cleanly across slivers, groups, and auto-scroll frames.
@@ -357,7 +355,6 @@ class SelectionBar extends StatelessWidget {
                 fixedSize: Size.square(btnSize),
                 iconSize: icSize,
               );
-              final inRoom = Together.instance.active;
               final isFlow = isFlowSurfacePreset();
               final isDark = Theme.of(context).brightness == Brightness.dark;
               final flowInk = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF101012);
@@ -414,22 +411,17 @@ class SelectionBar extends StatelessWidget {
                   const SizedBox(width: 2),
                   IconButton(
                     style: flowBtnStyle,
-                    tooltip: inRoom ? tr('Depois da próxima na sala') : tr('Tocar em seguida'),
+                    tooltip: tr('Tocar em seguida'),
                     icon: const Icon(Icons.queue_play_next_rounded),
                     onPressed: () async {
                       final m = ScaffoldMessenger.maybeOf(context);
                       final ts = selection.picked;
                       if (ts.isEmpty) return;
-                      final allLocalInRoom = inRoom && ts.every((t) => t.source == 'local');
                       try {
-                        if (inRoom) {
-                          await audio.addToQueue(ts, afterNextInRoom: true);
-                        } else {
-                          await audio.playNext(ts);
-                        }
+                        await audio.playNext(ts);
                         selection.clear();
-                        if (!allLocalInRoom && context.mounted) {
-                          final msg = inRoom ? tr('Depois da próxima na sala: {n}') : tr('Tocam em seguida: {n}');
+                        if (context.mounted) {
+                          final msg = tr('Tocam em seguida: {n}');
                           m?.showSnackBar(SnackBar(content: Text(msg.replaceAll('{n}', tracksWord(ts.length)))));
                         }
                       } catch (_) {
@@ -447,11 +439,10 @@ class SelectionBar extends StatelessWidget {
                       final m = ScaffoldMessenger.maybeOf(context);
                       final ts = selection.picked;
                       if (ts.isEmpty) return;
-                      final allLocalInRoom = inRoom && ts.every((t) => t.source == 'local');
                       try {
                         await audio.addToQueue(ts);
                         selection.clear();
-                        if (!allLocalInRoom && context.mounted) {
+                        if (context.mounted) {
                           m?.showSnackBar(SnackBar(content: Text(tr('Na fila: {n}').replaceAll('{n}', tracksWord(ts.length)))));
                         }
                       } catch (_) {
@@ -478,9 +469,6 @@ class SelectionBar extends StatelessWidget {
                     icon: const Icon(Icons.favorite_rounded),
                     onPressed: () => _run(context, (ts) async {
                       await setTracksLiked(ts, true);
-                      for (final t in ts) {
-                        WaveFeedback.note(t.source, t.id, t.title, t.artist, 'like', inWave: false);
-                      }
                       favoritesVersion.value++;
                     }, tr('Nas curtidas: {n}')),
                   ),
@@ -492,9 +480,6 @@ class SelectionBar extends StatelessWidget {
                       context,
                       (ts) async {
                         await setTracksLiked(ts, false);
-                        for (final t in ts) {
-                          WaveFeedback.note(t.source, t.id, t.title, t.artist, 'unlike', inWave: false);
-                        }
                         favoritesVersion.value++;
                       },
                       tr('Curtida removida: {n}'),

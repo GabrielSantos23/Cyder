@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waveform/anim_settings.dart';
 import 'package:waveform/desktop/desktop_settings_view.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
+import 'package:waveform/poly_settings_controls.dart' show PolySettingsSwitch;
 import 'package:waveform/snow_overlay.dart';
 
 void main() {
@@ -194,17 +195,17 @@ void main() {
       expect(find.byKey(const Key('ny_snow_settings_card')), findsOneWidget);
       final switchFinder = find.byKey(const Key('ny_snow_switch'));
       expect(switchFinder, findsOneWidget);
-      expect(tester.widget<Switch>(switchFinder).value, isTrue);
+      expect(tester.widget<PolySettingsSwitch>(switchFinder).value, isTrue);
 
       await tester.tap(switchFinder);
       await tester.pumpAndSettle();
       expect(snowEnabled.value, isFalse);
-      expect(tester.widget<Switch>(switchFinder).value, isFalse);
+      expect(tester.widget<PolySettingsSwitch>(switchFinder).value, isFalse);
 
       await tester.tap(switchFinder);
       await tester.pumpAndSettle();
       expect(snowEnabled.value, isTrue);
-      expect(tester.widget<Switch>(switchFinder).value, isTrue);
+      expect(tester.widget<PolySettingsSwitch>(switchFinder).value, isTrue);
     });
   });
 }

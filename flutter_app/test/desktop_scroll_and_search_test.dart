@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:waveform/anim_settings.dart' show AnimationQuality, animQuality;
-import 'package:waveform/api.dart';
 import 'package:waveform/audio.dart';
 import 'package:waveform/desktop/desktop_motion.dart'
     show DesktopSmoothScrollWrapper;
@@ -239,9 +238,6 @@ class _RecordingDesktopAudioHandler extends BaseAudioHandler
   @override
   int? sleepAfterTracks;
 
-  @override
-  RoomLink? room;
-
   Track? mockCurrent;
 
   @override
@@ -363,7 +359,6 @@ void main() {
   tearDown(() async {
     DesktopSmoothScrollWrapper.debugAllowInTests = false;
     animQuality.value = prevAnimQuality;
-    Api.instance.account.value = null;
     desktopUiZoom.value = 1.0;
     await WinPlatformService.instance.resetForTest();
     debugDefaultTargetPlatformOverride = null;
@@ -737,7 +732,12 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 200));
 
-          final searchField = find.byType(TextField).first;
+          await tester.tap(find.byTooltip('Busca').first);
+          await tester.pump(const Duration(milliseconds: 400));
+          final searchField = find.descendant(
+            of: find.byKey(const ValueKey('top_search_visible')),
+            matching: find.byType(TextField),
+          );
           await tester.tap(searchField);
           await tester.pump();
           await tester.enterText(searchField, 'daft');
@@ -826,7 +826,12 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 200));
 
-          final searchField = find.byType(TextField).first;
+          await tester.tap(find.byTooltip('Busca').first);
+          await tester.pump(const Duration(milliseconds: 400));
+          final searchField = find.descendant(
+            of: find.byKey(const ValueKey('top_search_visible')),
+            matching: find.byType(TextField),
+          );
           await tester.tap(searchField);
           await tester.pump();
           // 1-char query immediately matches local track starting with "M".
@@ -888,7 +893,12 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 200));
 
-          final searchField = find.byType(TextField).first;
+          await tester.tap(find.byTooltip('Busca').first);
+          await tester.pump(const Duration(milliseconds: 400));
+          final searchField = find.descendant(
+            of: find.byKey(const ValueKey('top_search_visible')),
+            matching: find.byType(TextField),
+          );
           await tester.tap(searchField);
           await tester.pump();
 

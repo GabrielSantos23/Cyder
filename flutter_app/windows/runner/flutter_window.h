@@ -14,25 +14,18 @@
 #include "win32_window.h"
 #include "win_smtc.h"
 
-// Distinct WM_COPYDATA identifier so app_links (WM_USER + 2) leaves our
-// single-instance deep-link handoff untouched for FlutterWindow to handle.
-inline constexpr ULONG_PTR kPolyDeepLinkCopyDataId = 0x504F4C59;  // 'POLY'
 inline constexpr const wchar_t kPolyMainWindowProp[] = L"CyderMainWindow";
 inline constexpr const wchar_t kPolyWindowTitle[] = L"Waveform";
 inline constexpr const wchar_t kPolyAppUserModelId[] =
     L"Cyder";
 
 // A window that hosts the Waveform Flutter view and Windows OS integration
-// (tray icon, close-to-tray, global media hotkeys, DWM dark frame, deep links).
+// (tray icon, close-to-tray, global media hotkeys, DWM dark frame).
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
-
-  void SetInitialDeepLink(std::string link) {
-    pending_deep_link_ = std::move(link);
-  }
 
  protected:
   // Win32Window:
@@ -81,7 +74,7 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
-  // MethodChannel('poly/windows') bridging Win32 tray/hotkeys/deep-links.
+  // MethodChannel('poly/windows') bridging Win32 tray/hotkeys.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       windows_channel_;
 
@@ -96,7 +89,6 @@ class FlutterWindow : public Win32Window {
   HICON tray_icon_ = nullptr;
   UINT taskbar_created_msg_ = 0;
   std::unordered_map<int, std::string> custom_hotkey_actions_;
-  std::string pending_deep_link_;
   WinSmtc win_smtc_;
 };
 

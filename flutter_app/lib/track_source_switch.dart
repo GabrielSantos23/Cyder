@@ -8,7 +8,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
-import 'api.dart' show Api;
 import 'art.dart' show artImage;
 import 'audio.dart'
     show
@@ -23,7 +22,6 @@ import 'player_extras.dart' show favoritesVersion;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'search_source_preset.dart'
     show
-        hydrateServerTracks,
         kSearchProviderOptions,
         kSupportedSearchSources,
         searchProviderLabel,
@@ -41,7 +39,6 @@ import 'src/rust/api/library.dart'
         reorderFavorites,
         reorderPlaylistTracks,
         unlikeTracks;
-import 'sync.dart' show scheduleSync;
 
 typedef TrackSourceSearchFn = Future<List<Track>> Function(
   String query,
@@ -151,7 +148,7 @@ Future<TrackSourceSwitchScope> defaultTrackSourceSwitchScope(
 /// - [TrackSourceSwitchScope.always]: replaces in the active queue, persists
 ///   `original -> replacement` in `track_source_overrides_v1`, replaces in-place
 ///   inside Favorites and all matching Playlists while preserving exact order,
-///   bumps UI version notifiers, and triggers cloud sync.
+///   and bumps UI version notifiers.
 Future<TrackSourceApplyReport> applyTrackSourceSwitch({
   required Track original,
   required Track replacement,
@@ -258,7 +255,6 @@ Future<TrackSourceApplyReport> applyTrackSourceSwitch({
 
   if (overrideSaved || updatedFavorites || updatedPlaylists > 0) {
     try {
-      scheduleSync();
     } catch (_) {}
   }
 
@@ -285,22 +281,6 @@ String buildAlternativeSourceQuery(Track track) {
 }
 
 const String kExternalSearchSourceId = 'external';
-
-/// Injectable test hooks for exercising the `'external'` server fallback
-/// deterministically without hitting live endpoints.
-@visibleForTesting
-bool Function()? debugExternalSignedInOverride;
-
-@visibleForTesting
-Future<List<Map<String, dynamic>>> Function({required String query})?
-    debugExternalServerSearchOverride;
-
-/// Resets test-only overrides for [track_source_switch.dart].
-@visibleForTesting
-void resetTrackSourceSwitchForTest() {
-  debugExternalSignedInOverride = null;
-  debugExternalServerSearchOverride = null;
-}
 
 /// Returns a crisp quality badge label (`'FLAC'`, `'320k'`, `'OPUS'`, `'HQ'`)
 /// for third-party (`source == 'external'`) tracks, or `null` otherwise.
@@ -460,79 +440,10 @@ List<Track> rankAlternativeSourceTracks(
   return [for (final item in scored) item.track];
 }
 
-Future<List<Track>> _searchExternalWithFallback(String query) async {
-  final canServer =
-      debugExternalSignedInOverride?.call() ?? Api.instance.signedIn;
-  final shouldQueryServer =
-      canServer;
-
-  Future<(List<Track>, Object?)> runLocal() async {
-    try {
-      final list = await searchIn(
-        query: query,
-        source: kExternalSearchSourceId,
-      );
-      return (list, null);
-    } catch (e) {
-      return (const <Track>[], e);
-    }
-  }
-
-  Future<(List<Track>, Object?)> runServer() async {
-    if (!shouldQueryServer) return (const <Track>[], null);
-    try {
-      final raw = debugExternalServerSearchOverride != null
-          ? await debugExternalServerSearchOverride!(query: query).timeout(
-              const Duration(seconds: 6),
-            )
-          : await Api.instance
-              .searchMusicServer(
-                query: query,
-                source: kExternalSearchSourceId,
-                timeout: const Duration(seconds: 6),
-              )
-              .timeout(const Duration(seconds: 6));
-      if (raw.isEmpty) return (const <Track>[], null);
-      final hydrated = await hydrateServerTracks(raw);
-      return (hydrated, null);
-    } catch (e) {
-      return (const <Track>[], e);
-    }
-  }
-
-  final results = await Future.wait<(List<Track>, Object?)>([
-    runLocal(),
-    runServer(),
-  ]);
-  final (localTracks, localErr) = results[0];
-  final (serverTracks, serverErr) = results[1];
-
-  // Put lossless FLAC results first before deduplicating so server Archive.org
-  // FLAC tracks are never truncated when local non-FLAC results also arrive.
-  final flac = <Track>[];
-  final other = <Track>[];
-  final seen = <String>{};
-  void collect(List<Track> items) {
-    for (final t in items) {
-      if (!seen.add('${t.source}:${t.id}')) continue;
-      if (isFlacTrack(t)) {
-        flac.add(t);
-      } else {
-        other.add(t);
-      }
-    }
-  }
-
-  collect(localTracks);
-  collect(serverTracks);
-  final merged = <Track>[...flac, ...other];
-  if (merged.isNotEmpty) {
-    return merged;
-  }
-  if (localErr != null && (!shouldQueryServer || serverErr != null)) {
-    throw localErr;
-  }
-  return merged;
+/// Lossless results first.
+Future<List<Track>> _searchExternal(String query) async {
+  final found = await searchIn(query: query, source: kExternalSearchSourceId);
+  return [...found.where(isFlacTrack), ...found.where((t) => !isFlacTrack(t))];
 }
 
 Future<List<Track>> _defaultSearchAlternativeSource(
@@ -543,7 +454,7 @@ Future<List<Track>> _defaultSearchAlternativeSource(
     return searchWithSelectedSource(query: query, source: src);
   }
   if (src == kExternalSearchSourceId) {
-    return _searchExternalWithFallback(query);
+    return _searchExternal(query);
   }
   return searchIn(query: query, source: src);
 }

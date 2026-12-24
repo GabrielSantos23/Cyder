@@ -4,9 +4,8 @@
 #include <shobjidl.h>
 #include <windows.h>
 
-#include <algorithm>
-#include <cctype>
 #include <string>
+#include <vector>
 
 #include "flutter_window.h"
 #include "utils.h"
@@ -16,19 +15,6 @@ namespace {
 constexpr const wchar_t kSingleInstanceMutexName[] =
     L"Local\\CyderWindowsInstance";
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
-
-std::string ToAsciiLower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
-  return s;
-}
-
-bool IsDeepLinkArg(const std::string& arg) {
-  const std::string lower = ToAsciiLower(arg);
-  return lower.rfind("polymusic://", 0) == 0 ||
-         lower.rfind("https://music.polyhrome.online/", 0) == 0;
-}
 
 HWND FindExistingCyderWindow() {
   // Not by title: the separate Waveform app has the same one.
@@ -42,8 +28,7 @@ HWND FindExistingCyderWindow() {
   return nullptr;
 }
 
-void ForwardDeepLinkToExisting(HWND existing,
-                               const std::vector<std::string>& args) {
+void FocusExisting(HWND existing) {
   if (existing == nullptr) {
     return;
   }
@@ -51,18 +36,6 @@ void ForwardDeepLinkToExisting(HWND existing,
   ::GetWindowThreadProcessId(existing, &existing_pid);
   if (existing_pid != 0) {
     ::AllowSetForegroundWindow(existing_pid);
-  }
-  for (const std::string& arg : args) {
-    if (IsDeepLinkArg(arg)) {
-      COPYDATASTRUCT cds{};
-      cds.dwData = kPolyDeepLinkCopyDataId;
-      cds.cbData = static_cast<DWORD>(arg.size() + 1);
-      cds.lpData = const_cast<char*>(arg.c_str());
-      ::SendMessageTimeoutW(existing, WM_COPYDATA, 0,
-                            reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG,
-                            3000, nullptr);
-      break;
-    }
   }
   ::ShowWindow(existing, SW_RESTORE);
   ::SetForegroundWindow(existing);
@@ -129,7 +102,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   if (instance_mutex != nullptr && mutex_err == ERROR_ALREADY_EXISTS) {
     HWND existing = FindExistingCyderWindow();
-    ForwardDeepLinkToExisting(existing, command_line_arguments);
+    FocusExisting(existing);
     ::CloseHandle(instance_mutex);
     return 0;
   }
@@ -144,23 +117,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  std::string initial_deep_link;
-  for (const std::string& arg : command_line_arguments) {
-    if (IsDeepLinkArg(arg)) {
-      initial_deep_link = arg;
-      break;
-    }
-  }
-
   flutter::DartProject project(L"data");
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
   project.set_gpu_preference(flutter::GpuPreference::LowPowerPreference);
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
-  if (!initial_deep_link.empty()) {
-    window.SetInitialDeepLink(initial_deep_link);
-  }
   Win32Window::Point origin(40, 40);
   Win32Window::Size size(1280, 820);
   if (!window.Create(kPolyWindowTitle, origin, size)) {

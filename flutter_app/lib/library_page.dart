@@ -5,12 +5,14 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'local_profile.dart' show profileVersion;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:path_provider/path_provider.dart';
 
-import 'api.dart';
 import 'art.dart';
-import 'artist_page.dart' show downloadsVersion;
+import 'artist_page.dart' show downloadsVersion, sourceLink;
 import 'color_pipette.dart' show buildColorToolButtons, colorToHex, isHexColorString, parseHexColor;
 import 'confirm_dialog.dart';
 import 'crop_page.dart';
@@ -22,10 +24,8 @@ import 'main.dart' show audio, TrackGroup, MiniPlayer, SelectAllButton;
 import 'offline_manager.dart';
 import 'player_extras.dart' show favoritesVersion, PillSwitch;
 import 'poly_settings_controls.dart' show PolySettingsSwitch;
-import 'profile_page.dart' show profileVersion;
 import 'selection.dart';
 import 'settings_page.dart' show SettingsIcon, tick;
-import 'shared_playlist_page.dart';
 import 'smart_wave.dart' show toggleTrackFavoriteWithWave;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart';
@@ -122,10 +122,6 @@ Future<String?> _pickAndUploadSquareCover(BuildContext context) async {
   );
   if (croppedPath == null) return null;
   try {
-    if (Api.instance.signedIn) {
-      final bytes = await File(croppedPath).readAsBytes();
-      return await Api.instance.uploadCover(bytes);
-    }
     final dir = await getApplicationSupportDirectory();
     final dst = '${dir.path}/tile_cover_${DateTime.now().millisecondsSinceEpoch}.jpg';
     await File(croppedPath).copy(dst);
@@ -2683,47 +2679,32 @@ Future<void> deleteFromLibrary(BuildContext context, Track t) async {
 }
 
 
-/// Clears static in-memory library/favorites caches on sign-out or account switch.
-void resetLibraryMemoryCaches() {
-  playlistsSync = null;
-  _FavoritesPageState._cachedFavs = const [];
-}
-
-/// Tap on the stats: the most-listened artists.
-Future<void> topArtistsSheet(BuildContext context, {List<(String, int)>? of}) async {
-  final top = of ?? await topArtists(limit: 10);
-  if (!context.mounted) return;
-  final isFlow = isFlowSurfacePreset();
-  final isDarkOuter = Theme.of(context).brightness == Brightness.dark;
-  await showModalBottomSheet(
-    context: context,
-    backgroundColor: isFlow
-        ? (isDarkOuter ? const Color(0xFF000000) : const Color(0xFFF4F3EE))
-        : null,
-    showDragHandle: true,
-    isScrollControlled: true,
-    constraints: const BoxConstraints(maxWidth: 560),
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            Text(tr('Top artistas'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            if (top.isEmpty) _Empty(tr('Ouça alguma coisa — as estatísticas aparecerão aqui')),
-            for (var i = 0; i < top.length; i++)
-              ListTile(
-                tileColor: Colors.transparent,
-                leading: Text('${i + 1}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                title: Text(top[i].$1, maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: Text('${top[i].$2}'),
-              ),
-          ],
-        ),
+/// Copies the playlist as text, one song and link per line; the snackbar offers the
+/// system's share window.
+Future<void> sharePlaylist(BuildContext context, PlaylistInfo p) async {
+  final messenger = ScaffoldMessenger.of(context);
+  if (p.tracks.isEmpty) {
+    messenger.showSnackBar(SnackBar(content: Text(tr('A playlist ainda não tem faixas'))));
+    return;
+  }
+  final text = playlistAsText(p);
+  await Clipboard.setData(ClipboardData(text: text));
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(tr('Lista de músicas copiada')),
+      action: SnackBarAction(
+        label: tr('Compartilhar'),
+        onPressed: () => SharePlus.instance.share(ShareParams(text: text)),
       ),
     ),
   );
 }
 
+String playlistAsText(PlaylistInfo p) => [
+      p.name,
+      for (final t in p.tracks)
+        [
+          [t.artist, t.title].where((s) => s.trim().isNotEmpty).join(' — '),
+          ?sourceLink(t),
+        ].join(' · '),
+    ].join('\n');

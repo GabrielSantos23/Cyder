@@ -1,52 +1,18 @@
 // Windows desktop OS integration over MethodChannel('poly/windows'):
-// tray icon & tooltip, close-to-tray lifecycle, global media hotkeys, and
-// single-instance deep-link handoff (polymusic:// and music.polyhrome.online).
+// tray icon & tooltip, close-to-tray lifecycle and global media hotkeys.
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../anim_settings.dart' show AnimPausePolicy, animPausePolicy;
-import '../api.dart' show Api;
 import '../art.dart' show configureArtCache, resolveAllowedLocalArtFilePath, sanitizeRemoteArtUrl;
-import '../main.dart' show appNavigatorKey, audio;
+import '../main.dart' show audio;
 import '../player_extras.dart' show favoritesVersion;
-import '../shared_playlist_page.dart' show SharedPlaylistPage;
 import '../smart_wave.dart' show toggleTrackFavoriteWithWave;
-import '../social.dart' show openUserProfile;
-import '../src/rust/api/core.dart' show trackFromLink;
 import '../src/rust/api/library.dart' show getSetting, setSetting;
-import '../sync.dart' show scheduleSync;
-import '../ws_client.dart' show WsClient;
 import 'desktop_hotkeys.dart';
-
-enum WinDeepLinkKind { track, shortTrack, playlist, profile }
-
-class WinDeepLink {
-  const WinDeepLink({
-    required this.uri,
-    required this.kind,
-    this.code,
-    this.source,
-    this.id,
-    this.title = '',
-    this.artist = '',
-    this.artwork,
-    this.username,
-  });
-
-  final Uri uri;
-  final WinDeepLinkKind kind;
-  final String? code;
-  final String? source;
-  final String? id;
-  final String title;
-  final String artist;
-  final String? artwork;
-  final String? username;
-}
 
 class WinPlatformService {
   WinPlatformService._();
@@ -73,12 +39,6 @@ class WinPlatformService {
   final ValueNotifier<bool> windowMinimized = ValueNotifier<bool>(false);
   final ValueNotifier<bool> windowFocused = ValueNotifier<bool>(true);
   final ValueNotifier<bool> userIdle = ValueNotifier<bool>(false);
-  final ValueNotifier<WinDeepLink?> pendingDeepLink =
-      ValueNotifier<WinDeepLink?>(null);
-
-  /// Optional override hook for handling parsed deep links in the desktop shell.
-  FutureOr<void> Function(WinDeepLink link)? onDeepLink;
-
   /// Optional hook for executing media/global hotkey actions in DesktopShell
   /// (returns true if handled).
   FutureOr<bool> Function(String action)? onMediaActionHook;
@@ -209,9 +169,6 @@ class WinPlatformService {
     }
     if (isWindowForeground) {
       markUserActivity();
-      if (!wasForeground && !_isWidgetTest) {
-        WsClient.instance.notifyForegroundActivity();
-      }
     } else {
       _cancelIdleTimer();
     }
@@ -559,7 +516,6 @@ class WinPlatformService {
         }
         return null;
       case 'onTrayShow':
-        final wasForeground = isWindowForeground;
         hiddenToTray.value = false;
         windowMinimized.value = false;
         windowFocused.value = true;
@@ -567,9 +523,6 @@ class WinPlatformService {
         _pushTrayState(force: true);
         if (!_isWidgetTest) {
           configureArtCache();
-        }
-        if (!wasForeground && isWindowForeground && !_isWidgetTest) {
-          WsClient.instance.notifyForegroundActivity();
         }
         _scheduleForegroundRepaint();
         try {
@@ -588,17 +541,6 @@ class WinPlatformService {
       case 'onWindowStateChanged':
         if (call.arguments case final Map m) {
           _applyWindowStateMap(m);
-        }
-        return null;
-      case 'onDeepLink':
-        final raw = switch (call.arguments) {
-          final String s => s,
-          final Map m =>
-            (m['url'] ?? m['link'] ?? m['uri']) as String?,
-          _ => null,
-        };
-        if (raw != null && raw.isNotEmpty) {
-          await _handleDeepLink(raw);
         }
         return null;
       default:
@@ -647,162 +589,7 @@ class WinPlatformService {
           if (cur != null) {
             await toggleTrackFavoriteWithWave(cur);
             favoritesVersion.value++;
-            scheduleSync();
           }
-      }
-    } catch (_) {}
-  }
-
-  /// Parses `polymusic://` or `https://music.polyhrome.online/(p|s|u|t|playlist|track)/...`.
-  static WinDeepLink? parseDeepLink(String raw) {
-    var s = raw.trim();
-    if (s.length >= 2 &&
-        ((s.startsWith('"') && s.endsWith('"')) ||
-            (s.startsWith("'") && s.endsWith("'")))) {
-      s = s.substring(1, s.length - 1).trim();
-    }
-    if (s.isEmpty) return null;
-    final uri = Uri.tryParse(s);
-    if (uri == null) return null;
-
-    final List<String> seg;
-    if (uri.scheme == 'https') {
-      if (uri.host.toLowerCase() != 'music.polyhrome.online') return null;
-      seg = uri.pathSegments.where((p) => p.isNotEmpty).toList();
-    } else if (uri.scheme == 'polymusic') {
-      final host = uri.host;
-      final pathSegs = uri.pathSegments.where((p) => p.isNotEmpty).toList();
-      if (host.isEmpty || host.toLowerCase() == 'music.polyhrome.online') {
-        seg = pathSegs;
-      } else {
-        seg = [host, ...pathSegs];
-      }
-    } else {
-      return null;
-    }
-
-    if (seg.length == 2 && seg[0] == 's') {
-      return WinDeepLink(
-        uri: uri,
-        kind: WinDeepLinkKind.shortTrack,
-        code: seg[1],
-      );
-    }
-    if (seg.length == 2 && (seg[0] == 'p' || seg[0] == 'playlist')) {
-      return WinDeepLink(
-        uri: uri,
-        kind: WinDeepLinkKind.playlist,
-        code: seg[1],
-      );
-    }
-    if (seg.length == 2 && seg[0] == 'u') {
-      return WinDeepLink(
-        uri: uri,
-        kind: WinDeepLinkKind.profile,
-        username: seg[1],
-      );
-    }
-    if (seg.length == 3 && (seg[0] == 't' || seg[0] == 'track')) {
-      final source = seg[1];
-      if (!const {'youtube', 'soundcloud', 'bandcamp', 'spotify'}.contains(source)) {
-        return null;
-      }
-      final rawId = seg[2];
-      String? decodedId;
-      if (rawId.startsWith('https://')) {
-        decodedId = rawId;
-      } else {
-        try {
-          decodedId = utf8.decode(base64Url.decode(base64Url.normalize(rawId)));
-        } catch (_) {
-          if (seg[0] == 'track' && source == 'youtube') {
-            decodedId = rawId;
-          }
-        }
-      }
-      if (decodedId == null || decodedId.isEmpty) return null;
-      final q = uri.queryParameters;
-      return WinDeepLink(
-        uri: uri,
-        kind: WinDeepLinkKind.track,
-        source: source,
-        id: decodedId,
-        title: q['t'] ?? q['title'] ?? '',
-        artist: q['a'] ?? q['artist'] ?? '',
-        artwork: q['i'] ?? q['artwork'],
-      );
-    }
-    return null;
-  }
-
-  Future<void> _handleDeepLink(String raw) async {
-    final link = parseDeepLink(raw);
-    if (link == null) return;
-    final hook = onDeepLink;
-    if (hook != null) {
-      try {
-        await hook(link);
-      } catch (_) {}
-      return;
-    }
-    // On desktop native (Windows/Linux), never fall through to mobile Navigator
-    // routes before DesktopShell mounts its `onDeepLink` hook (prevents pushing
-    // mobile routes onto AuthPage during cold-start / `_setSession` races).
-    pendingDeepLink.value = link;
-      return;
-  }
-
-  Future<void> dispatchDeepLink(WinDeepLink link) async {
-    try {
-      switch (link.kind) {
-        case WinDeepLinkKind.shortTrack:
-          final code = link.code;
-          if (code == null || code.isEmpty) return;
-          final r = await Api.instance.resolveShort(code);
-          final t = await trackFromLink(
-            source: r['source'] as String,
-            id: r['id'] as String,
-            title: r['title'] as String? ?? '',
-            artist: r['artist'] as String? ?? '',
-            artwork: sanitizeRemoteArtUrl(r['artwork'] as String?),
-          );
-          await audio.playList([t], 0);
-        case WinDeepLinkKind.track:
-          final source = link.source;
-          final id = link.id;
-          if (source == null || id == null) return;
-          final t = await trackFromLink(
-            source: source,
-            id: id,
-            title: link.title,
-            artist: link.artist,
-            artwork: sanitizeRemoteArtUrl(link.artwork),
-          );
-          await audio.playList([t], 0);
-        case WinDeepLinkKind.playlist:
-          final code = link.code;
-          final nav = appNavigatorKey.currentState;
-          if (code == null || code.isEmpty) return;
-          if (nav == null) {
-            pendingDeepLink.value = link;
-            return;
-          }
-          unawaited(
-            nav.push(
-              MaterialPageRoute<void>(
-                builder: (_) => SharedPlaylistPage(code: code),
-              ),
-            ),
-          );
-        case WinDeepLinkKind.profile:
-          final username = link.username;
-          final ctx = appNavigatorKey.currentContext;
-          if (username == null || username.isEmpty) return;
-          if (ctx == null || !ctx.mounted) {
-            pendingDeepLink.value = link;
-            return;
-          }
-          openUserProfile(ctx, username);
       }
     } catch (_) {}
   }
@@ -833,14 +620,12 @@ class WinPlatformService {
     _lastArtworkPath = null;
     _lastPlaying = null;
     _lastStopped = null;
-    onDeepLink = null;
     onMediaActionHook = null;
     closeToTray.value = true;
     globalHotkeys.value = true;
     globalHotkeyBindings.value = defaultGlobalHotkeys();
     globalHotkeyStatus.value = const {};
     debugResetWindowState();
-    pendingDeepLink.value = null;
     _channel.setMethodCallHandler(null);
   }
 }

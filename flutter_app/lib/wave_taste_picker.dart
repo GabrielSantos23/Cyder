@@ -1,15 +1,14 @@
 // Flow 1.5.59+ editorial «Artistas favoritos» circular avatar grid picker for «Minha Onda».
 // Users tap artists (and search any artist) to follow/unfollow them; as they
-// pick artists, the server dynamically expands the grid with similar artists
-// (Yandex + Deezer + Poly Collaborative Filtering) and immediately tunes My Wave.
+// pick artists, the grid grows with similar artists and My Wave follows at once.
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'api.dart' show Api;
 import 'art.dart' show artImage;
 import 'i18n.dart' show tr;
+import 'local_profile.dart' show toggleArtistFollow;
 import 'main.dart' show audio;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'poly_minimal_icons.dart' show PolyIconKind, PolyMinimalIcon;
@@ -20,7 +19,6 @@ import 'smart_wave.dart'
         clearLocalWaveCandidatePool,
         fetchWaveArtistSuggestions,
         smartWave;
-import 'sync.dart' show toggleArtistFollowWithServer;
 
 /// Safely derives 1–2 uppercase grapheme initials for monochrome editorial monograms.
 String artistMonogramInitials(String rawName) {
@@ -253,25 +251,12 @@ class _WaveTastePickerBodyState extends State<_WaveTastePickerBody> {
 
   Future<void> _load({String? queryOverride, bool silent = false}) async {
     final seq = ++_reqSeq;
-    final gen = Api.instance.sessionGeneration;
-    if (!Api.instance.signedIn) {
-      if (mounted) {
-        setState(() {
-          _items = const [];
-          _followedCount = 0;
-          _loading = false;
-        });
-      }
-      return;
-    }
     final q = (queryOverride ?? _searchCtrl.text).trim();
     if (!silent && mounted) setState(() => _loading = true);
     try {
       final res = await fetchWaveArtistSuggestions(query: q, limit: 36);
       if (!mounted ||
-          seq != _reqSeq ||
-          gen != Api.instance.sessionGeneration ||
-          !Api.instance.signedIn) {
+          seq != _reqSeq) {
         return;
       }
       setState(() {
@@ -280,7 +265,7 @@ class _WaveTastePickerBodyState extends State<_WaveTastePickerBody> {
         _loading = false;
       });
     } catch (_) {
-      if (mounted && seq == _reqSeq && gen == Api.instance.sessionGeneration) {
+      if (mounted && seq == _reqSeq) {
         setState(() => _loading = false);
       }
     }
@@ -310,10 +295,8 @@ class _WaveTastePickerBodyState extends State<_WaveTastePickerBody> {
   }
 
   Future<void> _toggleArtist(WaveArtistSuggestion item) async {
-    if (!Api.instance.signedIn) return;
     final key = item.ak.isNotEmpty ? item.ak : item.name.toLowerCase();
     if (_busyAks.contains(key)) return;
-    final gen = Api.instance.sessionGeneration;
     tick();
     final nextFollowed = !item.followed;
     setState(() {
@@ -332,15 +315,13 @@ class _WaveTastePickerBodyState extends State<_WaveTastePickerBody> {
       ];
     });
     try {
-      await toggleArtistFollowWithServer(
+      await toggleArtistFollow(
         source: item.source.isNotEmpty ? item.source : 'soundcloud',
         name: item.name,
         avatar: item.avatar,
         follow: nextFollowed,
       );
-      if (!mounted ||
-          gen != Api.instance.sessionGeneration ||
-          !Api.instance.signedIn) {
+      if (!mounted) {
         return;
       }
       clearLocalWaveCandidatePool();
@@ -349,15 +330,13 @@ class _WaveTastePickerBodyState extends State<_WaveTastePickerBody> {
         _refreshTimer?.cancel();
         _refreshTimer = Timer(const Duration(milliseconds: 650), () {
           if (mounted &&
-              gen == Api.instance.sessionGeneration &&
-              Api.instance.signedIn &&
               _searchCtrl.text.trim().isEmpty) {
             unawaited(_load(silent: true));
           }
         });
       }
     } catch (_) {
-      if (mounted && gen == Api.instance.sessionGeneration) {
+      if (mounted) {
         setState(() {
           _followedCount =
               (_followedCount + (nextFollowed ? -1 : 1)).clamp(0, 500);
@@ -612,39 +591,7 @@ class _WaveTastePickerBodyState extends State<_WaveTastePickerBody> {
           Divider(height: 1, thickness: 1, color: hairlineSub),
           // Editorial circular avatar grid
           Expanded(
-            child: !Api.instance.signedIn
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 28),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          PolyMinimalIcon(
-                            PolyIconKind.profile,
-                            size: 28,
-                            color: ink3,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            tr('Entre na conta para escolher artistas favoritos'),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: ink,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            tr('Os artistas seguidos são sincronizados com o seu perfil e já ajustam a «Minha Onda»'),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12.5, color: ink2),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : _loading
+            child: _loading
                     ? Center(child: PolyLiquidLoader(color: ink))
                     : _items.isEmpty
                         ? Center(

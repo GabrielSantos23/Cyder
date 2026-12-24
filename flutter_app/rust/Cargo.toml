@@ -28,7 +28,6 @@ librespot-core = { git = "https://github.com/librespot-org/librespot", rev = "15
 librespot-oauth = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false, features = ["native-tls"] }
 librespot-protocol = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false }
 protobuf = "3.7"
-zstd = { version = "0.13", default-features = false }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 polyhrome-audio = { path = "../../crates/audio" }

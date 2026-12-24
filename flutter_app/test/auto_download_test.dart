@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' show AudioPlayer;
 import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView;
 import 'package:waveform/desktop/desktop_library_view.dart'
-    show DesktopLibraryView, resetDesktopLibraryMemoryCache;
+    show DesktopLibraryView;
 import 'package:waveform/desktop/desktop_theme_tokens.dart'
     show DesktopNavController;
 import 'package:waveform/downloads_page.dart'
@@ -371,25 +371,6 @@ void main() {
       expect(fakeCore.downloadCalls, contains('youtube:wifi_pl'));
     });
 
-    test('resetForAccountSwitch cancels pending debounced auto-downloads', () async {
-      final mgr = OfflineManager.instance;
-      mgr.startupSyncDelay = const Duration(hours: 1);
-      mgr.autoDebounceDuration = const Duration(milliseconds: 60);
-      await mgr.init();
-      await mgr.setAutoOfflineFavs(true);
-      await mgr.setAutoOfflinePlaylists(true);
-
-      fakeCore.rawFavorites.add(_track('soundcloud', 'pending_fav'));
-      fakeCore.storedPlaylists.add(
-        PlaylistInfo(id: 'p_cancel', name: 'CancelMe', tracks: [_track('youtube', 'pending_pl')]),
-      );
-      favoritesVersion.value++;
-      playlistsVersion.value++;
-
-      mgr.resetForAccountSwitch();
-      await Future<void>.delayed(const Duration(milliseconds: 110));
-      expect(fakeCore.downloadCalls, isEmpty);
-    });
   });
 
   group('Auto-download UI plaques & settings controls', () {
@@ -448,12 +429,12 @@ void main() {
       fakeCore.downloadCalls.clear();
 
       // Direct track additions: only pl_peak triggers auto-download.
-      await mgr.maybeAutoDownloadPlaylistTrack(tOther, playlistId: 'pl_other');
+      await mgr.onTrackAddedToPlaylist(tOther, playlistId: 'pl_other');
       await mgr.onTrackAddedToPlaylist(tOther, playlistId: 'pl_other');
       await mgr.onTrackAddedToPlaylist(tOther); // null playlistId falls back to global (false)
       expect(fakeCore.downloadCalls, isEmpty);
 
-      await mgr.maybeAutoDownloadPlaylistTrack(tPeak, playlistId: 'pl_peak');
+      await mgr.onTrackAddedToPlaylist(tPeak, playlistId: 'pl_peak');
       expect(fakeCore.downloadCalls, ['soundcloud:sc_peak_1']);
     });
 
@@ -725,7 +706,6 @@ void main() {
       'DesktopLibraryView removes inline AutoDownloadPlaque and exposes auto-download toggle inside ⋯ collection menu',
       variant: TargetPlatformVariant.only(TargetPlatform.windows),
       (tester) async {
-        resetDesktopLibraryMemoryCache();
         themePreset.value = flowDarkPresetId;
         fakeCore.rawFavorites.add(_track('soundcloud', 'df1', title: 'Track 1'));
         final nav = DesktopNavController();

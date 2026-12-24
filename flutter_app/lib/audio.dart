@@ -25,8 +25,6 @@ import 'spotify_mode.dart' show spotifyActive;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/core.dart' as core_api show search;
 import 'src/rust/api/library.dart' show PlaylistInfo, favorites, getSetting, importedTracks, playlists, recordListen, setSetting;
-import 'sync.dart' show scheduleSync;
-import 'wave_feedback.dart' show WaveFeedback;
 
 const String lastPlaybackSettingKey = 'last_playback_v1';
 const String universalEqSettingKey = 'eq_gains_v1';
@@ -281,10 +279,9 @@ bool shouldLoopShuffledBaseQueue({
   required bool shuffleOn,
   required bool isWave,
   required bool hasMoreCallback,
-  required bool inRoom,
   required int baseLen,
 }) =>
-    shuffleOn && !isWave && !hasMoreCallback && !inRoom && baseLen > 1;
+    shuffleOn && !isWave && !hasMoreCallback && baseLen > 1;
 
 /// Decodes a persisted `'eq_track_overrides_v1'` JSON map safely.
 Map<String, List<double>> decodeTrackEqOverridesJson(String? raw) {
@@ -539,18 +536,6 @@ MediaItem toItem(Track t) => MediaItem(
       duration: t.durationSec > 0 ? Duration(milliseconds: (t.durationSec * 1000).round()) : null,
       extras: {'source': t.source, 'id': t.id},
     );
-
-/// «Ouvir junto» (together.dart) as the player sees it: what the user does here is
-/// also sent to the room; what comes from the room is applied straight to [player].
-abstract class RoomLink {
-  void local(String action, {int? positionMs, int? index});
-  void localQueue(List<Track> list, int index);
-  Future<void> send(String action, [Map<String, dynamic> extra = const {}]);
-  /// A track ended by itself: the queue moved on from global index [from].
-  void advanced(int from);
-  /// True while the room's state is being applied (its index changes aren't reported back).
-  bool get applying;
-}
 
 /// Classified root cause of a playback failure across Windows, Android, Linux, and Web.
 enum PlaybackFailureCode {
@@ -1124,7 +1109,6 @@ class PolyPlayerView {
 }
 
 class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
-  RoomLink? room;
 
   final SoloistService _soloist = SoloistService.instance;
 
@@ -1137,7 +1121,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   bool _remoteCounted = false;
 
   void _onSoloist() {
-    if (!_soloist.remote || room != null) {
+    if (!_soloist.remote) {
       _remoteUri = null;
       if (remoteTrack == null) return;
       remoteTrack = null;
@@ -1241,7 +1225,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Timer? _savePlaybackDebounce;
   DateTime? _lastPeriodicSaveAt;
   String? _lastSavedPlaybackJson;
-  int _saveEpoch = 0;
   Future<void> _saveChain = Future<void>.value();
 
   int? get _currentIdx => _restoredUnloaded ? _restoredIdx : _ap.currentIndex;
@@ -1757,7 +1740,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final header = <String>[
       'state=$state pos=$pos/$dur speed=${_ap.speed.toStringAsFixed(2)}x${_restoredUnloaded ? ' restored=1' : ''}',
       'wave=${isWave ? 'on' : 'off'} shuffle=${shuffleOn.value ? 'on' : 'off'} repeat=$repeat'
-          '${room != null ? ' room=on' : ''}${incognitoOn.value ? ' incognito=on' : ''}',
+          '${''}${incognitoOn.value ? ' incognito=on' : ''}',
       'queue=${tracks.length}+${_pending.length} idx=${_currentIdx ?? -1} global=$globalIndex'
           '${cur != null ? ' cur=${cur.source}:${cur.source == 'local' ? '<redacted>' : cur.id}' : ''}',
     ].join('\n');
@@ -2479,7 +2462,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       return;
     }
     final total = _ap.duration;
-    if (fadeSec <= 0 || room != null || loopKey != null || !_ap.playing || total == null) return;
+    if (fadeSec <= 0 || loopKey != null || !_ap.playing || total == null) return;
     if (total.inSeconds <= fadeSec * 3) return;
     final curIdx = _ap.currentIndex;
     if (curIdx == null || curIdx < 0 || curIdx + 1 >= tracks.length) return;
@@ -2525,7 +2508,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       await standby.setLoopMode(LoopMode.off);
       await standby.setSpeed(_ap.speed);
       await standby.setAudioSources(subTracks.map(_source).toList(), initialIndex: nextLocalIdx);
-      if (gen != _gen || room != null || !_ap.playing || _ap.currentIndex != curIdx) {
+      if (gen != _gen || !_ap.playing || _ap.currentIndex != curIdx) {
         return;
       }
       unawaited(applyEffectiveEqForTrack(subTracks[nextLocalIdx], deckIdx: 1 - _activeDeck));
@@ -2709,7 +2692,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       outcome = 'skip';
     }
     if (outcome != null) {
-      WaveFeedback.note(t.source, t.id, t.title, t.artist, outcome, inWave: isWave, listenedSec: playedSec);
       recordWaveOutcome(outcome, inWave: isWave);
     }
   }
@@ -2748,7 +2730,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           }
           _lastPosMs = curMs;
         }
-        if (p.playing && room == null && !incognitoOn.value && tracks.isNotEmpty) {
+        if (p.playing && !incognitoOn.value && tracks.isNotEmpty) {
           final now = DateTime.now();
           if (_lastPeriodicSaveAt == null ||
               now.difference(_lastPeriodicSaveAt!).inMilliseconds >= 30000) {
@@ -2760,7 +2742,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         final ahead = (tracks.length - 1 - i) + _pending.length;
         if (ahead <= 5 &&
             !_loadingMore &&
-            room == null &&
             (_more != null || isWave) &&
             (_lastFetchRetry == null || DateTime.now().difference(_lastFetchRetry!).inSeconds >= 6)) {
           _fetchMore(i);
@@ -2921,10 +2902,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
             pause();
           }
         }
-        final r = room;
-        if (r != null && i != null && _lastIndex != null && i == _lastIndex! + 1 && !r.applying && !wasManual) {
-          r.advanced(windowStart + _lastIndex!);
-        }
         if (i != null && _lastIndex != null && i > _lastIndex! && _userQueuedCount > 0) {
           _userQueuedCount = math.max(0, _userQueuedCount - (i - _lastIndex!));
         }
@@ -2962,7 +2939,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (incognitoOn.value || isPlaceholderOfflineTrack(t.title, t.artist)) return;
     final seconds = durationSec > 0 ? durationSec : 30.0;
     recordListen(artist: t.artist, seconds: seconds)
-        .then((_) => scheduleSync(const Duration(seconds: 15)))
         .catchError((_) {});
     recordListenTime(seconds).catchError((_) {});
     recordHistory(t).catchError((_) {});
@@ -2974,15 +2950,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   int _userQueuedCount = 0;
 
   static String _key(Track t) => '${t.source}:${t.id}';
-
-  static Map<String, dynamic> _trackJson(Track t) => {
-        'source': t.source,
-        'id': t.id,
-        'title': t.title,
-        'artist': t.artist,
-        'artwork': t.artwork,
-        'duration': t.durationSec,
-      };
 
   static AudioSource _source(Track t) {
     var uri = Uri.parse(t.url);
@@ -3009,7 +2976,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   // ───────────────────────── Persistent last-playback restore (deferred)
 
   String? _buildPlaybackSnapshotJson() {
-    if (room != null || incognitoOn.value || tracks.isEmpty) return null;
+    if (incognitoOn.value || tracks.isEmpty) return null;
     final fullQueue = queueFromWindow;
     if (fullQueue.isEmpty) return null;
     final idx = (_currentIdx ?? _activeIdx ?? 0).clamp(0, fullQueue.length - 1);
@@ -3025,7 +2992,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   void _scheduleSavePlayback() {
-    if (room != null || incognitoOn.value || tracks.isEmpty) return;
+    if (incognitoOn.value || tracks.isEmpty) return;
     _savePlaybackDebounce?.cancel();
     _savePlaybackDebounce = Timer(const Duration(milliseconds: 250), () {
       _savePlaybackDebounce = null;
@@ -3039,15 +3006,11 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final encoded = _buildPlaybackSnapshotJson();
     if (encoded == null) return Future<void>.value();
     if (!force && encoded == _lastSavedPlaybackJson) return _saveChain;
-    final epoch = _saveEpoch;
     _lastPeriodicSaveAt = DateTime.now();
     final op = _saveChain.then((_) async {
-      if (epoch != _saveEpoch) return;
       try {
         await setSetting(key: lastPlaybackSettingKey, value: encoded);
-        if (epoch == _saveEpoch) {
-          _lastSavedPlaybackJson = encoded;
-        }
+        _lastSavedPlaybackJson = encoded;
       } catch (_) {}
     });
     _saveChain = op.catchError((_) {});
@@ -3055,70 +3018,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> flushPlaybackState() => _writePlaybackState(force: false);
-
-  Future<void> clearLastPlayback() {
-    _savePlaybackDebounce?.cancel();
-    _savePlaybackDebounce = null;
-    _saveEpoch++;
-    _lastSavedPlaybackJson = null;
-    _lastPeriodicSaveAt = null;
-    _gen++;
-    _loadingGen = -1;
-    _cancelPendingErrorRecovery();
-    _errorCoordinator.resetForUserAction();
-    _trimmingPrefix = false;
-    _autoPlayMap.clear();
-    _restoredUnloaded = false;
-    _restoredIdx = null;
-    _restoredPos = Duration.zero;
-    _restoredDuration = null;
-    _materializing = null;
-    tracks = [];
-    _pending = [];
-    _items = [];
-    windowStart = 0;
-    _userQueuedCount = 0;
-    _activeIdx = null;
-    _activeTrack = null;
-    _lastIndex = null;
-    _knownDurMs = 0;
-    _lastPosMs = null;
-    _playedMs = 0;
-    _finalized = true;
-    _counted = null;
-    isWave = false;
-    _more = null;
-    loopKey = null;
-    _loopAll = false;
-    shuffleOn.value = false;
-    _unshuffledFull = null;
-    _preShuffleUpcoming = null;
-    queue.add(const []);
-    mediaItem.add(null);
-    _prefetchActiveAlbum(null);
-    _indexCtrl.add(null);
-    _posCtrl.add(Duration.zero);
-    _durationCtrl.add(null);
-    _playingCtrl.add(false);
-    _loopModeCtrl.add(LoopMode.off);
-    playbackState.add(playbackState.value.copyWith(
-      controls: const [],
-      processingState: AudioProcessingState.idle,
-      playing: false,
-      updatePosition: Duration.zero,
-      bufferedPosition: Duration.zero,
-      queueIndex: null,
-    ));
-    final epoch = _saveEpoch;
-    final op = _saveChain.then((_) async {
-      if (epoch != _saveEpoch) return;
-      try {
-        await setSetting(key: lastPlaybackSettingKey, value: '');
-      } catch (_) {}
-    });
-    _saveChain = op.catchError((_) {});
-    return op;
-  }
 
   Future<Track?> _rebuildSavedTrack(
     SavedPlaybackTrack st,
@@ -3169,16 +3068,15 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> restoreLastPlayback() async {
-    if (tracks.isNotEmpty || _ap.playing || room != null) return;
+    if (tracks.isNotEmpty || _ap.playing) return;
     final startGen = _gen;
-    final startSaveEpoch = _saveEpoch;
     String? raw;
     try {
       raw = await getSetting(key: lastPlaybackSettingKey);
     } catch (_) {
       return;
     }
-    if (startGen != _gen || startSaveEpoch != _saveEpoch || tracks.isNotEmpty || _ap.playing || room != null) {
+    if (startGen != _gen || tracks.isNotEmpty || _ap.playing) {
       return;
     }
     final saved = decodeLastPlaybackJson(raw);
@@ -3193,14 +3091,14 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         localById = const {};
       }
     }
-    if (startGen != _gen || startSaveEpoch != _saveEpoch || tracks.isNotEmpty || _ap.playing || room != null) {
+    if (startGen != _gen || tracks.isNotEmpty || _ap.playing) {
       return;
     }
 
     final resolved = await Future.wait<Track?>([
       for (final st in saved.tracks) _rebuildSavedTrack(st, localById),
     ]);
-    if (startGen != _gen || startSaveEpoch != _saveEpoch || tracks.isNotEmpty || _ap.playing || room != null) {
+    if (startGen != _gen || tracks.isNotEmpty || _ap.playing) {
       return;
     }
 
@@ -3222,7 +3120,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (rebuilt.isEmpty) return;
 
     final resolvedRebuilt = await resolveTracksWithSourceOverrides(rebuilt);
-    if (startGen != _gen || startSaveEpoch != _saveEpoch || tracks.isNotEmpty || _ap.playing || room != null) {
+    if (startGen != _gen || tracks.isNotEmpty || _ap.playing) {
       return;
     }
 
@@ -3380,7 +3278,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         _gen++;
         _materializing = null;
       }
-      room?.local('jump', index: windowStart + nextIdx);
       _selectRestoredTrack(nextIdx, pos: Duration.zero);
       _extend(nextIdx);
     }
@@ -3542,7 +3439,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     List<Track> list,
     int index, {
     Future<List<Track>> Function()? more,
-    bool remote = false,
     bool wave = false,
     bool? shuffle,
     bool applySourceOverrides = true,
@@ -3553,7 +3449,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _cancelPendingErrorRecovery();
     _errorCoordinator.resetForUserAction();
     var effectiveList = list;
-    if (applySourceOverrides && !remote && effectiveList.isNotEmpty) {
+    if (applySourceOverrides && effectiveList.isNotEmpty) {
       effectiveList = await resolveTracksWithSourceOverrides(effectiveList);
       if (playGen != _gen) return;
     }
@@ -3583,11 +3479,11 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     loopKey = null;
     _preShuffleUpcoming = null;
     _unshuffledFull =
-        (wave || remote || effectiveList.isEmpty) ? null : List<Track>.of(effectiveList);
+        (wave || effectiveList.isEmpty) ? null : List<Track>.of(effectiveList);
 
     var working = effectiveList;
     var playIdx = effectiveList.isEmpty ? 0 : index.clamp(0, effectiveList.length - 1);
-    if (wave || remote || room != null) {
+    if (wave) {
       shuffleOn.value = false;
     } else {
       if (shuffle != null) shuffleOn.value = shuffle;
@@ -3609,7 +3505,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
 
     if (playGen != _gen) return;
-    if (!remote) room?.localQueue(working, playIdx);
     final start = (playIdx - 5).clamp(0, working.length);
     final end = (playIdx + _chunk).clamp(0, working.length);
     final window = working.sublist(start, end);
@@ -3683,10 +3578,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> toggleShuffle() async {
-    if (room != null) {
-      messenger?.showSnackBar(SnackBar(content: Text(tr('Na sala compartilhada a ordem é a mesma para todos'))));
-      return;
-    }
     _resetPreparedCrossfade();
     final want = !shuffleOn.value;
     shuffleOn.value = want;
@@ -3736,7 +3627,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
 
     for (var idx = tracks.length - 1; idx > safeIdx; idx--) {
-      if (gen != _gen || room != null || idx >= tracks.length) return;
+      if (gen != _gen || idx >= tracks.length) return;
       tracks.removeAt(idx);
       if (idx < _items.length) _items.removeAt(idx);
       if (!_restoredUnloaded) {
@@ -3745,7 +3636,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         } catch (_) {}
       }
     }
-    if (gen != _gen || room != null) return;
+    if (gen != _gen) return;
 
     final firstChunk = nextTracks.take(_chunk).toList();
     _pending = nextTracks.skip(_chunk).toList();
@@ -3767,7 +3658,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (expectedGen != _gen ||
         _trimmingPrefix ||
         _restoredUnloaded ||
-        room != null ||
         _loopAll ||
         _xfadeTimer != null ||
         _preparing ||
@@ -3805,7 +3695,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         shuffleOn: shuffleOn.value,
         isWave: isWave,
         hasMoreCallback: _more != null,
-        inRoom: room != null,
         baseLen: _unshuffledFull?.length ?? 0,
       );
 
@@ -3854,7 +3743,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
     if (!_restoredUnloaded &&
         !_trimmingPrefix &&
-        room == null &&
         !_loopAll &&
         _xfadeTimer == null &&
         !_preparing &&
@@ -3875,7 +3763,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   /// Endless lookahead refill: keeps >= 8 tracks queued ahead of current playback.
   Future<void> _fetchMore(int i) async {
-    if (room != null || _loadingMore || tracks.isEmpty || _restoredUnloaded) return;
+    if (_loadingMore || tracks.isEmpty || _restoredUnloaded) return;
     if (_loopAll || _shouldLoopShuffledBase) return;
     final curIdx = _currentIdx ?? i;
     final ahead = (tracks.length - 1 - curIdx) + _pending.length;
@@ -3992,10 +3880,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
     _errorCoordinator.resetForUserAction();
     if (_restoredUnloaded) {
-      room?.local('play', positionMs: _restoredPos.inMilliseconds);
       return _materializeRestored(autoPlay: true);
     }
-    room?.local('play', positionMs: _ap.position.inMilliseconds);
     return _ap.play();
   }
 
@@ -4004,11 +3890,9 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (remoteTrack != null) return _soloist.pause();
     _cancelCrossfade();
     if (_restoredUnloaded) {
-      room?.local('pause', positionMs: _restoredPos.inMilliseconds);
       _pauseRestored();
       return;
     }
-    room?.local('pause', positionMs: _ap.position.inMilliseconds);
     await _ap.pause();
     _scheduleSavePlayback();
   }
@@ -4041,7 +3925,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       final safePos = position <= Duration.zero ? Duration.zero : clampManualSeekPosition(position, dur);
       _restoredPos = safePos;
       _lastPosMs = safePos.inMilliseconds;
-      room?.local('seek', positionMs: safePos.inMilliseconds);
       _posCtrl.add(_restoredPos);
       _emitRestoredPlaybackState(
         processingState: _materializing != null ? AudioProcessingState.loading : AudioProcessingState.idle,
@@ -4068,7 +3951,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       _suppressCrossfadeForCurrentTrack = false;
     }
     _lastPosMs = safePos.inMilliseconds;
-    room?.local('seek', positionMs: safePos.inMilliseconds);
     await _ap.seek(safePos);
     _scheduleSavePlayback();
   }
@@ -4090,7 +3972,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       if (addFut != null) await addFut;
     }
     if (_ap.hasNext) {
-      room?.local('jump', index: globalIndex + 1);
     } else {
       _finalizePlay(endedNaturally: false);
       _manualSkip = false;
@@ -4108,7 +3989,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (_restoredUnloaded) {
       if (tracks.isEmpty) return;
       if (_restoredPos > const Duration(seconds: 3) || !player.hasPrevious) {
-        room?.local('seek', positionMs: 0);
         _selectRestoredTrack((_restoredIdx ?? 0).clamp(0, tracks.length - 1), pos: Duration.zero);
       } else {
         _stepRestored(-1);
@@ -4116,12 +3996,10 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       return;
     }
     if (_ap.position > const Duration(seconds: 3) || !_ap.hasPrevious) {
-      room?.local('seek', positionMs: 0);
       await _ap.seek(Duration.zero);
       _scheduleSavePlayback();
     } else {
       _manualSkip = true;
-      room?.local('jump', index: globalIndex - 1);
       await _ap.seekToPrevious();
     }
   }
@@ -4140,7 +4018,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         _gen++;
         _materializing = null;
       }
-      room?.local('jump', index: windowStart + target);
       _selectRestoredTrack(target, pos: Duration.zero);
       _extend(target);
       return;
@@ -4148,7 +4025,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (tracks.isEmpty) return;
     final target = index.clamp(0, tracks.length - 1);
     if (target != _ap.currentIndex) _manualSkip = true;
-    room?.local('jump', index: windowStart + target);
     await _ap.seek(Duration.zero, index: target);
     _scheduleSavePlayback();
   }
@@ -4416,95 +4292,10 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
   }
 
-  Future<void> syncRemoteQueue(List<Track> q, int idx) async {
-    if (q.isEmpty) return;
-    _cancelCrossfade();
-    _resetPreparedCrossfade();
-    final targetIdx = idx.clamp(0, q.length - 1);
-    final cur = current;
-    final curPlayerIdx = _ap.currentIndex;
-    if (_restoredUnloaded || cur == null || curPlayerIdx == null || _key(cur) != _key(q[targetIdx])) {
-      await playList(q, targetIdx, remote: true);
-      return;
-    }
-
-    final gen = ++_gen;
-    _userQueuedCount = 0;
-    final safeIdx = curPlayerIdx.clamp(0, tracks.length - 1);
-    if (tracks.length > safeIdx + 1) {
-      try {
-        await _ap.removeAudioSourceRange(safeIdx + 1, tracks.length);
-      } catch (_) {
-        for (var k = tracks.length - 1; k > safeIdx; k--) {
-          try {
-            await _ap.removeAudioSourceAt(k);
-          } catch (_) {}
-        }
-      }
-    }
-    if (gen != _gen) return;
-
-    final wantStart = (targetIdx - 5).clamp(0, targetIdx);
-    final wantPrefix = q.sublist(wantStart, targetIdx);
-    final curPrefix = tracks.sublist(0, safeIdx);
-    final samePrefix = curPrefix.length == wantPrefix.length &&
-        curPrefix.indexed.every((e) => _key(e.$2) == _key(wantPrefix[e.$1]));
-    var newSafeIdx = safeIdx;
-    if (!samePrefix) {
-      if (safeIdx > 0) {
-        try {
-          await _ap.removeAudioSourceRange(0, safeIdx);
-        } catch (_) {
-          for (var k = safeIdx - 1; k >= 0; k--) {
-            try {
-              await _ap.removeAudioSourceAt(k);
-            } catch (_) {}
-          }
-        }
-      }
-      if (gen != _gen) return;
-      if (wantPrefix.isNotEmpty) {
-        if (gen != _gen) return;
-        _registerTracksMeta(wantPrefix);
-        await _ap.insertAudioSources(0, wantPrefix.map(_source).toList()).catchError((_) {});
-      }
-      newSafeIdx = wantPrefix.length;
-      windowStart = wantStart;
-    } else {
-      windowStart = targetIdx - safeIdx;
-    }
-
-    final afterAll = q.sublist(targetIdx + 1);
-    final firstChunk = afterAll.take(_chunk).toList();
-    _pending = afterAll.skip(_chunk).toList();
-    final keptPrefix = samePrefix ? curPrefix : wantPrefix;
-    final curTrack = tracks[safeIdx];
-    tracks = <Track>[...keptPrefix, curTrack, ...firstChunk];
-    _activeIdx = newSafeIdx;
-    _lastIndex = newSafeIdx;
-    if (_counted != null) _counted = newSafeIdx;
-    _items = tracks.map(toItem).toList();
-    queue.add(List.of(_items));
-    if (firstChunk.isNotEmpty) {
-      if (gen != _gen) return;
-      _registerTracksMeta(firstChunk);
-      await _ap.addAudioSources(firstChunk.map(_source).toList()).catchError((_) {});
-    }
-  }
-
   Future<void> playNext(List<Track> add) async {
     if (add.isEmpty) return;
     final resolvedAdd = await resolveTracksWithSourceOverrides(add);
     _resetPreparedCrossfade();
-    if (room != null) {
-      final playable = [for (final t in resolvedAdd) if (t.source != 'local') _trackJson(t)];
-      if (playable.isEmpty) {
-        messenger?.showSnackBar(SnackBar(content: Text(tr('Arquivos do dispositivo não estão disponíveis na sala compartilhada'))));
-        return;
-      }
-      await room!.send('add', {'tracks': playable, 'position': 'next'});
-      return;
-    }
     if (tracks.isEmpty) {
       await playList(resolvedAdd, 0, applySourceOverrides: false);
       return;
@@ -4518,18 +4309,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (add.isEmpty) return;
     final resolvedAdd = await resolveTracksWithSourceOverrides(add);
     _resetPreparedCrossfade();
-    if (room != null) {
-      final playable = [for (final t in resolvedAdd) if (t.source != 'local') _trackJson(t)];
-      if (playable.isEmpty) {
-        messenger?.showSnackBar(SnackBar(content: Text(tr('Arquivos do dispositivo não estão disponíveis na sala compartilhada'))));
-        return;
-      }
-      await room!.send('add', {
-        'tracks': playable,
-        'position': afterNextInRoom ? 'after_next' : 'end',
-      });
-      return;
-    }
     if (tracks.isEmpty) {
       await playList(resolvedAdd, 0, applySourceOverrides: false);
       return;
@@ -4539,7 +4318,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   Future<void> _insertUpcomingLocal(List<Track> add, {required bool next}) async {
     final gen = ++_gen;
-    if (gen != _gen || room != null || tracks.isEmpty) return;
+    if (gen != _gen || tracks.isEmpty) return;
 
     final safeIdx = (_currentIdx ?? 0).clamp(0, tracks.length - 1);
     final loadedAfter = tracks.length - (safeIdx + 1);
@@ -4574,7 +4353,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         }
       }
     }
-    if (gen != _gen || room != null) return;
+    if (gen != _gen) return;
     final firstChunk = upcoming.take(_chunk).toList();
     _pending = upcoming.skip(_chunk).toList();
     tracks = <Track>[...tracks.sublist(0, safeIdx + 1), ...firstChunk];
@@ -4594,7 +4373,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> removeUpcomingWhere(bool Function(Track) test) async {
-    if (room != null) return;
     _resetPreparedCrossfade();
     final beforePending = _pending.length;
     _pending.removeWhere(test);
@@ -4603,7 +4381,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final gen = _gen;
     final safeIdx = (_currentIdx ?? 0).clamp(0, tracks.length - 1);
     for (var idx = tracks.length - 1; idx > safeIdx; idx--) {
-      if (gen != _gen || room != null || idx >= tracks.length) return;
+      if (gen != _gen || idx >= tracks.length) return;
       if (test(tracks[idx])) {
         if (idx <= safeIdx + _userQueuedCount && _userQueuedCount > 0) {
           _userQueuedCount--;
@@ -4618,7 +4396,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         }
       }
     }
-    if (changed && gen == _gen && room == null) {
+    if (changed && gen == _gen) {
       queue.add(List.of(_items));
       _scheduleSavePlayback();
     }
@@ -4719,9 +4497,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       if (curIdx < _items.length) {
         mediaItem.add(_items[curIdx]);
       }
-      if (room != null && replacement.source != 'local') {
-        room!.localQueue(tracks, curIdx);
-      }
       _logDiag(
         'replace_source idx=$curIdx from=${_safeKeyString(origKey)} to=${_safeKeyString(replKey)} wave=${isWave ? 1 : 0}',
       );
@@ -4802,14 +4577,14 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> rebuildWaveQueue(Future<List<Track>> Function() fetcher) async {
-    if (room != null || !isWave || tracks.isEmpty) return;
+    if (!isWave || tracks.isEmpty) return;
     _resetPreparedCrossfade();
     final gen = _gen;
     try {
       final rawFresh = await fetcher();
-      if (gen != _gen || room != null || !isWave || rawFresh.isEmpty || tracks.isEmpty) return;
+      if (gen != _gen || !isWave || rawFresh.isEmpty || tracks.isEmpty) return;
       final fresh = await resolveTracksWithSourceOverrides(rawFresh);
-      if (gen != _gen || room != null || !isWave || fresh.isEmpty || tracks.isEmpty) return;
+      if (gen != _gen || !isWave || fresh.isEmpty || tracks.isEmpty) return;
       final safeIdx = (_currentIdx ?? 0).clamp(0, tracks.length - 1);
       final keepEnd = (safeIdx + 1 + _userQueuedCount).clamp(0, tracks.length);
       final keepTracks = tracks.sublist(0, keepEnd);
@@ -4818,13 +4593,13 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       if (nextTracks.isEmpty) return;
       if (!_restoredUnloaded) {
         for (var idx = tracks.length - 1; idx >= keepEnd; idx--) {
-          if (gen != _gen || room != null || !isWave) return;
+          if (gen != _gen || !isWave) return;
           try {
             await _ap.removeAudioSourceAt(idx);
           } catch (_) {}
         }
       }
-      if (gen != _gen || room != null || !isWave) return;
+      if (gen != _gen || !isWave) return;
       final firstChunk = nextTracks.take(_chunk).toList();
       tracks = [...keepTracks, ...firstChunk];
       _pending = nextTracks.skip(_chunk).toList();

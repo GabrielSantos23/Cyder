@@ -20,11 +20,8 @@ enum DesktopNavTab {
   settings,
   account,
   notifications,
-  together,
   player,
-  userProfile,
   artist,
-  sharedPlaylist,
   album,
   collection,
 }
@@ -75,10 +72,8 @@ Future<void> setDesktopUiZoom(double z) async {
 typedef _Route = ({
   DesktopNavTab tab,
   String? playlistId,
-  String? userHandle,
   String? artistName,
   String? artistSource,
-  String? sharedCode,
   Track? albumSeed,
   ArtistAlbumSummary? catalogAlbum,
   Object? collection,
@@ -93,10 +88,8 @@ class DesktopNavController extends ChangeNotifier {
   DesktopNavTab tab = DesktopNavTab.home;
   DesktopNavTab previousTab = DesktopNavTab.home;
   String? activePlaylistId;
-  String? activeUserHandle;
   String? activeArtistName;
   String? activeArtistSource;
-  String? activeSharedCode;
   Track? activeAlbumSeed;
   ArtistAlbumSummary? activeCatalogAlbum;
   Object? activeCollection;
@@ -377,18 +370,6 @@ class DesktopNavController extends ChangeNotifier {
 
   void toggleExpandedPlayer() => setFullscreenPlayer(!fullscreenPlayer);
 
-  void openUserProfileView(String handle) {
-    if (tab != DesktopNavTab.userProfile) {
-      previousTab = tab;
-    }
-    fullscreenPlayer = false;
-    playerSideOpen = false;
-    activeUserHandle = handle;
-    activePlaylistId = null;
-    tab = DesktopNavTab.userProfile;
-    notifyListeners();
-  }
-
   void openArtistView(String name, {String? source}) {
     if (tab != DesktopNavTab.artist) {
       previousTab = tab;
@@ -399,18 +380,6 @@ class DesktopNavController extends ChangeNotifier {
     activeArtistSource = source;
     activePlaylistId = null;
     tab = DesktopNavTab.artist;
-    notifyListeners();
-  }
-
-  void openSharedPlaylistView(String code) {
-    if (tab != DesktopNavTab.sharedPlaylist) {
-      previousTab = tab;
-    }
-    fullscreenPlayer = false;
-    playerSideOpen = false;
-    activeSharedCode = code;
-    activePlaylistId = null;
-    tab = DesktopNavTab.sharedPlaylist;
     notifyListeners();
   }
 
@@ -463,10 +432,8 @@ class DesktopNavController extends ChangeNotifier {
   _Route get _route => (
         tab: tab,
         playlistId: activePlaylistId,
-        userHandle: activeUserHandle,
         artistName: activeArtistName,
         artistSource: activeArtistSource,
-        sharedCode: activeSharedCode,
         albumSeed: activeAlbumSeed,
         catalogAlbum: activeCatalogAlbum,
         collection: activeCollection,
@@ -488,10 +455,8 @@ class DesktopNavController extends ChangeNotifier {
   void _show(_Route r) {
     tab = r.tab;
     activePlaylistId = r.playlistId;
-    activeUserHandle = r.userHandle;
     activeArtistName = r.artistName;
     activeArtistSource = r.artistSource;
-    activeSharedCode = r.sharedCode;
     activeAlbumSeed = r.albumSeed;
     activeCatalogAlbum = r.catalogAlbum;
     activeCollection = r.collection;
@@ -524,7 +489,7 @@ class DesktopNavController extends ChangeNotifier {
 }
 
 /// Exposes [DesktopNavController] to descendants inside [DesktopShell] so
-/// shared navigation helpers (`openArtist`, `openUserProfile`, dialogs) can
+/// shared navigation helpers (`openArtist`, dialogs) can
 /// route inline on Desktop while preserving mobile routes when `null`.
 class DesktopNavScope extends InheritedNotifier<DesktopNavController> {
   const DesktopNavScope({
@@ -540,7 +505,7 @@ class DesktopNavScope extends InheritedNotifier<DesktopNavController> {
       context.getInheritedWidgetOfExactType<DesktopNavScope>()?.notifier;
 }
 
-/// Poly Desktop Material 3 dark visual tokens matching `server/src/desktop/index.html`.
+/// Poly Desktop Material 3 dark visual tokens.
 abstract final class DesktopTokens {
   static const double shellGap = 4.0;
   static const double shellPadding = 0.0;
@@ -573,7 +538,7 @@ abstract final class DesktopTokens {
   static const double windowButtonsWidth = 138.0;
   static const double searchRowHeight = 64.0;
 
-  // Fallback dark M3 palette constants matching `server/src/desktop/index.html`.
+  // Fallback dark M3 palette constants.
   static const Color bg = Color(0xFF141318);
   static const Color s0 = Color(0xFF0F0D13);
   static const Color s1 = Color(0xFF1C1B20);

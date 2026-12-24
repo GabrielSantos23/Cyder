@@ -1602,7 +1602,7 @@ class _DesktopDownloadsViewState extends State<DesktopDownloadsView> {
     try {
       await setSetting(key: 'flutter_downloads_v1', value: '');
     } catch (_) {}
-    OfflineManager.instance.resetForAccountSwitch();
+    OfflineManager.instance.stopAutoDownloads();
     downloadsVersion.value++;
   }
 

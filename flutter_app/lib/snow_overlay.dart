@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 import 'ambient_pulse.dart';
 import 'anim_settings.dart';
@@ -11,7 +10,7 @@ import 'desktop/win_platform_service.dart';
 /// [RepaintBoundary] with [IgnorePointer] so it never intercepts input events.
 ///
 /// Renders 3 parallax depth layers (far crisp dots, mid gentle flakes, near
-/// soft-glow flakes with occasional 6-arm snow crystals). Stops its [Ticker]
+/// soft-glow flakes with occasional 6-arm snow crystals). Stops ticking
 /// completely (0% CPU/GPU) when disabled, when [AnimationQuality.off], or when
 /// paused/backgrounded. Never starts a ticking loop in widget tests.
 class SnowOverlay extends StatefulWidget {
@@ -22,13 +21,11 @@ class SnowOverlay extends StatefulWidget {
 }
 
 class _SnowOverlayState extends State<SnowOverlay>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final Ticker _ticker;
+    with WidgetsBindingObserver {
   final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
   final _SnowField _field = _SnowField();
 
-  Duration? _lastElapsed;
-  double _reducedAccum = 0.0;
+  bool _ticking = false;
   AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
 
   bool get _isWidgetTest =>
@@ -50,7 +47,6 @@ class _SnowOverlayState extends State<SnowOverlay>
     _lifecycleState =
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    _ticker = createTicker(_onTick);
     _settingsListenable.addListener(_onStateChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncTicker();
@@ -67,7 +63,7 @@ class _SnowOverlayState extends State<SnowOverlay>
   void dispose() {
     _settingsListenable.removeListener(_onStateChanged);
     WidgetsBinding.instance.removeObserver(this);
-    _ticker.dispose();
+    AmbientPulse.instance.unsubscribe(_onTick);
     _frameTick.dispose();
     super.dispose();
   }
@@ -110,43 +106,22 @@ class _SnowOverlayState extends State<SnowOverlay>
   }
 
   void _syncTicker() {
-    if (_shouldTick) {
-      if (!_ticker.isActive) {
-        _lastElapsed = null;
-        _reducedAccum = 0.0;
-        _ticker.start();
-      }
+    final shouldTick = _shouldTick;
+    if (shouldTick == _ticking) return;
+    _ticking = shouldTick;
+    if (shouldTick) {
+      AmbientPulse.instance.subscribe(_onTick, highRate: true);
     } else {
-      if (_ticker.isActive) {
-        _ticker.stop();
-      }
-      _lastElapsed = null;
-      _reducedAccum = 0.0;
+      AmbientPulse.instance.unsubscribe(_onTick);
     }
   }
 
-  void _onTick(Duration elapsed) {
+  void _onTick() {
     if (!_shouldTick) {
       _syncTicker();
       return;
     }
-    final prev = _lastElapsed;
-    _lastElapsed = elapsed;
-    if (prev == null) return;
-
-    final rawDt = (elapsed - prev).inMicroseconds / 1000000.0;
-    final dt = rawDt.clamp(0.0, 0.05);
-    if (dt <= 0.0) return;
-
-    if (animQuality.value == AnimationQuality.reduced) {
-      _reducedAccum += dt;
-      if (_reducedAccum < 0.038) return;
-      final step = _reducedAccum.clamp(0.0, 0.05);
-      _reducedAccum = 0.0;
-      _field.step(step);
-    } else {
-      _field.step(dt);
-    }
+    _field.step(AmbientPulse.instance.lastDtSec);
     _frameTick.value = (_frameTick.value + 1) & 0x3fffffff;
   }
 

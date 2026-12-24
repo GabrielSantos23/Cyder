@@ -5,11 +5,11 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import '../local_profile.dart' show profileVersion;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../api.dart';
 import '../art.dart';
 import '../artist_page.dart';
 import '../confirm_dialog.dart';
@@ -23,16 +23,13 @@ import '../main.dart' show audio;
 import '../offline_manager.dart';
 import '../player_extras.dart' show favoritesVersion;
 import '../poly_settings_controls.dart' show PolySettingsSwitch;
-import '../profile_page.dart' show profileVersion;
 import '../settings_page.dart' show tick;
 import '../silk_wave.dart' show PolySilkWave;
-import '../shared_playlist_page.dart' show sharePlaylist;
 import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
 import '../spotify_mode.dart';
 import '../src/rust/api/core.dart';
 import '../src/rust/api/library.dart';
 import '../src/rust/api/spotify.dart' show SpotifyItem;
-import '../sync.dart' show scheduleSync, syncVersion;
 import '../tile_order.dart';
 import '../year_review_data.dart' show shouldShowPublicYearReviewBanner;
 import '../year_review_page.dart' show YearReviewBannerCard;
@@ -41,61 +38,6 @@ import 'desktop_motion.dart'
 import 'desktop_search_and_detail_views.dart' show SpotifyItemsGrid;
 import 'desktop_theme_tokens.dart' show DesktopNavController, DesktopNavTab;
 import 'desktop_theme_tokens.dart' show DesktopTokens;
-
-/// Safely renames a playlist on desktop while preserving all `source == 'local'`
-/// tracks across every playlist (even across `sync_import` local-track filters).
-Future<bool> renameDesktopPlaylistSafely(
-  String playlistId,
-  String cleanName,
-) async {
-  final before = await playlists();
-  final localTracksByPl = <String, List<Track>>{
-    for (final pl in before)
-      if (pl.tracks.any((t) => t.source == 'local'))
-        pl.id: List<Track>.of(pl.tracks),
-  };
-
-  final raw = await syncExport(key: 'playlists');
-  final lines = <String>[];
-  var replaced = false;
-  for (final line in raw.split('\n')) {
-    if (line.isEmpty) continue;
-    final parts = line.split('\x1e');
-    if (parts.length >= 2 && parts[0] == playlistId) {
-      parts[1] = cleanName;
-      lines.add(parts.join('\x1e'));
-      replaced = true;
-    } else {
-      lines.add(line);
-    }
-  }
-  if (!replaced) {
-    final existed = before.any((pl) => pl.id == playlistId);
-    if (!existed) return false;
-    lines.add('$playlistId\x1e$cleanName\x1e');
-  }
-  await syncImport(key: 'playlists', value: lines.join('\n'));
-
-  if (localTracksByPl.isNotEmpty) {
-    final after = await playlists();
-    final afterById = {for (final pl in after) pl.id: pl};
-    for (final entry in localTracksByPl.entries) {
-      final afterPl = afterById[entry.key];
-      if (afterPl == null) continue;
-      final afterLocalKeys = {
-        for (final t in afterPl.tracks)
-          if (t.source == 'local') '${t.source}:${t.id}',
-      };
-      final missingLocal = entry.value.any(
-        (t) => t.source == 'local' && !afterLocalKeys.contains('${t.source}:${t.id}'),
-      );
-      if (missingLocal) {
-        await reorderPlaylistTracks(id: entry.key, tracks: entry.value);
-      }
-    }
-  }
-  return true;
-}
 
 /// Shows a playlist create/rename dialog whose [TextEditingController] is owned
 /// by a stateful dialog body and disposed cleanly after route exit completes.
@@ -218,13 +160,6 @@ class DesktopLibraryView extends StatefulWidget {
   State<DesktopLibraryView> createState() => _DesktopLibraryViewState();
 }
 
-/// Clears static desktop library caches on sign-out or account switch.
-void resetDesktopLibraryMemoryCache() {
-  _DesktopLibraryViewState._cachedPlaylists = {};
-  _DesktopLibraryViewState._cachedPlaylistOrder = const [];
-  _DesktopLibraryViewState._cachedFavorites = const [];
-}
-
 class _DesktopLibraryViewState extends State<DesktopLibraryView> {
   static Map<String, PlaylistInfo> _cachedPlaylists = {};
   static List<PlaylistInfo> _cachedPlaylistOrder = const [];
@@ -270,7 +205,6 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
     widget.nav.addListener(_onNavChanged);
     favoritesVersion.addListener(_scheduleReload);
     playlistsVersion.addListener(_scheduleReload);
-    syncVersion.addListener(_scheduleReload);
     downloadsVersion.addListener(_scheduleRefreshDownloads);
     _syncAudioState();
     _hookAudio();
@@ -363,7 +297,6 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
     }
     favoritesVersion.removeListener(_scheduleReload);
     playlistsVersion.removeListener(_scheduleReload);
-    syncVersion.removeListener(_scheduleReload);
     downloadsVersion.removeListener(_scheduleRefreshDownloads);
     _mediaSub?.cancel();
     _playingSub?.cancel();
@@ -429,14 +362,12 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
       return;
     }
     _loading = true;
-    final gen = Api.instance.sessionGeneration;
     try {
       await _order.load().catchError((_) {});
       final r = await Future.wait([
         playlists().catchError((_) => <PlaylistInfo>[]),
         favorites().catchError((_) => <Track>[]),
       ]);
-      if (gen != Api.instance.sessionGeneration) return;
       final pls = r[0] as List<PlaylistInfo>;
       final favs = r[1] as List<Track>;
       final byId = {for (final p in pls) p.id: p};
@@ -460,7 +391,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
       });
       _scheduleRefreshDownloads();
     } catch (_) {
-      if (mounted && gen == Api.instance.sessionGeneration && !_loaded) {
+      if (mounted && !_loaded) {
         setState(() => _loaded = true);
       }
     } finally {
@@ -513,10 +444,6 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
     );
     if (croppedPath == null) return null;
     try {
-      if (Api.instance.signedIn) {
-        final bytes = await File(croppedPath).readAsBytes();
-        return await Api.instance.uploadCover(bytes);
-      }
       final dir = await getApplicationSupportDirectory();
       final dst = '${dir.path}/tile_cover_${DateTime.now().millisecondsSinceEpoch}.jpg';
       await File(croppedPath).copy(dst);
@@ -605,11 +532,10 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
     if (clean.isEmpty || clean == p.name) return;
 
     try {
-      final ok = await renameDesktopPlaylistSafely(p.id, clean);
+      final ok = await renamePlaylist(id: p.id, name: clean);
       if (!ok) return;
       playlistsVersion.value++;
       profileVersion.value++;
-      scheduleSync();
       if (mounted) {
         await _loadData();
         if (!mounted) return;
@@ -622,36 +548,6 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('Não deu certo'))),
         );
-      }
-    }
-  }
-
-  Future<void> _sharePlaylistLink(PlaylistInfo p) async {
-    final messenger = ScaffoldMessenger.of(context);
-    if (p.tracks.isEmpty) {
-      messenger.showSnackBar(SnackBar(content: Text(tr('A playlist ainda não tem faixas'))));
-      return;
-    }
-    try {
-      final url = await Api.instance.sharePlaylist(p.id, p.name, p.tracks);
-      await Clipboard.setData(ClipboardData(text: url));
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('${tr('Link copiado')}: $url'),
-          action: SnackBarAction(
-            label: tr('Compartilhar'),
-            onPressed: () {
-              if (mounted) sharePlaylist(context, p);
-            },
-          ),
-        ),
-      );
-    } on ApiException catch (e) {
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    } catch (_) {
-      if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(tr('Não deu certo — verifique a internet'))));
       }
     }
   }
@@ -1383,7 +1279,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
       case 'reset_cover':
         if (p != null) await _resetPlaylistCover(p);
       case 'share':
-        if (p != null) await _sharePlaylistLink(p);
+        if (p != null) await sharePlaylist(context, p);
       case 'delete':
         if (p != null) await _deletePlaylistConfirm(p);
     }
@@ -1951,7 +1847,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
       case 'style':
         await showCustomizeFavoritesSheet(context);
       case 'share':
-        if (playlist != null) await _sharePlaylistLink(playlist);
+        if (playlist != null) await sharePlaylist(context, playlist);
       case 'toggle_auto_dl':
         if (isFav) {
           await OfflineManager.instance.setAutoOfflineFavs(!autoDlOn);
@@ -2083,7 +1979,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
               Text(downloaded ? tr('Remover do offline') : tr('Baixar')),
             ]),
           ),
-        if (trackLink(t) != null)
+        if (sourceLink(t) != null)
           PopupMenuItem(
             value: 'copy',
             child: Row(children: [
@@ -2143,7 +2039,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
           await removeTrackDownload(t);
         }
       case 'copy':
-        final link = await shareLink(t);
+        final link = sourceLink(t);
         if (link != null) {
           await Clipboard.setData(ClipboardData(text: link));
           messenger.showSnackBar(SnackBar(content: Text(tr('Link copiado'))));

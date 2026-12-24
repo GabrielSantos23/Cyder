@@ -9,15 +9,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../anim_settings.dart';
-import '../api.dart';
 import '../app_gradient.dart';
 import '../art.dart';
 import '../audio.dart';
-import '../avatar.dart';
 import '../color_pipette.dart';
 import '../confirm_dialog.dart';
 import '../downloads_page.dart';
-import '../feedback_sheet.dart';
 import '../flow_surface.dart' show FlowTextVeil;
 import '../history.dart';
 import '../i18n.dart';
@@ -27,16 +24,11 @@ import '../lyric_hit.dart' show refetchAllLyrics;
 import '../lyric_sources.dart';
 import '../main.dart';
 import '../music_folder.dart';
-import '../notifications.dart';
 import '../offline_manager.dart';
 import '../poly_minimal_icons.dart';
 import '../poly_settings_controls.dart';
-import '../profile_model.dart';
-import '../profile_page.dart';
-import '../profile_theme_source_card.dart';
 import '../settings_page.dart';
 import '../smart_wave.dart';
-import '../social.dart';
 import '../wave_taste_picker.dart'
     show WaveFollowedArtistsPreview, showWaveTastePickerDialog;
 import '../src/rust/api/core.dart';
@@ -50,6 +42,7 @@ import 'desktop_dialogs.dart';
 import 'desktop_hotkeys.dart';
 import 'desktop_motion.dart';
 import 'desktop_theme_tokens.dart';
+import 'feedback.dart';
 import '../spotify_mode.dart';
 import 'soloist.dart';
 import 'updater.dart';
@@ -234,20 +227,12 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
     if (_shakingWave) return;
     tick();
     setState(() => _shakingWave = true);
-    final gen = Api.instance.sessionGeneration;
     try {
-      final ok = await shakeSmartWave();
-      if (!mounted || Api.instance.sessionGeneration != gen) {
-        return;
-      }
-      if (!ok) {
-        _snack(tr('Não foi possível atualizar a onda — tente de novo'));
-        return;
-      }
+      shakeSmartWave();
       _rebuildWaveIfPlaying();
       _snack(tr('Onda agitada — escolhendo um fluxo novo'));
     } catch (_) {
-      if (mounted && Api.instance.sessionGeneration == gen) {
+      if (mounted) {
         _snack(tr('Não foi possível atualizar a onda — tente de novo'));
       }
     } finally {
@@ -542,25 +527,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
     );
   }
 
-  Future<void> _openPrivacyDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => const _DesktopPrivacyDialog(),
-    );
-  }
-
-  Future<void> _openFriendsDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => _DesktopFriendsDialog(
-        onOpenUser: (handle) {
-          Navigator.of(ctx).pop();
-          widget.nav.openUserProfileView(handle);
-        },
-      ),
-    );
-  }
-
   Future<void> _clearCacheConfirmed() async {
     final ok = await showPolyConfirmDialog(
       context,
@@ -593,7 +559,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       await clearOfflineIndex();
       await clearMusicFolder();
       await setSetting(key: 'flutter_downloads_v1', value: '');
-      OfflineManager.instance.resetForAccountSwitch();
+      OfflineManager.instance.stopAutoDownloads();
       await _loadStorageState();
       _snack(tr('Faixas baixadas excluídas'));
     } catch (e) {
@@ -859,19 +825,11 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       ),
       _SettingsSearchItem(
         title: tr('Modo anônimo'),
-        subtitle: tr('Não salvar o histórico nem mostrar o status aos amigos'),
+        subtitle: tr('Não salvar o histórico de reprodução'),
         tab: 3,
         tabLabel: tr('Privacidade'),
         icon: PolyIconKind.shield,
-        keywords: 'anônimo privacidade ocultar status amigos não salvar',
-      ),
-      _SettingsSearchItem(
-        title: tr('Notificações e conta'),
-        subtitle: tr('Sessões ativas, segurança e avisos'),
-        tab: 3,
-        tabLabel: tr('Privacidade'),
-        icon: PolyIconKind.bell,
-        keywords: 'notificações conta perfil senha e-mail telegram sair sessões',
+        keywords: 'anônimo privacidade ocultar não salvar',
       ),
       _SettingsSearchItem(
         title: tr('Cache e limite de memória'),
@@ -915,8 +873,8 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
         keywords: 'histórico limpar busca estatísticas reproduções',
       ),
       _SettingsSearchItem(
-        title: tr('Feedback e suporte'),
-        subtitle: tr('Relatar um bug, sugerir uma ideia ou abrir seus chamados'),
+        title: tr('Feedback'),
+        subtitle: tr('Relatar um erro ou sugerir uma melhoria na página do app no GitHub'),
         tab: 4,
         tabLabel: tr('Dados e sistema'),
         icon: PolyIconKind.feedback,
@@ -2299,7 +2257,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
                   options: [
                     PolyDropdownOption(
                       value: AnimationQuality.smooth,
-                      label: tr('Todos'),
+                      label: tr('Fluidas'),
                     ),
                     PolyDropdownOption(
                       value: AnimationQuality.reduced,
@@ -2339,7 +2297,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
                     ),
                     PolyDropdownOption(
                       value: AnimPausePolicy.never,
-                      label: tr('Sempre'),
+                      label: tr('Nunca'),
                     ),
                   ],
                   onChanged: (v) {
@@ -2416,13 +2374,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildTwoColSplit(leftCol, rightCol),
-            const SizedBox(height: 24),
-            _SettingsSection(
-              title: tr('Perfil'),
-              children: const [
-                ProfileThemeSourcePanel(desktop: true),
-              ],
-            ),
           ],
         ),
     };
@@ -2466,13 +2417,12 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
         waveCharacter,
         waveDurationFilter,
         waveShowStreak,
-        waveWarm,
         waveListenedCount,
         waveStreak,
         waveBans,
       ]),
       builder: (_, _) {
-        final warm = waveWarm.value || waveListenedCount.value >= 30;
+        final warm = waveListenedCount.value >= 30;
         final leftCol = _SettingsSection(
           title: tr('Fluxo personalizado'),
           children: [
@@ -3142,19 +3092,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
             ),
           ),
         ),
-        _SettingsRow(
-          icon: Icons.lock_person_rounded,
-          minimalIcon: PolyIconKind.shield,
-          iconColor: ink2,
-          title: tr('Visibilidade do perfil'),
-          subtitle: tr(
-            'Quem vê o perfil, as estatísticas, as playlists e os convites',
-          ),
-          trailing: PolySettingsButton(
-            label: tr('Configurar'),
-            onPressed: _openPrivacyDialog,
-          ),
-        ),
       ],
     );
 
@@ -3162,36 +3099,24 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsSection(
-          title: tr('Comunidade e ajuda'),
+          title: tr('Ajuda'),
           children: [
-            _SettingsRow(
-              icon: Icons.group_rounded,
-              minimalIcon: PolyIconKind.together,
-              iconColor: ink2,
-              title: tr('Amigos e pedidos'),
-              subtitle: tr('Busca de usuários, amigos e pedidos de amizade'),
-              trailing: PolySettingsButton(
-                label: tr('Abrir'),
-                onPressed: _openFriendsDialog,
-              ),
-            ),
             _SettingsRow(
               icon: Icons.feedback_outlined,
               minimalIcon: PolyIconKind.feedback,
               iconColor: ink2,
               title: tr('Feedback'),
-              subtitle: tr(
-                'Relatar um erro, sugerir uma melhoria ou falar com o suporte',
-              ),
+              subtitle: tr('Relatar um erro ou sugerir uma melhoria na página do app no GitHub'),
               trailing: PolySettingsButton(
                 label: tr('Escrever'),
-                onPressed: () => showDesktopFeedbackDialog(context),
+                onPressed: () async {
+                  final problem = await openFeedback();
+                  if (problem != null) _snack(problem);
+                },
               ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        const FeedbackSettingsCard(),
       ],
     );
 
@@ -3276,7 +3201,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
               ),
             ),
             _DesktopAutoDownloadSettingsRows(ink2: ink2),
-            if (canOpenYearReview())
+            if (isYearReviewWindowOpen())
               _SettingsRow(
                 icon: Icons.auto_awesome_rounded,
                 minimalIcon: PolyIconKind.pbCosmic,
@@ -3353,8 +3278,6 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        const FeedbackSettingsCard(),
       ],
     );
 
@@ -3576,85 +3499,6 @@ class _SettingsRow extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: content,
-      ),
-    );
-  }
-}
-
-class _SegmentedPills<T> extends StatelessWidget {
-  const _SegmentedPills({
-    required this.value,
-    required this.options,
-    required this.onChanged,
-  });
-
-  final T value;
-  final List<({T value, String label, IconData? icon})> options;
-  final ValueChanged<T> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: cs.onSurface.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: cs.onSurface.withValues(alpha: 0.09)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final opt in options)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => onChanged(opt.value),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: value == opt.value
-                        ? cs.primary.withValues(alpha: 0.20)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (opt.icon != null) ...[
-                        Icon(
-                          opt.icon,
-                          size: 14,
-                          color: value == opt.value
-                              ? cs.primary
-                              : cs.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 5),
-                      ],
-                      Text(
-                        opt.label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: value == opt.value
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: value == opt.value
-                              ? cs.onSurface
-                              : cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -5146,16 +4990,13 @@ class _DesktopWaveBansDialog extends StatelessWidget {
                           trailing: TextButton(
                             onPressed: () async {
                               try {
-                                await unbanWaveArtist(
-                                  entry.ak,
-                                  artist: entry.name,
-                                );
+                                await unbanWaveArtist(entry.ak);
                               } catch (_) {
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        tr('Não deu certo — verifique a internet'),
+                                        tr('Não deu certo'),
                                       ),
                                     ),
                                   );
@@ -5370,664 +5211,6 @@ class _DesktopWasapiDialog extends StatelessWidget {
               ),
             ],
           ),
-    );
-  }
-}
-
-class _DesktopPrivacyDialog extends StatefulWidget {
-  const _DesktopPrivacyDialog();
-
-  @override
-  State<_DesktopPrivacyDialog> createState() => _DesktopPrivacyDialogState();
-}
-
-class _DesktopPrivacyDialogState extends State<_DesktopPrivacyDialog> {
-  bool _loading = true;
-  bool _saving = false;
-  ProfilePrivacy _priv = const ProfilePrivacy();
-  NotifyPrefs? _notify;
-  Friends _friends = Friends(const [], const [], const []);
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (_inWidgetTest) {
-      setState(() => _loading = false);
-      return;
-    }
-    try {
-      final p = await loadPrivacy();
-      NotifyPrefs? np;
-      try {
-        np = await loadNotifyPrefs();
-      } catch (_) {}
-      Friends fr = Friends(const [], const [], const []);
-      try {
-        fr = await loadFriends();
-      } catch (_) {}
-      if (!mounted) return;
-      setState(() {
-        _priv = p;
-        _notify = np;
-        _friends = fr;
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    setState(() => _saving = true);
-    try {
-      await savePrivacy(_priv);
-      if (_notify != null) {
-        await saveNotifyPrefs(_notify!);
-      }
-      if (!mounted) return;
-      Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${tr('Erro')}: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Widget _visRow(String label, Vis value, ValueChanged<Vis> onChanged) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 13.5))),
-          _SegmentedPills<Vis>(
-            value: value,
-            options: [
-              (value: Vis.everyone, label: tr('Todos'), icon: null),
-              (value: Vis.friends, label: tr('Amigos'), icon: null),
-              (value: Vis.nobody, label: tr('Ninguém'), icon: null),
-            ],
-            onChanged: onChanged,
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _buildSettingsDialog(
-      context,
-      maxWidth: 560,
-      maxHeight: 640,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-              Row(
-                children: [
-                  const Icon(Icons.lock_person_rounded, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      tr('Configurações de privacidade'),
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (_loading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Center(child: PolyLiquidLoader()),
-                )
-              else
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _visRow(
-                          tr('Status de atividade'),
-                          _priv.activity,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(activity: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Estatísticas'),
-                          _priv.stats,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(stats: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Vitrine'),
-                          _priv.showcase,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(showcase: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Playlists'),
-                          _priv.playlists,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(playlists: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Amigos e seguindo'),
-                          _priv.social,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(social: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Artistas seguidos'),
-                          _priv.follows,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(follows: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Comentários'),
-                          _priv.comments,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(comments: v),
-                          ),
-                        ),
-                        _visRow(
-                          tr('Data de cadastro'),
-                          _priv.joined,
-                          (v) => setState(
-                            () => _priv = _priv.copyWith(joined: v),
-                          ),
-                        ),
-                        if (_notify != null) ...[
-                          const SizedBox(height: 12),
-                          Divider(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.10),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            tr('Convites para ouvir junto'),
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _SegmentedPills<String>(
-                            value: _notify!.lobbyInvitePrivacy,
-                            options: [
-                              (
-                                value: 'friends',
-                                label: tr('Amigos'),
-                                icon: null
-                              ),
-                              (
-                                value: 'exceptions',
-                                label: tr('Exceções'),
-                                icon: null
-                              ),
-                              (value: 'nobody', label: tr('Ninguém'), icon: null),
-                            ],
-                            onChanged: (mode) => setState(
-                              () => _notify!.lobbyInvitePrivacy = mode,
-                            ),
-                          ),
-                          if (_notify!.lobbyInvitePrivacy == 'exceptions') ...[
-                            const SizedBox(height: 10),
-                            _SegmentedPills<String>(
-                              value: _notify!.lobbyInviteExceptions.mode,
-                              options: [
-                                (
-                                  value: 'disallow',
-                                  label: tr('Todos, exceto'),
-                                  icon: null
-                                ),
-                                (
-                                  value: 'allow',
-                                  label: tr('Somente selecionados'),
-                                  icon: null
-                                ),
-                              ],
-                              onChanged: (m) => setState(
-                                () => _notify!.lobbyInviteExceptions.mode = m,
-                              ),
-                            ),
-                            if (_friends.friends.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  for (final f in _friends.friends)
-                                    FilterChip(
-                                      label: Text(
-                                        f.name.isNotEmpty
-                                            ? f.name
-                                            : '@${f.username ?? f.id}',
-                                      ),
-                                      selected: _notify!
-                                          .lobbyInviteExceptions.userIds
-                                          .contains(f.id),
-                                      onSelected: (sel) {
-                                        final set = {
-                                          ..._notify!
-                                              .lobbyInviteExceptions.userIds,
-                                        };
-                                        if (sel) {
-                                          set.add(f.id);
-                                        } else {
-                                          set.remove(f.id);
-                                        }
-                                        setState(() {
-                                          _notify!.lobbyInviteExceptions.userIds =
-                                              set.toList();
-                                        });
-                                      },
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text(tr('Cancelar')),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _loading || _saving ? null : _save,
-                    child: Text(_saving ? tr('Salvando...') : tr('Salvar')),
-                  ),
-                ],
-              ),
-            ],
-          ),
-    );
-  }
-}
-
-class _DesktopFriendsDialog extends StatefulWidget {
-  const _DesktopFriendsDialog({required this.onOpenUser});
-
-  final ValueChanged<String> onOpenUser;
-
-  @override
-  State<_DesktopFriendsDialog> createState() => _DesktopFriendsDialogState();
-}
-
-class _DesktopFriendsDialogState extends State<_DesktopFriendsDialog> {
-  final TextEditingController _search = TextEditingController();
-  Friends _friends = Friends(const [], const [], const []);
-  List<ProfileUser> _results = const [];
-  final Set<int> _busyIds = <int>{};
-  int _searchSeq = 0;
-  bool _loading = true;
-  bool _searching = false;
-  Timer? _debounce;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _search.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    if (_inWidgetTest) {
-      setState(() => _loading = false);
-      return;
-    }
-    try {
-      final fr = await loadFriends();
-      if (!mounted) return;
-      setState(() {
-        _friends = fr;
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  void _onQueryChanged(String q) {
-    _debounce?.cancel();
-    final trimmed = q.trim();
-    final seq = ++_searchSeq;
-    if (trimmed.isEmpty) {
-      setState(() {
-        _results = const [];
-        _searching = false;
-      });
-      return;
-    }
-    if (_inWidgetTest) return;
-    _debounce = Timer(const Duration(milliseconds: 280), () async {
-      if (!mounted || seq != _searchSeq) return;
-      setState(() => _searching = true);
-      try {
-        final list = await searchPeople(trimmed);
-        if (!mounted || seq != _searchSeq) return;
-        setState(() => _results = list);
-      } catch (_) {
-      } finally {
-        if (mounted && seq == _searchSeq) {
-          setState(() => _searching = false);
-        }
-      }
-    });
-  }
-
-  Future<void> _runFriendAction(
-    ProfileUser u,
-    Future<void> Function() action,
-  ) async {
-    if (_busyIds.contains(u.id)) return;
-    setState(() => _busyIds.add(u.id));
-    try {
-      await action();
-      invalidateProfileCache();
-      profileVersion.value++;
-      if (!mounted) return;
-      await _load();
-    } catch (e) {
-      if (mounted) {
-        final msg = e is ApiException && e.code != 'network'
-            ? e.message
-            : tr('Não deu certo — verifique a internet');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg)),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _busyIds.remove(u.id));
-      } else {
-        _busyIds.remove(u.id);
-      }
-    }
-  }
-
-  String _targetOf(ProfileUser u) =>
-      (u.username != null && u.username!.isNotEmpty) ? u.username! : 'id:${u.id}';
-
-  Widget _userTile(ProfileUser u, Widget action) {
-    final cs = Theme.of(context).colorScheme;
-    final name = u.name.isNotEmpty ? u.name : '@${u.username ?? u.id}';
-    final subtitle =
-        (u.username != null && u.username!.isNotEmpty) ? '@${u.username}' : '';
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: _UserAvatarCircle(url: u.avatarUrl, name: name, size: 36),
-      title: Row(
-        children: [
-          Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
-          if (u.tester) ...[const SizedBox(width: 6), const BetaBadge()],
-        ],
-      ),
-      subtitle: subtitle.isNotEmpty
-          ? Text(
-              subtitle,
-              style: TextStyle(
-                fontSize: 12,
-                color: cs.onSurfaceVariant,
-              ),
-            )
-          : null,
-      trailing: action,
-      onTap: () => widget.onOpenUser(_targetOf(u)),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return _buildSettingsDialog(
-      context,
-      maxWidth: 500,
-      maxHeight: 580,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-              Row(
-                children: [
-                  const Icon(Icons.group_rounded, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      tr('Amigos e pedidos'),
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _search,
-                onChanged: _onQueryChanged,
-                decoration: InputDecoration(
-                  hintText: tr('Buscar por @username ou nome...'),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  isDense: true,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (_loading || _searching)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 28),
-                  child: Center(child: PolyLiquidLoader()),
-                )
-              else
-                Flexible(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      if (_search.text.trim().isNotEmpty) ...[
-                        if (_results.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 20),
-                            child: Center(
-                              child: Text(
-                                tr('Ninguém encontrado'),
-                                style: TextStyle(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          )
-                        else
-                          for (final u in _results)
-                            _userTile(
-                              u,
-                              FilledButton.tonal(
-                                onPressed: _busyIds.contains(u.id)
-                                    ? null
-                                    : () => _runFriendAction(
-                                          u,
-                                          () => Api.instance
-                                              .addFriend(_targetOf(u)),
-                                        ),
-                                child: Text(tr('Adicionar')),
-                              ),
-                            ),
-                      ] else ...[
-                        if (_friends.incoming.isNotEmpty) ...[
-                          Text(
-                            tr('Pedidos recebidos'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                          for (final u in _friends.incoming)
-                            _userTile(
-                              u,
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  FilledButton.tonal(
-                                    onPressed: _busyIds.contains(u.id)
-                                        ? null
-                                        : () => _runFriendAction(
-                                              u,
-                                              () => Api.instance
-                                                  .addFriend(_targetOf(u)),
-                                            ),
-                                    child: Text(tr('Aceitar')),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  IconButton(
-                                    tooltip: tr('Recusar'),
-                                    onPressed: _busyIds.contains(u.id)
-                                        ? null
-                                        : () => _runFriendAction(
-                                              u,
-                                              () => Api.instance
-                                                  .removeFriend(_targetOf(u)),
-                                            ),
-                                    icon: const Icon(Icons.close_rounded),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          const SizedBox(height: 8),
-                        ],
-                        if (_friends.friends.isNotEmpty) ...[
-                          Text(
-                            tr('Amigos'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                          for (final u in _friends.friends)
-                            _userTile(
-                              u,
-                              TextButton(
-                                onPressed: _busyIds.contains(u.id)
-                                    ? null
-                                    : () => _runFriendAction(
-                                          u,
-                                          () => Api.instance
-                                              .removeFriend(_targetOf(u)),
-                                        ),
-                                child: Text(tr('Excluir')),
-                              ),
-                            ),
-                        ] else if (_friends.incoming.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 28),
-                            child: Center(
-                              child: Text(
-                                tr('Você ainda não tem amigos'),
-                                style: TextStyle(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ],
-                  ),
-                ),
-            ],
-          ),
-    );
-  }
-}
-
-class _UserAvatarCircle extends StatelessWidget {
-  const _UserAvatarCircle({
-    required this.url,
-    required this.name,
-    required this.size,
-  });
-
-  final String? url;
-  final String name;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final trimmed = name.trim();
-    final letter = trimmed.isNotEmpty
-        ? String.fromCharCode(trimmed.runes.first).toUpperCase()
-        : '?';
-    Widget fallback() => Container(
-          width: size,
-          height: size,
-          color: cs.primary.withValues(alpha: 0.2),
-          alignment: Alignment.center,
-          child: Text(
-            letter,
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: cs.primary,
-            ),
-          ),
-        );
-
-    return ClipOval(
-      child: (url != null && url!.isNotEmpty && !_inWidgetTest)
-          ? Image(
-              image: artProvider(url!, size: size),
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => fallback(),
-            )
-          : fallback(),
     );
   }
 }

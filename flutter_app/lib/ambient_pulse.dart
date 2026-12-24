@@ -7,10 +7,10 @@ import 'anim_settings.dart' show AnimationQuality;
 
 /// Shared VSync-aligned pulse driving ambient visual motion.
 ///
-/// Runs at full native VSync frame rate (`Duration.zero`, zero timer throttling)
-/// in `smooth` mode, throttles via `Timer` in `reduced`, and schedules zero
-/// timers or frame callbacks (`0.0%` GPU) when `off` or when no listener is
-/// subscribed.
+/// In `smooth` mode waits [_restBetweenFrames] and then takes the next VSync
+/// frame (about 30-38 fps on any display), throttles via `Timer` in `reduced`,
+/// and schedules nothing when `off` or when no listener is subscribed. Slow
+/// background motion looks the same as at the native rate, for half the CPU.
 class AmbientPulse {
   AmbientPulse._();
 
@@ -18,6 +18,8 @@ class AmbientPulse {
 
   static bool get isWidgetTest =>
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+  static const Duration _restBetweenFrames = Duration(milliseconds: 20);
 
   Duration _idlePeriod = Duration.zero;
   Duration _activePeriod = Duration.zero;
@@ -31,6 +33,7 @@ class AmbientPulse {
   Duration? _lastVsyncStamp;
   bool _useVsync = true;
   int? _frameCallbackId;
+  Timer? _restTimer;
   int _frameToken = 0;
   bool _paused = false;
   bool _forceDisabled = false;
@@ -112,6 +115,8 @@ class AmbientPulse {
   void _cancelScheduledFrame() {
     final id = _frameCallbackId;
     _frameCallbackId = null;
+    _restTimer?.cancel();
+    _restTimer = null;
     _frameToken++;
     if (id != null) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(id);
@@ -144,7 +149,7 @@ class AmbientPulse {
       _timer = null;
       _timerPeriod = null;
       _lastTickAt = null;
-      if (_frameCallbackId == null) {
+      if (_frameCallbackId == null && _restTimer == null) {
         _scheduleNextFrame();
         SchedulerBinding.instance.ensureVisualUpdate();
       }
@@ -188,7 +193,10 @@ class AmbientPulse {
         !_skipForWidgetTest &&
         (_idleListeners.isNotEmpty || _activeListeners.isNotEmpty) &&
         _frameCallbackId == null) {
-      _scheduleNextFrame();
+      _restTimer ??= Timer(_restBetweenFrames, () {
+        _restTimer = null;
+        _scheduleNextFrame();
+      });
     }
   }
 

@@ -1,4 +1,4 @@
-// Shared «Minha Onda» curated collections, personalized Wave Hub loader,
+// Shared «Minha Onda» curated collections,
 // instant local generators (On Repeat, Time Capsule, Moment of Day), daily
 // cache, recommended artists, and playback/navigation helpers for Desktop & Mobile.
 import 'dart:async';
@@ -7,7 +7,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'api.dart' show Api;
 import 'artist_avatars.dart' show lookupArtistAvatar;
 import 'audio.dart' show PolyAudioHandler;
 import 'desktop/desktop_theme_tokens.dart' show DesktopNavScope;
@@ -16,14 +15,14 @@ import 'i18n.dart' show tr;
 import 'library_page.dart' show playlistsVersion;
 import 'main.dart' show audio;
 import 'offline_manager.dart' show OfflineManager;
-import 'search_source_preset.dart' show loadArtistWithServerFallback, normalizeArtistSource;
+import 'search_source_preset.dart' show loadArtist, normalizeArtistSource;
 import 'smart_wave.dart'
     show
         fastLocalRelatedPool,
         filterWaveTracks,
         readSavedSmartWaveCache,
         smartWave,
-        trackFromServerJson;
+        trackFromJson;
 import 'src/rust/api/core.dart' show Track, artist, related, searchIn, trackFromLink;
 import 'src/rust/api/library.dart'
     show
@@ -37,7 +36,6 @@ import 'src/rust/api/library.dart'
         playlists,
         setSetting,
         topArtists;
-import 'sync.dart' show scheduleSync;
 import 'wave_collection_page.dart' show WaveCollectionPage;
 
 bool _isWidgetTest() {
@@ -96,25 +94,6 @@ class WaveCollection {
 
 }
 
-/// Server taste summary returned by `GET /api/music/wave/hub`.
-class WaveHubData {
-  const WaveHubData({
-    required this.topGenres,
-    required this.topEras,
-    required this.topArtists,
-    required this.similarArtists,
-    required this.moodReady,
-    required this.listenedCount,
-  });
-
-  final List<({String slug, String label, String kind, double weight})> topGenres;
-  final List<int> topEras;
-  final List<({String name, int plays, double score})> topArtists;
-  final List<({String name, String because})> similarArtists;
-  final bool moodReady;
-  final int listenedCount;
-}
-
 /// Artist pick for the «Artistas para você» shelf (top, followed, or similar).
 class WaveArtistPick {
   const WaveArtistPick({
@@ -132,143 +111,6 @@ class WaveArtistPick {
   final bool isSimilar;
 }
 
-// ───────────────────────── Wave Hub fetch & 10-min cache ─────────────────────────
-
-const Duration _hubCacheTtl = Duration(minutes: 10);
-WaveHubData? _hubCache;
-DateTime? _hubCachedAt;
-int? _hubCacheAccountId;
-Future<WaveHubData?>? _hubInFlight;
-
-/// Clears the in-memory Wave Hub cache (e.g. on account switch or in tests).
-void clearWaveHubCache() {
-  _hubCache = null;
-  _hubCachedAt = null;
-  _hubCacheAccountId = null;
-  _hubInFlight = null;
-}
-
-/// Fetches the personalized taste hub (`GET /api/music/wave/hub`) with a 10-minute
-/// in-memory TTL. Safely returns `null` when offline, signed out, or in widget tests.
-Future<WaveHubData?> fetchWaveHub({bool forceRefresh = false}) async {
-  if (_isWidgetTest() || !Api.instance.signedIn) return null;
-  final uid = Api.instance.account.value?.id;
-  if (uid != _hubCacheAccountId) {
-    _hubCache = null;
-    _hubCachedAt = null;
-    _hubCacheAccountId = uid;
-  }
-  if (!forceRefresh &&
-      _hubCache != null &&
-      _hubCachedAt != null &&
-      DateTime.now().difference(_hubCachedAt!) < _hubCacheTtl) {
-    return _hubCache;
-  }
-  if (!forceRefresh && _hubInFlight != null) {
-    return _hubInFlight;
-  }
-
-  final startGen = Api.instance.sessionGeneration;
-  final startResetEpoch = _waveCollectionsResetEpoch;
-  final fut = () async {
-    try {
-      final r = await Api.instance.get(
-        '/api/music/wave/hub',
-        noCache: forceRefresh,
-        timeout: const Duration(seconds: 6),
-      );
-      if (Api.instance.sessionGeneration != startGen ||
-          _waveCollectionsResetEpoch != startResetEpoch) {
-        return null;
-      }
-      final parsed = _parseWaveHub(r);
-      _hubCache = parsed;
-      _hubCachedAt = DateTime.now();
-      _hubCacheAccountId = uid;
-      return parsed;
-    } catch (_) {
-      return _hubCache;
-    } finally {
-      _hubInFlight = null;
-    }
-  }();
-  _hubInFlight = fut;
-  return fut;
-}
-
-WaveHubData _parseWaveHub(Map<String, dynamic> r) {
-  final genres = <({String slug, String label, String kind, double weight})>[];
-  final rawGenres = r['top_genres'];
-  if (rawGenres is List) {
-    for (final item in rawGenres) {
-      if (item is Map) {
-        final slug = (item['slug'] as String? ?? '').trim().toLowerCase();
-        if (slug.isEmpty) continue;
-        final rawLabel = (item['label'] as String? ?? '').trim();
-        final kind = (item['kind'] as String? ?? 'genre').trim();
-        final weight = (item['weight'] as num?)?.toDouble() ?? 1.0;
-        final resolvedLabel =
-            rawLabel.isNotEmpty ? rawLabel : _humanizeGenreSlug(slug);
-        genres.add((slug: slug, label: resolvedLabel, kind: kind, weight: weight));
-      }
-    }
-  }
-
-  final eras = <int>[];
-  final rawEras = r['top_eras'];
-  if (rawEras is List) {
-    for (final item in rawEras) {
-      final yr = item is num
-          ? item.toInt()
-          : int.tryParse(item.toString().replaceAll(RegExp(r'[^0-9]'), ''));
-      if (yr != null && yr >= 1950 && yr <= 2030) {
-        final decade = (yr ~/ 10) * 10;
-        if (!eras.contains(decade)) eras.add(decade);
-      }
-    }
-  }
-
-  final artists = <({String name, int plays, double score})>[];
-  final rawArtists = r['top_artists'];
-  if (rawArtists is List) {
-    for (final item in rawArtists) {
-      if (item is Map) {
-        final name = (item['name'] as String? ?? '').trim();
-        if (name.isEmpty) continue;
-        final plays = (item['plays'] as num?)?.toInt() ?? 0;
-        final score = (item['score'] as num?)?.toDouble() ?? 0.0;
-        artists.add((name: name, plays: plays, score: score));
-      }
-    }
-  }
-
-  final similar = <({String name, String because})>[];
-  final rawSim = r['similar_artists'];
-  if (rawSim is List) {
-    for (final item in rawSim) {
-      if (item is Map) {
-        final name = (item['name'] as String? ?? '').trim();
-        if (name.isEmpty) continue;
-        final because = (item['because'] as String? ??
-                item['from'] as String? ??
-                item['reason'] as String? ??
-                '')
-            .trim();
-        similar.add((name: name, because: because));
-      }
-    }
-  }
-
-  return WaveHubData(
-    topGenres: genres,
-    topEras: eras,
-    topArtists: artists,
-    similarArtists: similar,
-    moodReady: r['mood_ready'] == true,
-    listenedCount: (r['listened_count'] as num?)?.toInt() ?? 0,
-  );
-}
-
 // ───────────────────────── Daily Cache + Stale-While-Revalidate + Fast Race ─────────────────────────
 
 /// Bumped whenever any «Feito para você» daily mix is populated or upgraded in cache,
@@ -277,10 +119,9 @@ final ValueNotifier<int> waveMixesCacheVersion = ValueNotifier<int>(0);
 
 final Map<String, List<Track>> _dailyMemCache = {};
 final Map<String, List<Track>> _staleMemCache = {};
-final Map<String, Future<List<Track>>> _mixServerInFlight = {};
+final Map<String, Future<List<Track>>> _mixInFlight = {};
 final Set<String> _prewarmedDays = {};
 Timer? _prewarmTimer;
-int _waveCollectionsResetEpoch = 0;
 
 /// Optional overrides for deterministic speed/race unit tests.
 @visibleForTesting
@@ -292,7 +133,7 @@ Future<List<Track>> Function(String id)? debugFastLocalMixBuilder;
 void clearDailyMixMemoryCache() {
   _dailyMemCache.clear();
   _staleMemCache.clear();
-  _mixServerInFlight.clear();
+  _mixInFlight.clear();
   _prewarmedDays.clear();
   _prewarmTimer?.cancel();
   _prewarmTimer = null;
@@ -329,34 +170,7 @@ bool _isWithinRecentDays(String dayStr, int maxDays) {
   return diff >= 0 && diff <= maxDays;
 }
 
-String _dailySettingKey(String id) => 'wave_daily_mix_${id}_v1';
-
-const List<String> _persistedDailyMixIds = <String>[
-  'daily',
-  'dejavu',
-  'fresh',
-  'moment_morning',
-  'moment_focus',
-  'moment_evening',
-  'moment_night',
-  'energy_wave',
-  'calm_flow',
-  'deep_mood',
-  'dark_wave',
-];
-
-/// Clears both memory and persisted daily mix caches + Wave Hub cache on sign-out / account switch.
-Future<void> resetWaveCollectionsAccountData() async {
-  _waveCollectionsResetEpoch++;
-  clearWaveHubCache();
-  clearDailyMixMemoryCache();
-  for (final id in _persistedDailyMixIds) {
-    try {
-      await setSetting(key: _dailySettingKey(id), value: '');
-    } catch (_) {}
-  }
-  waveMixesCacheVersion.value++;
-}
+String _dailySettingKey(String id) => 'wave_daily_mix_${id}_v2';
 
 /// Clears both memory and persisted daily cache for [id] so refresh fetches fresh tracks.
 Future<void> invalidateDailyMixCache(String id) async {
@@ -401,8 +215,6 @@ Future<List<Track>> _hydrateStoredListParallel(List rawList) async {
 Future<({List<Track> tracks, bool isFreshToday})> peekBestCachedMix(
   String id,
 ) async {
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _waveCollectionsResetEpoch;
   final today = _todayKey();
   final memKey = '$today:$id';
   final mem = _dailyMemCache[memKey];
@@ -432,10 +244,6 @@ Future<({List<Track> tracks, bool isFreshToday})> peekBestCachedMix(
       return (tracks: const <Track>[], isFreshToday: false);
     }
     final filtered = await _hydrateStoredListParallel(rawList);
-    if (Api.instance.sessionGeneration != startGen ||
-        _waveCollectionsResetEpoch != startEpoch) {
-      return (tracks: const <Track>[], isFreshToday: false);
-    }
     if (filtered.isNotEmpty) {
       if (isToday) {
         _dailyMemCache[memKey] = filtered;
@@ -458,13 +266,9 @@ Future<List<Track>> peekDailyCachedMix(String id) async {
 
 Future<void> _persistDailyMix(
   String id,
-  List<Track> tracks, {
-  int? expectedGen,
-  int? expectedEpoch,
-}) async {
+  List<Track> tracks,
+) async {
   if (tracks.isEmpty) return;
-  if (expectedGen != null && Api.instance.sessionGeneration != expectedGen) return;
-  if (expectedEpoch != null && _waveCollectionsResetEpoch != expectedEpoch) return;
   final trimmed = tracks.take(30).toList();
   final today = _todayKey();
   _dailyMemCache['$today:$id'] = trimmed;
@@ -492,11 +296,13 @@ Future<void> _persistDailyMix(
 }
 
 /// Fast Client-First local mix generator (`~50ms-1000ms` cold) so a user never
-/// stares at a 10-15s spinner while waiting for the server wave engine.
+/// stares at a spinner while the full mix is built.
 Future<List<Track>> _buildFastLocalMix(String id) async {
   if (debugFastLocalMixBuilder != null) {
     return debugFastLocalMixBuilder!(id);
   }
+  // The other mixes have a theme: any quick local songs would not follow it.
+  if (id != 'daily' && id != 'dejavu') return const [];
   try {
     final parts = await Future.wait<List<Track>>([
       readSavedSmartWaveCache().catchError((_) => const <Track>[]),
@@ -537,10 +343,10 @@ Future<List<Track>> _buildFastLocalMix(String id) async {
     ];
 
     List<Track> picked;
-    if (id == 'dejavu' || id == 'fresh') {
+    if (id == 'dejavu') {
       final base = unfamiliarPool.length >= 6 ? unfamiliarPool : discoveryPool;
       picked = List<Track>.of(base)..shuffle(rnd);
-    } else if (id == 'daily') {
+    } else {
       final wavePart = List<Track>.of(discoveryPool)..shuffle(rnd);
       final favPart = List<Track>.of(favs)..shuffle(math.Random(seedInt ^ 0x11));
       picked = <Track>[];
@@ -557,10 +363,6 @@ Future<List<Track>> _buildFastLocalMix(String id) async {
           if (seen.add('${t.source}:${t.id}')) picked.add(t);
         }
       }
-    } else {
-      // Time-of-day moment preset (`moment_morning` / `focus` / `evening` / `night`).
-      final mixed = dedupePool([...discoveryPool, ...favs]);
-      picked = List<Track>.of(mixed)..shuffle(rnd);
     }
 
     if (picked.isEmpty && favs.isNotEmpty) {
@@ -572,42 +374,31 @@ Future<List<Track>> _buildFastLocalMix(String id) async {
   }
 }
 
-Future<List<Track>> _startServerMixUpgrade(
+Future<List<Track>> _startMixBuild(
   String id,
   Future<List<Track>> Function() fetcher,
 ) {
-  final existing = _mixServerInFlight[id];
+  final existing = _mixInFlight[id];
   if (existing != null) return existing;
-  final startGen = Api.instance.sessionGeneration;
-  final startEpoch = _waveCollectionsResetEpoch;
   late final Future<List<Track>> fut;
   fut = () async {
     try {
       final fresh = await filterWaveTracks(await fetcher());
-      if (Api.instance.sessionGeneration != startGen ||
-          _waveCollectionsResetEpoch != startEpoch) {
-        return const <Track>[];
-      }
       if (fresh.isNotEmpty) {
         final trimmed = fresh.take(30).toList();
-        await _persistDailyMix(
-          id,
-          trimmed,
-          expectedGen: startGen,
-          expectedEpoch: startEpoch,
-        );
+        await _persistDailyMix(id, trimmed);
         return trimmed;
       }
       return const <Track>[];
     } catch (_) {
       return const <Track>[];
     } finally {
-      if (identical(_mixServerInFlight[id], fut)) {
-        _mixServerInFlight.remove(id);
+      if (identical(_mixInFlight[id], fut)) {
+        _mixInFlight.remove(id);
       }
     }
   }();
-  _mixServerInFlight[id] = fut;
+  _mixInFlight[id] = fut;
   return fut;
 }
 
@@ -621,44 +412,43 @@ Future<List<Track>> _loadDailyCachedMix(
     if (best.tracks.isNotEmpty) {
       if (!best.isFreshToday) {
         // Stale-while-revalidate: return yesterday's mix in 0ms and refresh silently.
-        unawaited(_startServerMixUpgrade(id, fetcher));
+        unawaited(_startMixBuild(id, fetcher));
       }
       return best.tracks;
     }
   }
 
-  // Launch server smartWave and fast Client-First local mix in parallel!
-  final serverFut = _startServerMixUpgrade(id, fetcher);
+  // Build the full mix and the quick one in parallel.
+  final mixFut = _startMixBuild(id, fetcher);
   final fastLocalFut =
       _buildFastLocalMix(id).catchError((_) => const <Track>[]);
 
   final budget = debugMixFastRaceBudget ?? const Duration(milliseconds: 1400);
-  var serverDone = false;
-  List<Track> serverResult = const [];
-  final trackedServer = serverFut.then((list) {
-    serverDone = true;
-    serverResult = list;
+  var mixDone = false;
+  List<Track> mixResult = const [];
+  final trackedMix = mixFut.then((list) {
+    mixDone = true;
+    mixResult = list;
     return list;
   });
 
   await Future.any<void>([
-    trackedServer.then((_) {}),
+    trackedMix.then((_) {}),
     Future<void>.delayed(budget),
   ]);
 
-  if (serverDone && serverResult.isNotEmpty) {
-    return serverResult;
+  if (mixDone && mixResult.isNotEmpty) {
+    return mixResult;
   }
 
-  // Server is slow (e.g. 10-15s): return fast local mix IMMEDIATELY (~0.3-1.4s!)
-  // while `serverFut` keeps running in the background and upgrades today's cache!
+  // Too slow: play the quick mix while the full one goes on and replaces today's cache.
   final fastLocal = await fastLocalFut;
   if (fastLocal.isNotEmpty) {
     return fastLocal;
   }
 
-  // Brand-new account with empty local library: fall back to awaiting server.
-  return await trackedServer;
+  // Themed mix or empty library: wait for the full one.
+  return await trackedMix;
 }
 
 @visibleForTesting
@@ -679,7 +469,7 @@ Future<Track?> _hydrateStoredTrack({
 }) async {
   if (source.isEmpty || id.isEmpty) return null;
   try {
-    final serverShape = <String, dynamic>{
+    final stored = <String, dynamic>{
       'source': source,
       'id': id,
       'title': title,
@@ -687,7 +477,7 @@ Future<Track?> _hydrateStoredTrack({
       'artwork': artwork,
       'duration_sec': durationSec,
     };
-    final res = await trackFromServerJson(serverShape);
+    final res = await trackFromJson(stored);
     if (res != null) return res;
   } catch (_) {}
   try {
@@ -933,7 +723,7 @@ Future<List<Track>> computeTimeCapsuleTracks() async {
 /// Builds the 6 flagship editorial collections for «Feito para você».
 /// Instant local tracks & today's cached tracks/artworks are hydrated immediately
 /// without blocking on network requests.
-Future<List<WaveCollection>> buildPersonalMixes({WaveHubData? hub}) async {
+Future<List<WaveCollection>> buildPersonalMixes() async {
   final moment = currentMomentPreset();
 
   final bestResults = await Future.wait<({List<Track> tracks, bool isFreshToday})>([
@@ -1247,8 +1037,7 @@ Future<List<WaveCollection>> buildPersonalMixes({WaveHubData? hub}) async {
 void schedulePrewarmPersonalMixes(List<WaveCollection> mixes) {
   if (_isWidgetTest()) return;
   final today = _todayKey();
-  final uid = Api.instance.account.value?.id ?? 0;
-  final dayKey = '$uid:$today:${currentMomentPreset().id}';
+  final dayKey = '$today:${currentMomentPreset().id}';
   if (_prewarmedDays.contains(dayKey)) return;
 
   final targets = [
@@ -1282,7 +1071,7 @@ void schedulePrewarmPersonalMixes(List<WaveCollection> mixes) {
         final alreadyFresh = await peekDailyCachedMix(col.id);
         if (alreadyFresh.isNotEmpty) continue;
         await col.loader().catchError((_) => const <Track>[]);
-        final inflight = _mixServerInFlight[col.id];
+        final inflight = _mixInFlight[col.id];
         if (inflight != null) {
           await inflight.catchError((_) => const <Track>[]);
         }
@@ -1291,23 +1080,11 @@ void schedulePrewarmPersonalMixes(List<WaveCollection> mixes) {
   });
 }
 
-String _humanizeGenreSlug(String slug) {
-  final clean = slug
-      .replaceFirst(RegExp(r'^(g:|f:|it:)'), '')
-      .replaceAll('genre', '')
-      .replaceAll('-', ' ')
-      .replaceAll('_', ' ')
-      .trim();
-  if (clean.isEmpty) return slug;
-  return clean[0].toUpperCase() + clean.substring(1);
-}
-
 // ───────────────────────── Recommended Artists Builder ─────────────────────────
 
-/// Builds the «Artistas para você» shelf mixing local `topArtists()`, `followed()`,
-/// and server `hub.similarArtists` (tagged «Parecido com …»).
+/// Builds the «Artistas para você» shelf mixing `topArtists()`, `followed()` and
+/// artists of the last wave the person does not know yet.
 Future<List<WaveArtistPick>> buildRecommendedArtists({
-  WaveHubData? hub,
   List<Track> fallbackTracks = const [],
 }) async {
   final seen = <String>{};
@@ -1349,7 +1126,7 @@ Future<List<WaveArtistPick>> buildRecommendedArtists({
     );
   }
 
-  // 1. Top artists from local stats / hub.
+  // 1. Top artists from local stats.
   try {
     final top = await topArtists(limit: 8);
     for (final (name, _) in top) {
@@ -1357,40 +1134,23 @@ Future<List<WaveArtistPick>> buildRecommendedArtists({
     }
   } catch (_) {}
 
-  if (hub != null) {
-    for (final a in hub.topArtists.take(6)) {
-      addPick(name: a.name, subtitle: tr('Seu top'));
-    }
-  }
-
-  // 2. Unfamiliar similar artists from Wave Hub (interleaved for freshness!).
-  if (hub != null && hub.similarArtists.isNotEmpty) {
-    final simPicks = <WaveArtistPick>[];
-    for (final s in hub.similarArtists.take(8)) {
-      final clean = s.name.trim();
-      if (clean.isEmpty) continue;
-      final norm = clean.toLowerCase();
-      if (!seen.add(norm)) continue;
-      final sub = s.because.isNotEmpty
-          ? tr('Parecido com {a}').replaceAll('{a}', s.because)
-          : tr('Descobertas');
-      simPicks.add(
-        WaveArtistPick(
-          name: clean,
-          subtitle: sub,
-          source: followedMap[norm]?.source,
-          avatarUrl: followedMap[norm]?.avatar,
-          isSimilar: true,
-        ),
-      );
-    }
-    // Place similar artists starting at slot 2 so the shelf immediately showcases discoveries!
+  // 2. Unknown artists of the last wave, between the known ones.
+  try {
     var insertAt = math.min(2, out.length);
-    for (final pick in simPicks) {
-      out.insert(insertAt, pick);
+    var added = 0;
+    for (final t in await readSavedSmartWaveCache()) {
+      if (added == 6) break;
+      final name = t.artist.split(',').first.trim();
+      final norm = name.toLowerCase();
+      if (name.isEmpty || followedMap.containsKey(norm) || !seen.add(norm)) continue;
+      out.insert(
+        insertAt,
+        WaveArtistPick(name: name, subtitle: tr('Descobertas'), source: t.source, isSimilar: true),
+      );
       insertAt = math.min(insertAt + 2, out.length);
+      added++;
     }
-  }
+  } catch (_) {}
 
   // 3. Followed artists not already listed (reuse single query from step 0).
   for (final f in followedList.take(8)) {
@@ -1510,7 +1270,7 @@ Future<void> playArtistWave(
     final primarySrc = normalizeArtistSource(source);
     List<Track> tracks = const [];
     try {
-      final a = await loadArtistWithServerFallback(source: primarySrc, name: clean)
+      final a = await loadArtist(source: primarySrc, name: clean)
           .timeout(const Duration(seconds: 6));
       tracks = a.tracks;
     } catch (_) {}
@@ -1541,11 +1301,6 @@ Future<void> playArtistWave(
     }
     final seed = tracks.first;
     Future<List<Track>> moreRadio() async {
-      final next = Api.instance.signedIn
-          ? await smartWave(seed: seed, stateless: true)
-              .catchError((_) => const <Track>[])
-          : const <Track>[];
-      if (next.isNotEmpty) return next;
       return await filterWaveTracks(
         await related(source: seed.source, id: seed.id)
             .catchError((_) => const <Track>[]),
@@ -1562,8 +1317,7 @@ Future<void> playArtistWave(
   }
 }
 
-/// Creates a local playlist from [tracks], bumps [playlistsVersion], triggers
-/// sync, and shows a confirmation SnackBar. Returns the created [PlaylistInfo]
+/// Creates a local playlist from [tracks], bumps [playlistsVersion], and shows a confirmation SnackBar. Returns the created [PlaylistInfo]
 /// or `null` if [tracks] is empty or creation failed.
 Future<PlaylistInfo?> saveCollectionAsPlaylistWithResult(
   BuildContext context,
@@ -1583,7 +1337,6 @@ Future<PlaylistInfo?> saveCollectionAsPlaylistWithResult(
         playlistName: p.name,
       ),
     );
-    scheduleSync();
     messenger?.showSnackBar(
       SnackBar(
         content: Text(

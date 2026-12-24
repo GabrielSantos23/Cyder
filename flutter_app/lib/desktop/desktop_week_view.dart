@@ -1,4 +1,4 @@
-// Desktop «Minha semana» view matching `V.week` in `server/src/desktop/views.js`:
+// Desktop «Minha semana» view:
 // borderless silk-wave hero stage (Artist of Week + Catmull-Rom rhythm canvas)
 // and 2-column Top Tracks of the Week chart.
 import 'dart:async';
@@ -7,7 +7,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 
-import '../api.dart' show Api;
 import '../art.dart';
 import '../artist_page.dart';
 import '../artist_avatars.dart' show lookupArtistAvatar;
@@ -36,18 +35,11 @@ class DesktopWeekView extends StatefulWidget {
   State<DesktopWeekView> createState() => _DesktopWeekViewState();
 }
 
-/// Clears static desktop week summary cache on sign-out or account switch.
-void resetDesktopWeekMemoryCache() {
-  _DesktopWeekViewState._cached = null;
-  _DesktopWeekViewState._cachedEpoch = -1;
-}
-
 class _DesktopWeekViewState extends State<DesktopWeekView> {
   static WeekData? _cached;
-  static int _cachedEpoch = -1;
 
   WeekData? _data =
-      _cachedEpoch == Api.instance.sessionGeneration ? _cached : null;
+      _cached;
   late bool _loading = _data == null;
   String? _artistAvatar;
   String? _artistAvatarFor;
@@ -120,13 +112,11 @@ class _DesktopWeekViewState extends State<DesktopWeekView> {
   }
 
   Future<void> _load() async {
-    final epoch = Api.instance.sessionGeneration;
     final seq = ++_loadSeq;
     try {
       final d = await weekSummary();
-      if (epoch != Api.instance.sessionGeneration || seq != _loadSeq) return;
+      if (seq != _loadSeq) return;
       _cached = d;
-      _cachedEpoch = epoch;
       if (!mounted) return;
       final artistName = d.topArtist?.$1;
       setState(() {
@@ -141,7 +131,6 @@ class _DesktopWeekViewState extends State<DesktopWeekView> {
         final av = await lookupArtistAvatar(artistName).catchError((_) => null);
         if (!mounted ||
             seq != _loadSeq ||
-            epoch != Api.instance.sessionGeneration ||
             _data?.topArtist?.$1 != artistName) {
           return;
         }
@@ -152,18 +141,16 @@ class _DesktopWeekViewState extends State<DesktopWeekView> {
       }
     } catch (_) {
       if (mounted &&
-          seq == _loadSeq &&
-          epoch == Api.instance.sessionGeneration) {
+          seq == _loadSeq) {
         setState(() => _loading = false);
       }
     }
   }
 
   Future<void> _loadLikes() async {
-    final epoch = Api.instance.sessionGeneration;
     try {
       final favs = await favorites();
-      if (!mounted || epoch != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       setState(() {
         _likedKeys = likedKeysWith(favs);
       });

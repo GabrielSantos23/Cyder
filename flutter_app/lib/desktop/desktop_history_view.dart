@@ -7,7 +7,6 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 
-import '../api.dart' show Api;
 import '../art.dart';
 import '../artist_page.dart' show showTrackMenu;
 import '../confirm_dialog.dart';
@@ -30,18 +29,11 @@ class DesktopHistoryView extends StatefulWidget {
   State<DesktopHistoryView> createState() => _DesktopHistoryViewState();
 }
 
-/// Clears static desktop history cache on sign-out or account switch.
-void resetDesktopHistoryMemoryCache() {
-  _DesktopHistoryViewState._cached = null;
-  _DesktopHistoryViewState._cachedEpoch = -1;
-}
-
 class _DesktopHistoryViewState extends State<DesktopHistoryView> {
   static List<(Track, DateTime)>? _cached;
-  static int _cachedEpoch = -1;
 
   List<(Track, DateTime)>? _entries =
-      _cachedEpoch == Api.instance.sessionGeneration ? _cached : null;
+      _cached;
   int _loadSeq = 0;
   late String _lastSearchQuery = widget.nav.searchQuery;
   StreamSubscription<MediaItem?>? _mediaSub;
@@ -90,16 +82,14 @@ class _DesktopHistoryViewState extends State<DesktopHistoryView> {
   }
 
   Future<void> _load() async {
-    final epoch = Api.instance.sessionGeneration;
     final seq = ++_loadSeq;
     try {
       final list = await listenHistory();
-      if (epoch != Api.instance.sessionGeneration || seq != _loadSeq) return;
+      if (seq != _loadSeq) return;
       _cached = list;
-      _cachedEpoch = epoch;
       if (mounted) setState(() => _entries = list);
     } catch (_) {
-      if (epoch != Api.instance.sessionGeneration || seq != _loadSeq) return;
+      if (seq != _loadSeq) return;
       if (mounted && _entries == null) {
         setState(() => _entries = const []);
       }
@@ -149,7 +139,6 @@ class _DesktopHistoryViewState extends State<DesktopHistoryView> {
 
   Future<void> _clearAll() async {
     tick();
-    final epoch = Api.instance.sessionGeneration;
     if (!await showPolyConfirmDialog(
       context,
       title: tr('Limpar o histórico?'),
@@ -157,14 +146,11 @@ class _DesktopHistoryViewState extends State<DesktopHistoryView> {
     )) {
       return;
     }
-    if (!mounted || epoch != Api.instance.sessionGeneration) return;
+    if (!mounted) return;
     try {
       await clearHistory();
-      if (epoch == Api.instance.sessionGeneration) {
-        _cached = const [];
-        _cachedEpoch = epoch;
-      }
-      if (mounted && epoch == Api.instance.sessionGeneration) {
+      _cached = const [];
+      if (mounted) {
         setState(() => _entries = const []);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('Histórico apagado'))),

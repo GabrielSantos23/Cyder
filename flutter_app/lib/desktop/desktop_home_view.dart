@@ -8,14 +8,13 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../local_profile.dart' show ownerName, profileVersion;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
 
 import '../anim_settings.dart' show animQuality;
-import '../api.dart';
 import '../art.dart';
 import '../artist_page.dart';
-import '../blend.dart' show startBlend;
 import '../flow_surface.dart' show FlowTextVeil, FlowTrackRowHighlight;
 import '../history.dart' show historyVersion;
 import '../i18n.dart';
@@ -24,7 +23,6 @@ import '../library_page.dart'
     show addToPlaylistSheet, favTileCoverWidget, playlistsVersion;
 import '../main.dart' show audio, friendlyError, greeting;
 import '../player_extras.dart' show favoritesVersion;
-import '../profile_model.dart' show ProfileUser;
 import '../settings_page.dart' show tick;
 import '../silk_wave.dart'
     show
@@ -34,12 +32,10 @@ import '../silk_wave.dart'
         calmHomeWavePalette;
 import '../poly_settings_controls.dart' show PolySettingsButton;
 import '../smart_wave.dart';
-import '../social.dart' show loadFriends;
 import '../src/rust/api/core.dart';
 import '../spotify_mode.dart';
 import '../src/rust/api/library.dart';
 import '../src/rust/api/spotify.dart' show SpotifyShelf;
-import '../sync.dart' show syncVersion;
 import '../theme.dart' show isLavaGlassPreset, themeAccent, themePreset;
 import '../tile_order.dart' show TileOrder;
 import '../wave_collection_page.dart' show WaveCollectionArtwork;
@@ -47,10 +43,8 @@ import '../wave_collections.dart'
     show
         WaveArtistPick,
         WaveCollection,
-        WaveHubData,
         buildPersonalMixes,
         buildRecommendedArtists,
-        fetchWaveHub,
         loadQuickAccessPlaylists,
         openWaveCollection,
         playArtistWave,
@@ -83,17 +77,14 @@ bool _canLoadArtUrl(String? url) {
       url.startsWith('/avatars/');
 }
 
-/// Clears static home screen caches on sign-out or account switch.
+/// Clears the home caches when Spotify mode turns on or off.
 void resetDesktopHomeMemoryCache() {
   _DesktopHomeViewState._cachedWave = const [];
   _DesktopHomeViewState._cachedWaveAt = null;
   _DesktopHomeViewState._cachedFavorites = const [];
   _DesktopHomeViewState._cachedQuickPlaylists = const [];
   _DesktopHomeViewState._cachedPersonalMixes = const [];
-  _DesktopHomeViewState._cachedHub = null;
   _DesktopHomeViewState._cachedArtists = const [];
-  _DesktopHomeViewState._cachedBlendFriends = const [];
-  _DesktopHomeViewState._cachedBlendFriendsAt = null;
   _DesktopHomeViewState._cachedTrending = const [];
   _DesktopHomeViewState._cachedTrendingAt = null;
   _DesktopHomeViewState._cachedSpotify = const [];
@@ -117,10 +108,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   static List<Track> _cachedFavorites = const [];
   static List<PlaylistInfo> _cachedQuickPlaylists = const [];
   static List<WaveCollection> _cachedPersonalMixes = const [];
-  static WaveHubData? _cachedHub;
   static List<WaveArtistPick> _cachedArtists = const [];
-  static List<ProfileUser> _cachedBlendFriends = const [];
-  static DateTime? _cachedBlendFriendsAt;
   static List<Track> _cachedTrending = const [];
   static DateTime? _cachedTrendingAt;
 
@@ -134,9 +122,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   late List<Track> _favoriteTracks;
   late List<PlaylistInfo> _quickPlaylists;
   late List<WaveCollection> _personalMixes;
-  WaveHubData? _hub;
   late List<WaveArtistPick> _artists;
-  late List<ProfileUser> _blendFriends;
   late List<Track> _trendingTracks;
 
   late List<SpotifyShelf> _spotifyShelves;
@@ -176,9 +162,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     _favoriteTracks = inTest ? const [] : _cachedFavorites;
     _quickPlaylists = inTest ? const [] : _cachedQuickPlaylists;
     _personalMixes = inTest ? const [] : _cachedPersonalMixes;
-    _hub = inTest ? null : _cachedHub;
     _artists = inTest ? const [] : _cachedArtists;
-    _blendFriends = inTest ? const [] : _cachedBlendFriends;
     _trendingTracks = inTest ? const [] : _cachedTrending;
     _spotifyShelves = inTest ? const [] : _cachedSpotify;
 
@@ -187,8 +171,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     historyVersion.addListener(_onHistoryChanged);
     waveMood.addListener(_onWavePrefsChanged);
     waveCharacter.addListener(_onWavePrefsChanged);
-    syncVersion.addListener(_onRemoteWaveFilterChanged);
-    waveBans.addListener(_onRemoteWaveFilterChanged);
+    waveBans.addListener(_onWaveBansChanged);
     waveMixesCacheVersion.addListener(_onMixCacheUpdated);
     spotifyActive.addListener(_onSpotifyActive);
 
@@ -214,8 +197,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     historyVersion.removeListener(_onHistoryChanged);
     waveMood.removeListener(_onWavePrefsChanged);
     waveCharacter.removeListener(_onWavePrefsChanged);
-    syncVersion.removeListener(_onRemoteWaveFilterChanged);
-    waveBans.removeListener(_onRemoteWaveFilterChanged);
+    waveBans.removeListener(_onWaveBansChanged);
     waveMixesCacheVersion.removeListener(_onMixCacheUpdated);
     spotifyActive.removeListener(_onSpotifyActive);
     _playingSub?.cancel();
@@ -287,7 +269,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     unawaited(_loadArtists());
   }
 
-  void _onRemoteWaveFilterChanged() {
+  void _onWaveBansChanged() {
     if (!mounted) return;
     unawaited(_filterLiveWaveTracks());
   }
@@ -325,8 +307,6 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   Future<void> _loadRemoteDiscovery({bool forceRefresh = false}) async {
     if (_isWidgetTest()) return;
     await Future.wait([
-      _loadWaveHub(forceRefresh: forceRefresh),
-      _loadBlendFriends(forceRefresh: forceRefresh),
       _loadTrending(forceRefresh: forceRefresh),
       _loadSpotify(forceRefresh: forceRefresh),
     ]);
@@ -391,10 +371,8 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       ];
 
   Future<void> _loadQuickPlaylists() async {
-    final gen = Api.instance.sessionGeneration;
     try {
       final list = await loadQuickAccessPlaylists(minTracks: 2, limit: 3);
-      if (gen != Api.instance.sessionGeneration) return;
       if (!_isWidgetTest()) _cachedQuickPlaylists = list;
       if (mounted) setState(() => _quickPlaylists = list);
     } catch (_) {}
@@ -406,10 +384,8 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   }
 
   Future<void> _loadPersonalMixes({bool prewarm = true}) async {
-    final gen = Api.instance.sessionGeneration;
     try {
-      final mixes = await buildPersonalMixes(hub: _hub);
-      if (gen != Api.instance.sessionGeneration) return;
+      final mixes = await buildPersonalMixes();
       if (!_isWidgetTest()) _cachedPersonalMixes = mixes;
       if (mounted) setState(() => _personalMixes = mixes);
       if (prewarm) {
@@ -419,52 +395,15 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   }
 
   Future<void> _loadArtists() async {
-    final gen = Api.instance.sessionGeneration;
     try {
       final picks = await buildRecommendedArtists(
-        hub: _hub,
         fallbackTracks: [
           ..._favoriteTracks.take(12),
           ..._waveTracks.take(12),
         ],
       );
-      if (gen != Api.instance.sessionGeneration) return;
       if (!_isWidgetTest()) _cachedArtists = picks;
       if (mounted) setState(() => _artists = picks);
-    } catch (_) {}
-  }
-
-  Future<void> _loadWaveHub({bool forceRefresh = false}) async {
-    if (_isWidgetTest() || !Api.instance.signedIn) return;
-    final gen = Api.instance.sessionGeneration;
-    try {
-      final hub = await fetchWaveHub(forceRefresh: forceRefresh);
-      if (!mounted || hub == null || gen != Api.instance.sessionGeneration) return;
-      _cachedHub = hub;
-      setState(() => _hub = hub);
-      unawaited(_loadArtists());
-    } catch (_) {}
-  }
-
-  Future<void> _loadBlendFriends({bool forceRefresh = false}) async {
-    if (_isWidgetTest() || !Api.instance.signedIn) return;
-    if (!forceRefresh && _isCacheFresh(_cachedBlendFriendsAt)) {
-      if (_blendFriends.isEmpty && _cachedBlendFriends.isNotEmpty && mounted) {
-        setState(() => _blendFriends = _cachedBlendFriends);
-      }
-      return;
-    }
-    final gen = Api.instance.sessionGeneration;
-    try {
-      final f = await loadFriends();
-      if (gen != Api.instance.sessionGeneration) return;
-      final list = [
-        for (final u in f.friends)
-          if (u.handle.isNotEmpty) u,
-      ];
-      _cachedBlendFriends = list;
-      _cachedBlendFriendsAt = DateTime.now();
-      if (mounted) setState(() => _blendFriends = list);
     } catch (_) {}
   }
 
@@ -478,13 +417,12 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       }
       return;
     }
-    final gen = Api.instance.sessionGeneration;
     try {
       final raw = await trending()
           .timeout(const Duration(seconds: 8))
           .catchError((_) => const <Track>[]);
       final filtered = await filterWaveTracks(raw);
-      if (!mounted || filtered.isEmpty || gen != Api.instance.sessionGeneration) {
+      if (!mounted || filtered.isEmpty) {
         return;
       }
       _cachedTrending = filtered;
@@ -504,7 +442,6 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       }
       return;
     }
-    final gen = Api.instance.sessionGeneration;
     if (mounted) {
       setState(() {
         _loadingWave = true;
@@ -517,14 +454,13 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
         final cached = saved.isNotEmpty
             ? saved
             : await cachedWave().catchError((_) => <Track>[]);
-        if (gen != Api.instance.sessionGeneration) return;
         if (mounted && cached.isNotEmpty && _waveTracks.isEmpty) {
           if (!_isWidgetTest()) _cachedWave = cached;
           setState(() => _waveTracks = cached);
         }
       }
       final fresh = await smartWave();
-      if (!mounted || gen != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       if (fresh.isNotEmpty && !_isWidgetTest()) {
         _cachedWave = fresh;
         _cachedWaveAt = DateTime.now();
@@ -541,7 +477,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
         unawaited(_loadArtists());
       }
     } catch (e) {
-      if (!mounted || gen != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       if (_waveTracks.isEmpty) {
         setState(() => _waveError = friendlyError(e));
       }
@@ -551,30 +487,18 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   }
 
   Future<void> _loadFavorites() async {
-    final gen = Api.instance.sessionGeneration;
     try {
       final list = await favorites();
-      if (gen != Api.instance.sessionGeneration) return;
       if (!_isWidgetTest()) _cachedFavorites = list;
       if (mounted) setState(() => _favoriteTracks = list);
     } catch (_) {}
   }
 
   Future<List<Track>> _waveRefill() async {
-    final gen = Api.instance.sessionGeneration;
     final list = await smartWave();
-    if (gen != Api.instance.sessionGeneration) return const [];
     if (list.isNotEmpty && !_isWidgetTest()) {
       _cachedWave = list;
       _cachedWaveAt = DateTime.now();
-    }
-    if (waveDirectionChanged.value) {
-      waveDirectionChanged.value = false;
-      if (mounted && _safeAudioIsWave()) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('Mudando a direção da onda'))),
-        );
-      }
     }
     return list;
   }
@@ -596,20 +520,18 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       return;
     }
     if (_startingWave) return;
-    final gen = Api.instance.sessionGeneration;
     setState(() => _startingWave = true);
     try {
       // Fast-path race: if smartWave takes >1.4s, start immediately from local related pool
       // while smartWave still warms the cache & fills upcoming queue via _waveRefill.
-      final serverFut = smartWave().catchError((_) => const <Track>[]);
-      var serverDone = false;
-      List<Track> serverList = const [];
-      final trackedServer = serverFut.then((v) {
-        serverDone = true;
-        serverList = v;
+      final waveFut = smartWave().catchError((_) => const <Track>[]);
+      var waveDone = false;
+      List<Track> waveList = const [];
+      final trackedWave = waveFut.then((v) {
+        waveDone = true;
+        waveList = v;
         if (v.isNotEmpty &&
-            !_isWidgetTest() &&
-            gen == Api.instance.sessionGeneration) {
+            !_isWidgetTest()) {
           _cachedWave = v;
         }
         return v;
@@ -620,18 +542,18 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       ).catchError((_) => const <Track>[]);
 
       await Future.any<void>([
-        trackedServer.then((_) {}),
+        trackedWave.then((_) {}),
         Future<void>.delayed(const Duration(milliseconds: 1400)),
       ]);
 
       List<Track> list;
-      if (serverDone && serverList.isNotEmpty) {
-        list = serverList;
+      if (waveDone && waveList.isNotEmpty) {
+        list = waveList;
       } else {
         final local = await fastLocalFut;
-        list = local.isNotEmpty ? local : await trackedServer;
+        list = local.isNotEmpty ? local : await trackedWave;
       }
-      if (!mounted || gen != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       if (list.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('Não foi possível montar a onda — verifique a internet'))),
@@ -645,7 +567,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       });
       await audio.playList(list, 0, more: _waveRefill, wave: true);
     } catch (e) {
-      if (!mounted || gen != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(friendlyError(e))),
       );
@@ -928,15 +850,10 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
         children: [
           DesktopCascadeItem(
             index: cascadeIdx++,
-            child: ValueListenableBuilder<Account?>(
-              valueListenable: Api.instance.account,
-              builder: (context, acc, _) {
-                final name = acc?.displayName?.trim().isNotEmpty == true
-                    ? acc!.displayName!.trim()
-                    : (acc?.username?.trim().isNotEmpty == true
-                        ? acc!.username!.trim()
-                        : null);
-                final title = name != null ? '${greeting()}, $name' : greeting();
+            child: ListenableBuilder(
+              listenable: Listenable.merge([profileVersion, spotifyUser]),
+              builder: (context, _) {
+                final title = ownerName.isEmpty ? greeting() : '${greeting()}, $ownerName';
                 return Padding(
                   padding: EdgeInsets.only(bottom: lava ? 2 : 14),
                   child: FlowTextVeil(
@@ -1083,31 +1000,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
               ),
             ),
           ],
-          // 7. Shared Wave with Friends («Onda em comum»)
-          if (_blendFriends.isNotEmpty) ...[
-            const SizedBox(height: 22),
-            DesktopCascadeItem(
-              index: cascadeIdx++,
-              child: _DesktopHorizontalShelf(
-                title: tr('Onda em comum'),
-                subtitle: tr('Música do seu gosto e do gosto de um amigo'),
-                height: 146.0,
-                spacing: 14.0,
-                itemCount: _blendFriends.length,
-                itemBuilder: (context, i) {
-                  final u = _blendFriends[i];
-                  return _DesktopBlendFriendCard(
-                    user: u,
-                    onTap: () {
-                      tick();
-                      unawaited(startBlend(context, u.handle, u.name));
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-          // 8. Favorites («Curtidas») — shown in Lava mode or when empty
+          // 7. Favorites («Curtidas») — shown in Lava mode or when empty
           if (lava || _favoriteTracks.isEmpty) ...[
             const SizedBox(height: 22),
             DesktopCascadeItem(
@@ -1177,8 +1070,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   }
 }
 
-/// Borderless ambient «Minha Onda» stage matching `.wv-stage` + `#home-wave-canvas`
-/// in `server/src/desktop/index.html:1071-1162` & `views.js:3655-3820`.
+/// Borderless ambient «Minha Onda» stage.
 class _WaveSilkStage extends StatelessWidget {
   const _WaveSilkStage({
     required this.anyPlaying,
@@ -1357,15 +1249,23 @@ class _WaveSilkStage extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          tr('Minha Onda'),
-                          style: TextStyle(
-                            fontSize: compactHero ? 34 : 44,
-                            height: 0.98,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: compactHero ? -1.0 : -1.4,
-                            color: cs.onSurface,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                tr('Minha Onda'),
+                                style: TextStyle(
+                                  fontSize: compactHero ? 34 : 44,
+                                  height: 0.98,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: compactHero ? -1.0 : -1.4,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            const _HomeWaveStreakPill(),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         ConstrainedBox(
@@ -2243,7 +2143,6 @@ class _DesktopHorizontalShelf extends StatefulWidget {
     required this.title,
     required this.itemCount,
     required this.itemBuilder,
-    this.subtitle,
     this.height = 226.0,
     this.spacing = 16.0,
     this.moreLabel,
@@ -2251,7 +2150,6 @@ class _DesktopHorizontalShelf extends StatefulWidget {
   });
 
   final String title;
-  final String? subtitle;
   final double height;
   final double spacing;
   final int itemCount;
@@ -2349,18 +2247,6 @@ class _DesktopHorizontalShelfState extends State<_DesktopHorizontalShelf> {
                       letterSpacing: -0.3,
                     ),
                   ),
-                  if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -2623,7 +2509,7 @@ class _DesktopTrackCardState extends State<_DesktopTrackCard> {
               ],
             ),
           ),
-        if (trackLink(t) != null)
+        if (sourceLink(t) != null)
           PopupMenuItem(
             value: 'copy',
             child: Row(
@@ -2675,7 +2561,7 @@ class _DesktopTrackCardState extends State<_DesktopTrackCard> {
       case 'artist':
         openArtist(context, t);
       case 'copy':
-        final link = await shareLink(t);
+        final link = sourceLink(t);
         if (link != null) {
           await Clipboard.setData(ClipboardData(text: link));
           messenger
@@ -3392,176 +3278,6 @@ class _RecommendedArtistCardState extends State<_RecommendedArtistCard> {
                       ),
                     ),
                   ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 7. Desktop Shared Wave Card («Onda em comum» with friends)
-// ═══════════════════════════════════════════════════════════════════════════
-
-class _DesktopBlendFriendCard extends StatefulWidget {
-  const _DesktopBlendFriendCard({
-    required this.user,
-    required this.onTap,
-  });
-
-  final ProfileUser user;
-  final VoidCallback onTap;
-
-  @override
-  State<_DesktopBlendFriendCard> createState() =>
-      _DesktopBlendFriendCardState();
-}
-
-class _DesktopBlendFriendCardState extends State<_DesktopBlendFriendCard> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = isDark ? Colors.white : const Color(0xFF101012);
-    final u = widget.user;
-    final canAv = _canLoadArtUrl(u.avatarUrl);
-
-    return DesktopTapScale(
-      pressedScale: 0.97,
-      hoverLiftY: -1.5,
-      child: RepaintBoundary(
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) {
-            if (!DesktopSmoothScrollWrapper.isScrolling && !_hovered) {
-              setState(() => _hovered = true);
-            }
-          },
-          onExit: (_) {
-            if (_hovered) setState(() => _hovered = false);
-          },
-          child: SizedBox(
-            width: 124,
-            child: Material(
-              color: _hovered
-                  ? ink.withValues(alpha: isDark ? 0.065 : 0.05)
-                  : ink.withValues(alpha: isDark ? 0.03 : 0.025),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(
-                  color: _hovered
-                      ? ink.withValues(alpha: isDark ? 0.20 : 0.16)
-                      : ink.withValues(alpha: isDark ? 0.085 : 0.08),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: widget.onTap,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox.square(
-                        dimension: 72,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Container(
-                              width: 72,
-                              height: 72,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isDark
-                                    ? const Color(0xFF151518)
-                                    : const Color(0xFFE7E6E0),
-                                border: Border.all(
-                                  color: ink.withValues(
-                                    alpha: isDark ? 0.12 : 0.10,
-                                  ),
-                                  width: 1,
-                                ),
-                              ),
-                              child: canAv
-                                  ? ClipOval(
-                                      child: SizedBox.expand(
-                                        child: artImage(u.avatarUrl!, size: 72),
-                                      ),
-                                    )
-                                  : Center(
-                                      child: Text(
-                                        u.name.isNotEmpty
-                                            ? u.name.characters.first
-                                                .toUpperCase()
-                                            : '?',
-                                        style: TextStyle(
-                                          fontSize: 24,
-                                          fontWeight: FontWeight.w700,
-                                          color: ink.withValues(alpha: 0.90),
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: isDark
-                                      ? Colors.white
-                                      : const Color(0xFF101012),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: isDark
-                                        ? const Color(0xFF000000)
-                                        : const Color(0xFFF4F3EE),
-                                    width: 2,
-                                  ),
-                                ),
-                                child: Icon(
-                                  _hovered
-                                      ? Icons.play_arrow_rounded
-                                      : Icons.waves_rounded,
-                                  size: 13.5,
-                                  color: isDark ? Colors.black : Colors.white,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        u.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                      if (u.username != null && u.username!.isNotEmpty)
-                        Text(
-                          '@${u.username}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
-                  ),
                 ),
               ),
             ),

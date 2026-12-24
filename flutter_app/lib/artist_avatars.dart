@@ -3,15 +3,11 @@
 // looked up once and remembered (also «none»).
 import 'dart:convert';
 
-import 'search_source_preset.dart' show loadArtistWithServerFallback, normalizeArtistSource;
+import 'search_source_preset.dart' show loadArtist, normalizeArtistSource;
 import 'src/rust/api/library.dart' show followed, getSetting, setSetting;
 
 const _key = 'artist_avatars_v1';
 Map<String, dynamic>? _saved;
-
-void clearArtistAvatarsCache() {
-  _saved = null;
-}
 
 Future<String?> lookupArtistAvatar(String name, {String? source}) async {
   String? followedSource;
@@ -35,7 +31,7 @@ Future<String?> lookupArtistAvatar(String name, {String? source}) async {
     fallback: 'soundcloud',
   );
   // A network failure isn't remembered, so it's tried again next launch.
-  final a = await loadArtistWithServerFallback(
+  final a = await loadArtist(
     source: effectiveSource,
     name: name,
   ).timeout(const Duration(seconds: 15));

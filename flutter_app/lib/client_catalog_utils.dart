@@ -879,7 +879,6 @@ const List<String> kAllowedCatalogArtDomains = [
   'scdn.co',
   'spotifycdn.com',
   'yandex.net',
-  'polyhrome.online',
 ];
 
 bool isAllowedCatalogArtUrl(String? raw) {

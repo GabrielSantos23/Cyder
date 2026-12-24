@@ -23,7 +23,6 @@ void main() {
           shuffleOn: true,
           isWave: false,
           hasMoreCallback: false,
-          inRoom: false,
           baseLen: 46,
         ),
         isTrue,
@@ -33,7 +32,6 @@ void main() {
           shuffleOn: true,
           isWave: false,
           hasMoreCallback: false,
-          inRoom: false,
           baseLen: 2,
         ),
         isTrue,
@@ -44,18 +42,16 @@ void main() {
           shuffleOn: true,
           isWave: false,
           hasMoreCallback: false,
-          inRoom: false,
           baseLen: 1,
         ),
         isFalse,
       );
-      // Off, My Wave, custom `more`, and shared room keep normal behavior.
+      // Off, My Wave, and custom `more` keep normal behavior.
       expect(
         shouldLoopShuffledBaseQueue(
           shuffleOn: false,
           isWave: false,
           hasMoreCallback: false,
-          inRoom: false,
           baseLen: 46,
         ),
         isFalse,
@@ -65,17 +61,6 @@ void main() {
           shuffleOn: true,
           isWave: true,
           hasMoreCallback: true,
-          inRoom: false,
-          baseLen: 46,
-        ),
-        isFalse,
-      );
-      expect(
-        shouldLoopShuffledBaseQueue(
-          shuffleOn: true,
-          isWave: false,
-          hasMoreCallback: false,
-          inRoom: true,
           baseLen: 46,
         ),
         isFalse,

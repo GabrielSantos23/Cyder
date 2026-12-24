@@ -19,7 +19,6 @@ import '../anim_settings.dart'
         isReducedMotion,
         progressBarCompanion,
         setProgressBarCompanion;
-import '../api.dart' show Api;
 import '../app_gradient.dart' show appGradient;
 import '../art.dart' show artImage;
 import '../artist_page.dart' show shareTrack, showTrackMenu;
@@ -43,14 +42,12 @@ import '../theme.dart'
         isLavaGlassPreset,
         themeAccent,
         themePreset;
-import '../together.dart' show Together, showTogetherSheet;
 import 'audio_devices.dart' show audioOutput, setAudioOutput;
 import 'desktop_dialogs.dart';
 import 'desktop_motion.dart'
     show DesktopSmoothScrollWrapper, DesktopTapScale;
 import 'desktop_progress_bar.dart';
 import 'desktop_theme_tokens.dart';
-import 'poly_connect.dart' show PolyConnectService, RemotePlaybackSession;
 import 'win_platform_service.dart';
 
 PolyAudioHandler? _safeAudio() {
@@ -68,7 +65,6 @@ class DesktopPlayerBar extends StatefulWidget {
   const DesktopPlayerBar({
     super.key,
     required this.nav,
-    this.onOpenTogether,
     this.topHeadroom = 0.0,
     this.bottomHeadroom = 0.0,
   });
@@ -80,7 +76,6 @@ class DesktopPlayerBar extends StatefulWidget {
   static const double defaultBottomHeadroom = 6.0;
 
   final DesktopNavController nav;
-  final VoidCallback? onOpenTogether;
   final double topHeadroom;
   final double bottomHeadroom;
 
@@ -124,7 +119,6 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
   bool _lastBuildCanSeek = false;
 
   List<String> _audioDevices = const [];
-  bool _handoffBusy = false;
   bool _startingWave = false;
 
   // Adaptive cover HSL(h, s%, 20%) state
@@ -560,29 +554,16 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
   Future<void> _startIdleWave() async {
     final handler = _safeAudio();
     if (_startingWave || handler == null) return;
-    final gen = Api.instance.sessionGeneration;
     setState(() => _startingWave = true);
     try {
       final list = await smartWave();
-      if (!mounted || gen != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       if (list.isNotEmpty) {
         await handler.playList(list, 0, more: smartWave, wave: true);
       }
     } catch (_) {
     } finally {
       if (mounted) setState(() => _startingWave = false);
-    }
-  }
-
-  Future<void> _takeOverRemote() async {
-    if (_handoffBusy) return;
-    tick();
-    setState(() => _handoffBusy = true);
-    try {
-      await PolyConnectService.instance.takeOverHere();
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _handoffBusy = false);
     }
   }
 
@@ -1698,26 +1679,6 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (PolyConnectService.enabled)
-              ValueListenableBuilder<RemotePlaybackSession?>(
-                valueListenable: PolyConnectService.instance.remoteSession,
-                builder: (context, session, _) {
-                  return AnimatedSize(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    child: session == null
-                        ? const SizedBox.shrink()
-                        : Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: _PolyConnectHandoffPill(
-                              session: session,
-                              busy: _handoffBusy,
-                              onTap: _takeOverRemote,
-                            ),
-                          ),
-                  );
-                },
-              ),
             if (widget.nav.rightSideEnabled) ...[
               _BarIconButton(
                 tooltip: tr('Letra da música'),
@@ -1754,17 +1715,6 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
                 },
               ),
             ],
-            _BarTogetherButton(
-              onPressed: () {
-                tick();
-                final cb = widget.onOpenTogether;
-                if (cb != null) {
-                  cb();
-                } else {
-                  showTogetherSheet(context);
-                }
-              },
-            ),
             _buildVolumeControl(context, handler, cs, slider: volumeSlider),
             _BarIconButton(
               tooltip: expanded ? tr('Recolher') : tr('Expandir'),
@@ -2022,76 +1972,6 @@ class _ScrubOverlayState {
   );
 }
 
-class _PolyConnectHandoffPill extends StatelessWidget {
-  const _PolyConnectHandoffPill({
-    required this.session,
-    required this.busy,
-    required this.onTap,
-  });
-
-  final RemotePlaybackSession session;
-  final bool busy;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final sub = session.track.artist.trim().isNotEmpty
-        ? '${session.track.artist} — ${session.track.title}'
-        : session.track.title;
-    return Tooltip(
-      message: '${tr('Continuar em')} ${session.deviceName}: $sub',
-      child: Material(
-        color: cs.secondaryContainer,
-        borderRadius: BorderRadius.circular(999),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: busy ? null : onTap,
-          borderRadius: BorderRadius.circular(999),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 168),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (busy)
-                    SizedBox.square(
-                      dimension: 14,
-                      child: PolyLiquidLoader(
-                        strokeWidth: 2,
-                        color: cs.onSecondaryContainer,
-                      ),
-                    )
-                  else
-                    Icon(
-                      Icons.devices_rounded,
-                      size: 15,
-                      color: cs.onSecondaryContainer,
-                    ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      '${tr('Continuar em')} ${session.deviceName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSecondaryContainer,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _BarFavoriteButton extends StatefulWidget {
   const _BarFavoriteButton({required this.track});
 
@@ -2302,72 +2182,6 @@ class _BarIconButton extends StatelessWidget {
               )
             : Icon(icon, size: iconSize, color: color),
       ),
-    );
-  }
-}
-
-class _BarTogetherButton extends StatelessWidget {
-  const _BarTogetherButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        Together.instance.room,
-        Together.instance.unreadChat,
-      ]),
-      builder: (context, _) {
-        final inRoom = Together.instance.active;
-        final unread = Together.instance.unreadChat.value;
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            _BarIconButton(
-              tooltip: tr('Ouvir junto'),
-              icon: Icons.groups_rounded,
-              minimalIcon: PolyIconKind.together,
-              iconSize: 18,
-              active: inRoom,
-              onPressed: onPressed,
-            ),
-            if (inRoom || unread > 0)
-              Positioned(
-                right: 3,
-                top: 3,
-                child: IgnorePointer(
-                  child: Container(
-                    constraints: const BoxConstraints(
-                      minWidth: 14,
-                      minHeight: 14,
-                    ),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: unread > 0 ? 4 : 0,
-                    ),
-                    decoration: BoxDecoration(
-                      color: unread > 0 ? cs.error : cs.primary,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    alignment: Alignment.center,
-                    child: unread > 0
-                        ? Text(
-                            unread > 9 ? '9+' : '$unread',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                              color: cs.onError,
-                              height: 1.0,
-                            ),
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
     );
   }
 }

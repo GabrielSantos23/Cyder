@@ -14,7 +14,6 @@ import '../album_page.dart' show openAlbum;
 import '../ambient_pulse.dart' show AmbientPulse;
 import '../anim_settings.dart'
     show AnimationQuality, animQuality, isAnimationsOff, isReducedMotion;
-import '../api.dart' show Api;
 import '../art.dart' show artImage;
 import '../flow_surface.dart' show FlowTrackRowHighlight;
 import '../artist_page.dart' show openArtist, showTrackMenu;
@@ -75,8 +74,7 @@ PolyAudioHandler? _safeAudio() {
 }
 
 /// Right resizable Desktop Side Panel hosting Queue («A seguir»), Live LRC Lyrics
-/// («Letra»), and Related tracks («Semelhantes») matching `#sidetabs` in
-/// `server/src/desktop/index.html`.
+/// («Letra»), and Related tracks («Semelhantes»).
 class DesktopSidePanel extends StatelessWidget {
   const DesktopSidePanel({super.key, required this.nav, this.topStrip = 0});
 
@@ -303,11 +301,10 @@ class _SideQueuePaneState extends State<_SideQueuePane> {
 
   Future<void> _startWave() async {
     if (_startingWave) return;
-    final gen = Api.instance.sessionGeneration;
     setState(() => _startingWave = true);
     try {
       final list = await smartWave();
-      if (!mounted || gen != Api.instance.sessionGeneration) return;
+      if (!mounted) return;
       if (list.isNotEmpty) {
         await audio.playList(list, 0, more: smartWave, wave: true);
       }
@@ -323,24 +320,12 @@ class _SideQueuePaneState extends State<_SideQueuePane> {
     await audio.skipToQueueItem(index);
     if (!mounted) return;
     if (!audio.player.playing) {
-      if (audio.room != null) {
-        // `jump` already sets `playing: true` on the room server; start local
-        // playback directly without sending a redundant `play` action.
-        unawaited(audio.player.play());
-      } else {
-        unawaited(audio.play());
-      }
+      unawaited(audio.play());
     }
   }
 
   Future<void> _clearUpcoming() async {
     tick();
-    if (audio.room != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('Na sala compartilhada a ordem é a mesma para todos'))),
-      );
-      return;
-    }
     await audio.removeUpcomingWhere((_) => true);
     if (mounted) setState(() {});
   }
