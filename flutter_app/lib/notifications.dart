@@ -387,8 +387,8 @@ Future<void> checkNotifications({String? token, bool silent = false, bool foregr
           final cleaned = _cleanSystemReplyText(text);
           final tid = _parseTicketIdFromRef(ref);
           title = tid != null
-              ? _notifTr('Resposta da equipe Cyder · #$tid', 'Reply from Cyder · #$tid')
-              : _notifTr('Resposta da equipe Cyder', 'Reply from Cyder');
+              ? _notifTr('Resposta da equipe Waveform · #$tid', 'Reply from Waveform · #$tid')
+              : _notifTr('Resposta da equipe Waveform', 'Reply from Waveform');
           body = cleaned.isEmpty
               ? _notifTr('O status do seu chamado foi atualizado', 'Your ticket status was updated')
               : cleaned;
@@ -460,7 +460,7 @@ Future<void> initNotifications({required void Function(String payload) onOpen}) 
       final initialized = await _plugin.initialize(
             settings: InitializationSettings(
               windows: const WindowsInitializationSettings(
-                      appName: 'Cyder',
+                      appName: 'Waveform',
                       appUserModelId: 'Cyder',
                       guid: '3e8b1f6a-92c7-4d05-b6e4-1c7f0a5d8e23',
                     ),

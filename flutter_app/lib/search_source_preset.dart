@@ -1,4 +1,4 @@
-// Cyder — Custom Search Source Preset ("Personalizado")
+// Waveform — Custom Search Source Preset ("Personalizado")
 // Persists the user's named subset of real search providers (SoundCloud,
 // YouTube, Bandcamp, Spotify) and the last selected search source via the
 // existing Rust KV settings store. Pure Dart: no FRB/ABI changes required.
@@ -405,7 +405,7 @@ Future<List<Track>> hydrateServerTracks(
   return out;
 }
 
-/// Fetches an artist profile from the Cyder server (`GET /api/music/artist`)
+/// Fetches an artist profile from the Waveform server (`GET /api/music/artist`)
 /// and hydrates its tracks into local-proxy playable [Track]s.
 Future<(Artist, String)?> fetchArtistServerFallback(
   String query, {
@@ -462,7 +462,7 @@ Future<(Artist, String)?> fetchArtistServerFallback(
 
 /// Loads an artist profile locally via Rust first; when [source] is `'spotify'`
 /// and local lookup fails or returns zero tracks while signed in, transparently
-/// falls back to the Cyder server (`GET /api/music/artist`) and hydrates
+/// falls back to the Waveform server (`GET /api/music/artist`) and hydrates
 /// the returned tracks into local-proxy playable [Track]s.
 Future<Artist> loadArtistWithServerFallback({
   required String source,
@@ -561,7 +561,7 @@ Future<List<Track>> _searchSingleProviderWithFallback({
 }
 
 /// Executes a track search respecting either a built-in source or the user's
-/// saved custom preset (`'custom'`), transparently falling back to the Cyder
+/// saved custom preset (`'custom'`), transparently falling back to the Waveform
 /// server when Spotify (or YouTube on blocked networks) fails locally while signed in.
 ///
 /// For `'custom'`, delegates directly when 1 or all 4 providers are enabled;

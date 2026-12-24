@@ -1,6 +1,6 @@
 #include <flutter/runtime_effect.glsl>
 
-// Cyder — V3 Variable-Radius Dot -> Squircle -> Optical Bloom Halftone Plasma
+// Waveform — V3 Variable-Radius Dot -> Squircle -> Optical Bloom Halftone Plasma
 // Mode 0: Organic domain-warped fluid field rendered through a true variable-radius
 //         halftone dot/squircle matrix with focused incandescent optical bloom.
 //         - Outer fringe (0.04..0.34): crisp tiny circles shrinking seamlessly into #000000.

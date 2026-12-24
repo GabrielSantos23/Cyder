@@ -51,7 +51,7 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 
 fn show_error(msg: &str) {
     let text = to_wide_null(msg);
-    let caption = to_wide_null("Cyder");
+    let caption = to_wide_null("Waveform");
     unsafe {
         MessageBoxW(
             std::ptr::null_mut(),
@@ -241,7 +241,7 @@ fn extract_runtime(
     cur.read_exact(&mut magic)
         .map_err(|e| format!("Cabeçalho do arquivo corrompido: {e}"))?;
     if &magic != BUNDLE_MAGIC {
-        return Err("Formato desconhecido do arquivo embutido do Cyder.".to_string());
+        return Err("Formato desconhecido do arquivo embutido do Waveform.".to_string());
     }
 
     let file_count = read_u32_le(&mut cur)
@@ -292,7 +292,7 @@ fn extract_runtime(
     if fs::rename(&tmp_dir, target_dir).is_err() {
         let _ = fs::remove_dir_all(&tmp_dir);
         if !is_ready(target_dir, full_hex) {
-            return Err("Não foi possível finalizar a pasta de execução do Cyder.".to_string());
+            return Err("Não foi possível finalizar a pasta de execução do Waveform.".to_string());
         }
     }
 
@@ -403,7 +403,7 @@ fn run() -> Result<(), String> {
         if !lock.locked {
             if !is_ready(&target_dir, &full_hex) {
                 return Err(
-                    "Outra instância do Cyder está extraindo uma atualização. Aguarde alguns segundos e abra novamente."
+                    "Outra instância do Waveform está extraindo uma atualização. Aguarde alguns segundos e abra novamente."
                         .to_string(),
                 );
             }
@@ -430,7 +430,7 @@ fn run() -> Result<(), String> {
         .env_remove("POLY_WAIT_PID")
         .args(env::args_os().skip(1))
         .spawn()
-        .map_err(|e| format!("Não foi possível iniciar o Cyder ({}): {e}", app_exe.display()))?;
+        .map_err(|e| format!("Não foi possível iniciar o Waveform ({}): {e}", app_exe.display()))?;
 
     Ok(())
 }

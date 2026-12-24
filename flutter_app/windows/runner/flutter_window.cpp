@@ -806,7 +806,7 @@ void FlutterWindow::HandleMethodCall(
       const std::wstring w_title = Utf16FromUtf8(title);
       const std::wstring w_artist = Utf16FromUtf8(artist);
       if (!w_artist.empty()) {
-        // "Cyder — artist - title"
+        // "Waveform — artist - title"
         display = std::wstring(kPolyWindowTitle) + L" \u2014 " + w_artist +
                   L" - " + w_title;
       } else {
@@ -1081,9 +1081,9 @@ void FlutterWindow::ShowTrayMenu(HWND hwnd) {
   if (menu == nullptr) {
     return;
   }
-  // "Abrir Cyder"
+  // "Abrir Waveform"
   ::AppendMenuW(menu, MF_STRING, kTrayCmdShow,
-                L"Abrir Cyder");
+                L"Abrir Waveform");
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   // "Reproduzir / Pausar"
   ::AppendMenuW(

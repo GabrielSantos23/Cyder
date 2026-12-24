@@ -149,7 +149,7 @@ Future<void> _autoUpdate() async {
   final ctx = rootContext;
   if (ctx == null || !ctx.mounted) return;
   _updateAnnounced = true;
-  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(tr('Atualização instalada. Reabra o Cyder para usar.'))));
+  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(tr('Atualização instalada. Reabra o Waveform para usar.'))));
 }
 
 class _PlaybackLifecycleObserver with WidgetsBindingObserver {
@@ -348,7 +348,7 @@ class PolyApp extends StatelessWidget {
           return MaterialApp(
             key: ValueKey(lang),
             navigatorKey: appNavigatorKey,
-            title: 'Cyder',
+            title: 'Waveform',
             debugShowCheckedModeBanner: false,
             // With the gradient on, the pages are see-through and it shows behind them all.
             theme: theme,

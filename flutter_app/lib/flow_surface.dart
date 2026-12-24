@@ -1,4 +1,4 @@
-// Cyder — Flow Surface (Dark OLED #000000 & Light Paper #F4F3EE)
+// Waveform — Flow Surface (Dark OLED #000000 & Light Paper #F4F3EE)
 // Animated halftone micro-square thermal wave + animated LED dot-matrix fluid orb.
 // Driven by GPU GLSL shader (`shaders/flow_surface.frag`) with a crisp software
 // CustomPainter fallback for headless widget tests and software renderers.

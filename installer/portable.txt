@@ -1,2 +1,2 @@
-This is the portable Cyder: run cyder.exe, nothing is installed.
+This is the portable Waveform: run cyder.exe, nothing is installed.
 It updates itself in this folder. Settings are kept in %APPDATA%\GabrielSantos23\Cyder.

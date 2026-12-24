@@ -2354,7 +2354,7 @@ Future<bool> addManyToPlaylistSheet(BuildContext context, List<Track> ts) async 
   return add(chosen);
 }
 
-/// Sleep timer sheet in Cyder Flow Surface (2px underline tabs + hairline rows) or M3 Expressive for legacy themes.
+/// Sleep timer sheet in Waveform Flow Surface (2px underline tabs + hairline rows) or M3 Expressive for legacy themes.
 Future<void> sleepTimerSheet(BuildContext context) {
   if (DesktopNavScope.peek(context) != null) {
     return showDesktopSleepDialog(context);

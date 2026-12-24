@@ -31,10 +31,7 @@ bool IsDeepLinkArg(const std::string& arg) {
 }
 
 HWND FindExistingCyderWindow() {
-  HWND hwnd = ::FindWindowW(kWindowClassName, kPolyWindowTitle);
-  if (hwnd != nullptr) {
-    return hwnd;
-  }
+  // Not by title: the separate Waveform app has the same one.
   HWND candidate = nullptr;
   while ((candidate = ::FindWindowExW(nullptr, candidate, kWindowClassName,
                                       nullptr)) != nullptr) {

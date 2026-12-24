@@ -1160,7 +1160,7 @@ String? sourceLink(Track t) {
   return null;
 }
 
-/// Share link: opens Cyder on this track (Android App Link); without the app
+/// Share link: opens Waveform on this track (Android App Link); without the app
 /// the page offers to install it or listen on the original service.
 /// `https://music.polyhrome.online/t/<source>/<base64url id>?t=<title>&a=<artist>&i=<art>`
 String? trackLink(Track t) {

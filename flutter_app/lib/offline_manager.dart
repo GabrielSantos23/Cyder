@@ -462,7 +462,7 @@ class OfflineManager {
           }
         }
 
-        // 2. Provider search fallback when we know artist/title (e.g. from Music/Cyder)
+        // 2. Provider search fallback when we know artist/title (e.g. from Music/Waveform)
         //    but still lack artwork or exact metadata.
         if (!isPlaceholderOfflineTrack(title, artist) &&
             (artwork == null || artwork.isEmpty)) {
@@ -558,7 +558,7 @@ class OfflineManager {
   }
 
   /// Re-downloads [track] cleanly without losing the existing working offline
-  /// copy if the network request fails, then updates `Music/Cyder`.
+  /// copy if the network request fails, then updates `Music/Waveform`.
   Future<bool> redownloadTrack(BuildContext? context, Track track) async {
     if (track.source == 'local') return false;
     final messenger = (context != null && context.mounted) ? ScaffoldMessenger.of(context) : null;

@@ -1,4 +1,4 @@
-// Cyder Year in Review 2026 — aggregates ALL stats already collected
+// Waveform Year in Review 2026 — aggregates ALL stats already collected
 // across the app (`stats`, `topArtists`, `favorites`, `playlists`, `followed`,
 // `listen_log_v1`, `listen_history_v1`, `listen_buckets_v1`, and `year_stats_v1`)
 // and controls the automatic Dec 31 release window.
@@ -261,7 +261,7 @@ String yearReviewMonthName(int month) {
 /// Loads and aggregates all available 2026 statistics for the signed-in user.
 Future<YearReviewData> loadYearReviewData({int year = kYearReviewYear}) async {
   final acc = Api.instance.account.value;
-  final displayName = acc?.title ?? 'Cyder';
+  final displayName = acc?.title ?? 'Waveform';
 
   Stats? st;
   try {

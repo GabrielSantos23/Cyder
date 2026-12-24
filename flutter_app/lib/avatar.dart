@@ -55,7 +55,7 @@ class AccountAvatar extends StatelessWidget {
   }
 }
 
-/// Animated rainbow-shimmering Beta Tester mark (Cyder starburst + eye logo silhouette only).
+/// Animated rainbow-shimmering Beta Tester mark (Waveform starburst + eye logo silhouette only).
 class BetaBadge extends StatefulWidget {
   const BetaBadge({super.key, this.compact = false, this.size});
   final bool compact;
@@ -166,7 +166,7 @@ class _BetaBadgeState extends State<BetaBadge> {
   }
 }
 
-/// Shared crisp Cyder starburst + almond eye mark backed by a per-size
+/// Shared crisp Waveform starburst + almond eye mark backed by a per-size
 /// `2×` physical supersampled alpha mask in live runtime (exact 2×2 box filter
 /// 4× SSAA with zero Skia mipmap blur, `Path.combine` seams, or 0x-MSAA
 /// aliasing on Linux/Windows) and lossless vector fallback on frame 0 / tests.
@@ -380,7 +380,7 @@ class _PolyLogoMaskCache {
   }
 }
 
-/// Draws the Cyder starburst + almond eye + pupil silhouette (`84 × 84`
+/// Draws the Waveform starburst + almond eye + pupil silhouette (`84 × 84`
 /// base bounds scaled cleanly to `size`).
 class _PolyLogoCutoutPainter extends CustomPainter {
   const _PolyLogoCutoutPainter({

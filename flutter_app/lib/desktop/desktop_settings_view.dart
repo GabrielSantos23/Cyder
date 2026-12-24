@@ -141,7 +141,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
   int _cacheLimitMb = 2048;
   int _listenCount = 0;
   int _searchCount = 0;
-  String _versionLabel = 'Cyder Desktop';
+  String _versionLabel = 'Waveform Desktop';
 
   String get _outputDeviceLabel => tr('Dispositivo de saída (WASAPI)');
 
@@ -371,7 +371,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
       final info = await PackageInfo.fromPlatform();
       if (!mounted) return;
       setState(() {
-        _versionLabel = 'Cyder ${info.version} (${info.buildNumber})';
+        _versionLabel = 'Waveform ${info.version} (${info.buildNumber})';
       });
     } catch (_) {}
   }
@@ -379,8 +379,8 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
   Future<void> _checkForUpdate() async {
     _snack(tr('Verificando atualizações…'));
     _snack(switch (await checkForUpdate()) {
-      UpdateResult.upToDate => tr('O Cyder está atualizado'),
-      UpdateResult.installed => tr('Atualização instalada. Reabra o Cyder para usar.'),
+      UpdateResult.upToDate => tr('O Waveform está atualizado'),
+      UpdateResult.installed => tr('Atualização instalada. Reabra o Waveform para usar.'),
       UpdateResult.failed => tr('Não foi possível verificar atualizações'),
     });
   }
@@ -2964,7 +2964,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
         SoloistState.noKey => tr('Adicione a chave de API para continuar'),
         SoloistState.starting => tr('Iniciando...'),
         SoloistState.pairing => tr(
-            'Abra o Spotify na mesma rede, toque em Dispositivos e escolha Cyder',
+            'Abra o Spotify na mesma rede, toque em Dispositivos e escolha Waveform',
           ),
         SoloistState.ready when s.detail != null =>
           '${tr('A última faixa do Spotify tocou por outra fonte')}'
@@ -3227,7 +3227,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
               title: tr('Faixas baixadas'),
               subtitle: _loadingStorage
                   ? tr('Calculando...')
-                  : '${_formatCacheStat(_downloadsCount, _downloadsMb)} · Music/Cyder',
+                  : '${_formatCacheStat(_downloadsCount, _downloadsMb)} · Music/Waveform',
               trailing: Wrap(
                 spacing: 6,
                 runSpacing: 6,

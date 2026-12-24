@@ -1691,7 +1691,7 @@ fn is_safe_lyrics_redirect(url: &reqwest::Url) -> bool {
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent("Cyder/1.4")
+        .user_agent("Waveform/1.4")
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 3 {
                 return attempt.error("too many redirects");

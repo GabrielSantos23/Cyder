@@ -1,10 +1,10 @@
-# Cyder
+# Waveform
 
 A modern music player for **Windows**, built with **Flutter + Rust**.
 
 Ad-free music listening with offline caching, synchronized lyrics, personalized discovery, shared listening, and playlist transfers.
 
-![Cyder](docs/screenshots/desktop.jpg)
+![Waveform](docs/screenshots/desktop.jpg)
 
 ## Features
 
@@ -64,7 +64,7 @@ cargo test --lib
 
 ## License
 
-Cyder is open-source software licensed under the **MIT License**.
+Waveform is open-source software licensed under the **MIT License**.
 
 You are free to use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the software, subject to the terms of the MIT License.
 

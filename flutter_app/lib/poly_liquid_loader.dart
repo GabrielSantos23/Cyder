@@ -1,4 +1,4 @@
-// Cyder — Unified Chromatic Metaball Gooey Loader
+// Waveform — Unified Chromatic Metaball Gooey Loader
 // GPU GLSL shader (`shaders/liquid_loader.frag`) with crisp software CustomPainter
 // fallback for widget tests and determinate progress support (`value != null`).
 import 'dart:math' as math;
@@ -29,7 +29,7 @@ class _LiquidLoaderShaderCache {
   }
 }
 
-/// Drop-in replacement for [CircularProgressIndicator] across Cyder.
+/// Drop-in replacement for [CircularProgressIndicator] across Waveform.
 /// - When [value] is `null`, renders the 6-droplet chromatic metaball gooey loader.
 /// - When [value] is provided (0.0..1.0), renders a crisp matching chromatic arc.
 class PolyLiquidLoader extends StatefulWidget {
