@@ -138,18 +138,8 @@ Future<void> main() async {
     final ctx = rootContext;
     if (ctx != null) audio.messenger = ScaffoldMessenger.of(ctx);
   });
-  unawaited(_autoUpdate());
-  Timer.periodic(const Duration(hours: 6), (_) => _autoUpdate());
-}
-
-bool _updateAnnounced = false;
-
-Future<void> _autoUpdate() async {
-  if (_updateAnnounced || await checkForUpdate() != UpdateResult.installed) return;
-  final ctx = rootContext;
-  if (ctx == null || !ctx.mounted) return;
-  _updateAnnounced = true;
-  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(tr('Atualização instalada. Reabra o Waveform para usar.'))));
+  unawaited(checkForUpdate());
+  Timer.periodic(const Duration(hours: 6), (_) => checkForUpdate());
 }
 
 class _PlaybackLifecycleObserver with WidgetsBindingObserver {

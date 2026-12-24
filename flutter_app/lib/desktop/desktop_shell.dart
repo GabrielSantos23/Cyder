@@ -79,6 +79,7 @@ import 'desktop_theme_tokens.dart';
 import 'desktop_week_view.dart';
 import 'desktop_window_chrome.dart';
 import 'library_shelf.dart';
+import 'update_toast.dart';
 import 'win_platform_service.dart'
     show WinDeepLink, WinDeepLinkKind, WinPlatformService;
 
@@ -1650,6 +1651,7 @@ class _DesktopShellState extends State<DesktopShell> {
                         ),
                       ),
                           const Positioned.fill(child: SnowOverlay()),
+                          const Positioned(right: 24, bottom: 24, child: UpdateToast()),
                         ],
                       ),
                     ),

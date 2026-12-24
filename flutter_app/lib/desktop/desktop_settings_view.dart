@@ -378,11 +378,15 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
 
   Future<void> _checkForUpdate() async {
     _snack(tr('Verificando atualizações…'));
-    _snack(switch (await checkForUpdate()) {
-      UpdateResult.upToDate => tr('O Waveform está atualizado'),
-      UpdateResult.installed => tr('Atualização instalada. Reabra o Waveform para usar.'),
-      UpdateResult.failed => tr('Não foi possível verificar atualizações'),
-    });
+    final result = await checkForUpdate(manual: true);
+    if (!mounted) return;
+    if (result == UpdateCheck.available) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      return;
+    }
+    _snack(result == UpdateCheck.upToDate
+        ? tr('O Waveform está atualizado')
+        : tr('Não foi possível verificar atualizações'));
   }
 
   void _snack(String msg) {
