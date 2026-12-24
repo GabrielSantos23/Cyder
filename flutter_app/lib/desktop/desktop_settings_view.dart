@@ -2912,7 +2912,8 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
 
   String _soloistStatus(SoloistService s) => switch (s.state) {
         SoloistState.off => '',
-        SoloistState.noProgram => tr('Escolha o programa para continuar'),
+        SoloistState.downloading => tr('Baixando o Soloist…'),
+        SoloistState.noProgram => '${tr('Não foi possível baixar o Soloist')}${s.detail == null ? '' : ': ${s.detail}'}',
         SoloistState.noKey => tr('Adicione a chave de API para continuar'),
         SoloistState.starting => tr('Iniciando...'),
         SoloistState.pairing => tr(
@@ -2923,7 +2924,7 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
               '${s.detail!.isEmpty ? '' : ': ${s.detail}'}',
         SoloistState.ready => tr('Conectado ao Spotify'),
         SoloistState.expired =>
-          tr('Esta versão do Soloist expirou. Baixe a nova e escolha de novo'),
+          tr('Esta versão do Soloist expirou e a nova ainda não veio. O app tenta de novo todo dia'),
         SoloistState.error => '${tr('O Soloist parou')}: ${s.detail ?? ''}',
       };
 
@@ -3001,29 +3002,27 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
             minimalIcon: PolyIconKind.download,
             iconColor: ink2,
             title: tr('Programa'),
-            subtitle: s.exePath ?? tr('Baixe no site do Spotify e escolha o soloist.exe'),
+            subtitle: s.state == SoloistState.downloading || s.state == SoloistState.noProgram
+                ? _soloistStatus(s)
+                : tr('Baixado do site do Spotify e atualizado sozinho'),
             trailing: Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                PolySettingsButton(
-                  label: tr('Baixar'),
-                  onPressed: () => launchUrl(
-                    Uri.parse(
-                      'https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates',
-                    ),
-                    mode: LaunchMode.externalApplication,
+                if (s.state == SoloistState.noProgram || s.state == SoloistState.expired)
+                  PolySettingsButton(
+                    label: tr('Baixar'),
+                    primary: true,
+                    onPressed: s.start,
                   ),
-                ),
                 PolySettingsButton(
                   label: tr('Escolher'),
-                  primary: s.state == SoloistState.noProgram,
                   onPressed: _pickSoloist,
                 ),
               ],
             ),
           ),
-          if (s.state != SoloistState.noProgram) ...[
+          if (s.state != SoloistState.noProgram && s.state != SoloistState.downloading) ...[
             _SettingsRow(
               icon: Icons.key_rounded,
               minimalIcon: PolyIconKind.shield,

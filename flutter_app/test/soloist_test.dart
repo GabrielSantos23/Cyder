@@ -110,6 +110,15 @@ void main() {
     await server.close(force: true);
   });
 
+  test('the build date is read from the version', () {
+    expect(
+      soloistBuild('soloist 1.4.0.32 build 1796191297 (20261202) (gcedbef4d51) (windows/x86_64)\n'),
+      1796191297,
+    );
+    expect(soloistBuild('other 1.0 build 5'), isNull);
+    expect(soloistBuild(''), isNull);
+  });
+
   test('the pairing of the old Cyder is copied without its lock', () {
     final tmp = Directory.systemTemp.createTempSync('soloist');
     addTearDown(() => tmp.deleteSync(recursive: true));
