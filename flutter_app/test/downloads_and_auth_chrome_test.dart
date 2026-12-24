@@ -7,8 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 // ignore: depend_on_referenced_packages
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
-import 'package:waveform/auth_page.dart';
-import 'package:waveform/avatar.dart' show PolyStarburstMark;
 import 'package:waveform/desktop/desktop_window_chrome.dart';
 import 'package:waveform/downloads_page.dart'
     show AutoDownloadControlPanel, DesktopDownloadsView, DownloadsPage;
@@ -205,7 +203,7 @@ void main() {
     });
   });
 
-  group('DesktopWindowFrame on AuthPage', () {
+  group('DesktopWindowFrame', () {
     testWidgets(
       'renders minimize, maximize, and close buttons on Windows and invokes poly/windows channel',
       variant: TargetPlatformVariant.only(TargetPlatform.windows),
@@ -220,12 +218,11 @@ void main() {
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
         });
 
-        await tester.pumpWidget(const MaterialApp(home: AuthPage()));
+        await tester.pumpWidget(const MaterialApp(home: DesktopWindowFrame(exitOnClose: true, child: SizedBox())));
         await tester.pump();
 
         expect(find.byType(DesktopWindowFrame), findsOneWidget);
         expect(find.byType(DesktopWindowControls), findsOneWidget);
-        expect(find.byType(PolyStarburstMark), findsOneWidget);
         expect(find.byIcon(Icons.horizontal_rule_rounded), findsOneWidget);
         expect(find.byIcon(Icons.crop_square_rounded), findsOneWidget);
         expect(find.byIcon(Icons.close_rounded), findsOneWidget);

@@ -27,7 +27,6 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:waveform/api.dart';
 import 'package:waveform/audio.dart';
-import 'package:waveform/auth_page.dart';
 import 'package:waveform/feedback_sheet.dart';
 import 'package:waveform/i18n.dart';
 import 'package:waveform/main.dart' show appNavigatorKey, audio, startupReport;
@@ -641,7 +640,7 @@ void main() {
   // ───────────────────────────────────────────────────────────────────────────
   group('showFeedbackSheet flows & diagnostics', () {
     testWidgets(
-      'unauthenticated sign-in gate hides TextField and pushes AuthPage on tap',
+      'unauthenticated sign-in gate hides TextField and points to Telegram',
       (tester) async {
         addTearDown(() => _resetViewport(tester));
         _configureViewport(tester, const Size(390, 844));
@@ -668,21 +667,13 @@ void main() {
 
           expect(find.text('Feedback'), findsOneWidget);
           expect(
-            find.text('Entre para enviar direto do app'),
+            find.text('Fale com a equipe pelo Telegram'),
             findsOneWidget,
           );
-          expect(find.text('Entrar na conta'), findsOneWidget);
+          expect(find.text('Entrar na conta'), findsNothing);
           expect(find.byType(TextField), findsNothing);
           expect(find.text('Meus chamados'), findsNothing);
 
-          await tester.tap(find.text('Entrar na conta'));
-          await tester.pump();
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 60)),
-          );
-          await _pumpSettleSafe(tester);
-
-          expect(find.byType(AuthPage), findsOneWidget);
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 30)),

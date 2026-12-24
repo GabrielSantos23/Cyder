@@ -18,6 +18,7 @@ import '../player_extras.dart';
 import '../profile_page.dart';
 import '../profile_theme_source_card.dart';
 import '../social.dart';
+import '../spotify_mode.dart';
 import '../src/rust/api/library.dart';
 import '../sync.dart';
 import '../together.dart' show Together;
@@ -54,7 +55,6 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
   bool _syncing = false;
   bool _loadingSessions = false;
   List<Map<String, dynamic>> _sessions = const [];
-  bool _emailAuthAvailable = false;
   int _sessionsSeq = 0;
   int? _lastAccountId = Api.instance.account.value?.id;
 
@@ -102,7 +102,6 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
     if (_inWidgetTest) return;
     unawaited(_loadCounts());
     unawaited(_loadBio());
-    unawaited(_loadAuthMethods());
     if (Api.instance.signedIn) {
       await _refreshMeAndSessions();
     }
@@ -130,17 +129,6 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
     } catch (_) {}
   }
 
-  Future<void> _loadAuthMethods() async {
-    final epoch = Api.instance.sessionGeneration;
-    try {
-      final m = await Api.instance.authMethods();
-      if (!mounted || epoch != Api.instance.sessionGeneration) return;
-      setState(() {
-        _emailAuthAvailable = m['email'] == true;
-      });
-    } catch (_) {}
-  }
-
   Future<void> _refreshMeAndSessions() async {
     if (_inWidgetTest || !Api.instance.signedIn) return;
     final epoch = Api.instance.sessionGeneration;
@@ -164,9 +152,6 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
       }
       setState(() {
         _sessions = parsed;
-        if (r['mail_available'] == true) {
-          _emailAuthAvailable = true;
-        }
         _loadingSessions = false;
       });
     } catch (_) {
@@ -320,19 +305,6 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
     }
   }
 
-  Future<void> _openCredentialsDialog({required bool register}) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => _DesktopCredentialsDialog(
-        register: register,
-        emailAvailable: _emailAuthAvailable,
-      ),
-    );
-    if (ok == true) {
-      unawaited(_load());
-    }
-  }
-
   Future<void> _renameSession(int id, String currentName) async {
     final next = await showRenameDeviceDialog(
       context,
@@ -407,127 +379,93 @@ class _DesktopAccountViewState extends State<DesktopAccountView> {
     );
   }
 
-  Widget _buildSignedOut(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: DesktopCascadeItem(
-            index: 0,
-            child: Container(
+  Future<void> _spotifySignIn() async {
+    if (!await signInToSpotify()) {
+      _snack(tr('Não foi possível entrar no Spotify. Tente de novo'));
+    }
+  }
+
+  /// Spotify is the only sign-in offered here.
+  Widget _buildSignedOut(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([spotifyUser, spotifySigningIn]),
+        builder: (context, _) {
+          final cs = Theme.of(context).colorScheme;
+          final user = spotifyUser.value;
+          final (title, detail) = spotifySigningIn.value
+              ? (tr('Conclua o login no navegador'), tr('A página do Spotify abriu no seu navegador.'))
+              : user != null
+                  ? (tr('Conectado ao Spotify'), '${tr('Conectado como')} $user')
+                  : (tr('Entre com o Spotify'), tr('Suas curtidas e playlists aparecem aqui.'));
+          final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(13));
+          const padding = EdgeInsets.symmetric(vertical: 14);
+          return Center(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(28),
-              decoration: DesktopTokens.panelDecoration(
-                context,
-                color: DesktopTokens.cardSurface(context),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: cs.primaryContainer,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.person_rounded,
-                        size: 32,
-                        color: cs.onPrimaryContainer,
-                      ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: DesktopCascadeItem(
+                  index: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(28),
+                    decoration: DesktopTokens.panelDecoration(
+                      context,
+                      color: DesktopTokens.cardSurface(context),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    tr('Conta Waveform'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.4,
-                      color: cs.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    tr(
-                      'Sincronize curtidas, playlists, histórico e perfil em todos os dispositivos',
-                    ),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      height: 1.4,
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton.icon(
-                    onPressed: () => _openTelegramDialog(linking: false),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                    ),
-                    icon: const TelegramBrandIcon(size: 18),
-                    label: Text(tr('Entrar com Telegram')),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton.tonalIcon(
-                    onPressed: () => showDesktopQrLoginDialog(context),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                    ),
-                    icon: const Icon(Icons.qr_code_2_rounded, size: 19),
-                    label: Text(tr('Entrar com código QR do celular')),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () =>
-                              _openCredentialsDialog(register: false),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(child: PolyStarburstMark(size: 48, color: cs.onSurface)),
+                        const SizedBox(height: 16),
+                        Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                            color: cs.onSurface,
                           ),
-                          child: Text(tr('Entrar com usuário')),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () =>
-                              _openCredentialsDialog(register: true),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                        const SizedBox(height: 8),
+                        Text(
+                          detail,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13.5, height: 1.4, color: cs.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 24),
+                        if (spotifySigningIn.value)
+                          OutlinedButton(
+                            onPressed: _spotifySignIn,
+                            style: OutlinedButton.styleFrom(padding: padding, shape: shape),
+                            child: Text(tr('Abrir de novo')),
+                          )
+                        else if (user != null)
+                          OutlinedButton(
+                            onPressed: signOutOfSpotify,
+                            style: OutlinedButton.styleFrom(padding: padding, shape: shape),
+                            child: Text(tr('Sair')),
+                          )
+                        else
+                          FilledButton(
+                            onPressed: _spotifySignIn,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF1ED760),
+                              foregroundColor: Colors.black,
+                              padding: padding,
+                              shape: shape,
                             ),
+                            child: Text(tr('Entrar com o Spotify')),
                           ),
-                          child: Text(tr('Cadastro')),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
+          );
+        },
+      );
 
   Widget _accButton({
     required BuildContext context,
@@ -2220,238 +2158,6 @@ class _DesktopQrConfirmDialogState extends State<_DesktopQrConfirmDialog> {
                 onPressed: () => Navigator.of(context).pop('show_qr'),
                 icon: const Icon(Icons.qr_code_rounded, size: 18),
                 label: Text(tr('Mostrar código QR para login')),
-              ),
-            ],
-          ),
-    );
-  }
-}
-
-class _DesktopCredentialsDialog extends StatefulWidget {
-  const _DesktopCredentialsDialog({
-    required this.register,
-    required this.emailAvailable,
-  });
-
-  final bool register;
-  final bool emailAvailable;
-
-  @override
-  State<_DesktopCredentialsDialog> createState() =>
-      _DesktopCredentialsDialogState();
-}
-
-class _DesktopCredentialsDialogState extends State<_DesktopCredentialsDialog> {
-  final TextEditingController _handle = TextEditingController();
-  final TextEditingController _pass = TextEditingController();
-  final TextEditingController _name = TextEditingController();
-  final TextEditingController _code = TextEditingController();
-  late bool _register = widget.register;
-  bool _emailMode = false;
-  bool _codeSent = false;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _handle.dispose();
-    _pass.dispose();
-    _name.dispose();
-    _code.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    if (_busy) return;
-    final h = _handle.text.trim();
-    if (h.isEmpty) return;
-    if (!_emailMode) {
-      final p = _pass.text;
-      if (p.isEmpty) return;
-      if (_register && p.length < 8) {
-        setState(
-          () => _error = appLang.value == 'en'
-              ? 'At least 8 characters'
-              : 'Mínimo de 8 caracteres',
-        );
-        return;
-      }
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      if (_emailMode) {
-        if (!_codeSent) {
-          await Api.instance.emailStart(h, 'login');
-          if (mounted) setState(() => _codeSent = true);
-          return;
-        }
-        await Api.instance.emailVerify(
-          h,
-          _code.text.trim(),
-          _desktopDeviceName,
-        );
-        if (mounted) Navigator.of(context).pop(true);
-        return;
-      }
-
-      final p = _pass.text;
-      final handle = (_register || h.startsWith('@'))
-          ? h.replaceFirst(RegExp(r'^@+'), '')
-          : h;
-      if (handle.isEmpty) return;
-      if (_register) {
-        final dname = _name.text.trim();
-        await Api.instance.register(
-          handle,
-          p,
-          _desktopDeviceName,
-          displayName: dname.isNotEmpty ? dname : null,
-        );
-      } else {
-        await Api.instance.login(handle, p, _desktopDeviceName);
-      }
-      if (mounted) Navigator.of(context).pop(true);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } catch (e) {
-      if (mounted) setState(() => _error = '$e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _buildAccountDialog(
-      context,
-      maxWidth: 420,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _emailMode
-                          ? tr('Login por e-mail')
-                          : (_register ? tr('Cadastro') : tr('Entrar na conta')),
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (_register && !_emailMode) ...[
-                TextField(
-                  controller: _name,
-                  decoration: InputDecoration(
-                    labelText: tr('Nome (opcional)'),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              TextField(
-                controller: _handle,
-                decoration: InputDecoration(
-                  labelText: _emailMode
-                      ? tr('E-mail')
-                      : (_register
-                          ? tr('Usuário (@handle)')
-                          : tr('Usuário ou e-mail')),
-                  border: const OutlineInputBorder(),
-                  isDense: true,
-                  suffixIcon: (_register && !_emailMode)
-                      ? CountryFlagSuffixButton(controller: _handle)
-                      : null,
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (_emailMode) ...[
-                if (_codeSent)
-                  TextField(
-                    controller: _code,
-                    onSubmitted: (_) => _submit(),
-                    decoration: InputDecoration(
-                      labelText: tr('Código do e-mail'),
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-              ] else
-                TextField(
-                  controller: _pass,
-                  obscureText: true,
-                  onSubmitted: (_) => _submit(),
-                  decoration: InputDecoration(
-                    labelText: tr('Senha'),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontSize: 12.5,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!_emailMode)
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _register = !_register;
-                            _error = null;
-                          }),
-                          child: Text(
-                            _register
-                                ? tr('Já tenho conta')
-                                : tr('Criar conta'),
-                          ),
-                        ),
-                      if (widget.emailAvailable)
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _emailMode = !_emailMode;
-                            _codeSent = false;
-                            _error = null;
-                          }),
-                          child: Text(
-                            _emailMode ? tr('Com senha') : tr('Por e-mail'),
-                          ),
-                        ),
-                    ],
-                  ),
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    child: Text(
-                      _emailMode
-                          ? (_codeSent ? tr('Entrar') : tr('Enviar código'))
-                          : (_register ? tr('Criar') : tr('Entrar')),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),

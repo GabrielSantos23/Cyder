@@ -75,6 +75,11 @@ Future<bool> signInToSpotify() async {
   spotifySigningIn.value = true;
   try {
     spotifyUser.value = await spotifyLogin();
+    // Without Soloist on, a signed-in account changes nothing in the app.
+    final soloist = SoloistService.instance;
+    if (!soloist.enabled) {
+      unawaited(soloist.setEnabled(true).catchError((Object e) => debugPrint('soloist: $e')));
+    }
     return true;
   } catch (e) {
     debugPrint('spotify login: $e');

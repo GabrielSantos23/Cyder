@@ -7,10 +7,8 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'account_page.dart' show AccountPage;
 import 'api.dart' show Account, Api, ApiException;
 import 'audio.dart' show PolyAudioHandler;
-import 'auth_page.dart' show AuthPage;
 import 'desktop/desktop_theme_tokens.dart' show DesktopNavScope, DesktopTokens;
 import 'flow_surface.dart'
     show FlowPlasmaTarget, FlowSurfaceCanvas, FlowSurfaceMode;
@@ -635,15 +633,6 @@ class _FeedbackSheetState extends State<_FeedbackSheet> {
     }
   }
 
-  void _openSignIn() {
-    tick();
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const _FeedbackAccountGateway(),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
@@ -1060,8 +1049,8 @@ class _FeedbackSheetState extends State<_FeedbackSheet> {
               children: [
                 Text(
                   _fbTr(
-                    'Entre para enviar direto do app',
-                    'Sign in to submit directly inside the app',
+                    'Fale com a equipe pelo Telegram',
+                    'Reach the team on Telegram',
                   ),
                   style: TextStyle(
                     fontSize: 14,
@@ -1072,37 +1061,13 @@ class _FeedbackSheetState extends State<_FeedbackSheet> {
                 const SizedBox(height: 6),
                 Text(
                   _fbTr(
-                    'Com uma conta você envia chamados em um clique e recebe avisos das respostas da equipe. Ou escreva ao bot no Telegram abaixo.',
-                    'Signing in lets you submit in one tap and get reply notifications in the app — or use the Telegram bot below.',
+                    'Use o botão abaixo para escrever ao bot.',
+                    'Use the button below to write to the bot.',
                   ),
                   style: TextStyle(
                     fontSize: 12.5,
                     color: inkSoft,
                     height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Material(
-                  color: primaryBg,
-                  borderRadius: BorderRadius.circular(999),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: _openSignIn,
-                    borderRadius: BorderRadius.circular(999),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      child: Text(
-                        _fbTr('Entrar na conta', 'Sign in'),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: primaryFg,
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               ],
@@ -2272,59 +2237,6 @@ class _ThreadBubble extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// Navigates to [AccountPage] when signed in, or shows [AuthPage] with a clean
-/// back button and auto-returns to the feedback sheet once authentication completes.
-class _FeedbackAccountGateway extends StatefulWidget {
-  const _FeedbackAccountGateway();
-
-  @override
-  State<_FeedbackAccountGateway> createState() => _FeedbackAccountGatewayState();
-}
-
-class _FeedbackAccountGatewayState extends State<_FeedbackAccountGateway> {
-  late final bool _startedUnauthed = !Api.instance.signedIn;
-
-  @override
-  void initState() {
-    super.initState();
-    Api.instance.account.addListener(_onAuth);
-  }
-
-  @override
-  void dispose() {
-    Api.instance.account.removeListener(_onAuth);
-    super.dispose();
-  }
-
-  void _onAuth() {
-    if (_startedUnauthed && Api.instance.signedIn && mounted) {
-      Navigator.of(context).maybePop();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_startedUnauthed && Api.instance.signedIn) {
-      return const AccountPage();
-    }
-    return Stack(
-      children: [
-        const AuthPage(skipIntro: true),
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: IconButton.filledTonal(
-              onPressed: () => Navigator.of(context).maybePop(),
-              icon: const Icon(Icons.arrow_back_rounded),
-              tooltip: _fbTr('Voltar', 'Back'),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
