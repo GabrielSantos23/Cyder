@@ -279,7 +279,7 @@ pub static BASS_LEVEL: AtomicU32 = AtomicU32::new(0);
 /// channel, a fast (~15 ms) and a slow (~1 s) energy envelope; a hit is the fast one
 /// jumping well above the slow one, at most ~4 per second. A few multiplies per
 /// frame, no allocation, no locks — safe on the audio thread.
-struct BeatDetector {
+pub(crate) struct BeatDetector {
     lp: f32,
     fast: f32,
     slow: f32,
@@ -289,14 +289,14 @@ struct BeatDetector {
     gap: u32,
     holdoff: u32,
     /// This detector's own count (tests read it; the UI reads the shared `BEATS`).
-    hits: u32,
+    pub(crate) hits: u32,
     /// Samples since `BASS_LEVEL` was last published.
     tick: u32,
     publish_every: u32,
 }
 
 impl BeatDetector {
-    fn new(sample_rate: u32) -> Self {
+    pub(crate) fn new(sample_rate: u32) -> Self {
         let sr = sample_rate.max(1) as f32;
         let coef = |sec: f32| 1.0 - (-1.0 / (sec * sr)).exp();
         Self {
@@ -315,7 +315,7 @@ impl BeatDetector {
     }
 
     #[inline]
-    fn feed(&mut self, x: f32) {
+    pub(crate) fn feed(&mut self, x: f32) {
         if !x.is_finite() {
             return;
         }

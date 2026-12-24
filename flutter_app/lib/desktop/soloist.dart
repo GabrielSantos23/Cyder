@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../src/rust/api/library.dart' show getSetting, setSetting;
+import '../src/rust/api/win_audio.dart' show winAudioListenTo;
 import 'win_just_audio.dart';
 import 'win_platform_service.dart';
 
@@ -168,6 +169,8 @@ class SoloistService extends ChangeNotifier {
       _proc = p;
       // Closes Soloist with the app, even if the app is killed.
       unawaited(WinPlatformService.instance.tieProcess(p.pid));
+      // The sound comes out of Soloist, so the background hears its beat there.
+      winAudioListenTo(pid: p.pid);
       var err = '';
       unawaited(p.stdout.drain<void>());
       p.stderr
@@ -180,6 +183,7 @@ class SoloistService extends ChangeNotifier {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         if (run != _run) return;
         _proc = null;
+        winAudioListenTo(pid: 0);
         if (code == 10) return _set(SoloistState.expired);
         if (err.contains('setup-api-key')) return _set(SoloistState.noKey);
         final lines = err.trim().split('\n');
@@ -375,6 +379,7 @@ class SoloistService extends ChangeNotifier {
     _settleTimer?.cancel();
     setRemote(false);
     if (p != null) {
+      winAudioListenTo(pid: 0);
       p.kill();
       await p.exitCode.timeout(const Duration(seconds: 3), onTimeout: () => -1);
     }

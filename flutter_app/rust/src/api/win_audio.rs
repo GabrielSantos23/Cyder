@@ -79,3 +79,12 @@ pub fn win_audio_beat() -> (f64, u32) {
     #[cfg(not(windows))]
     (0.0, 0)
 }
+
+/// Also follows the beat of what the process `pid` plays; 0 stops.
+#[flutter_rust_bridge::frb(sync)]
+pub fn win_audio_listen_to(pid: u32) {
+    #[cfg(windows)]
+    polyhrome_audio::listen_to_process(pid);
+    #[cfg(not(windows))]
+    let _ = pid;
+}

@@ -1,5 +1,7 @@
 mod adts;
 mod eq;
+#[cfg(windows)]
+mod listen;
 mod mp3_seek;
 mod mp4_source;
 
@@ -14,6 +16,8 @@ use rodio::{Decoder, DeviceTrait, OutputStream, OutputStreamHandle, Sink, Source
 pub use adts::is_adts;
 pub use eq::{BASS_HZ, BASS_LEVEL, BEATS, MID_HZ, TREBLE_HZ};
 use eq::{EqGains, EqSource, Volume};
+#[cfg(windows)]
+pub use listen::listen_to_process;
 pub use mp3_seek::is_mp3;
 
 const MAX_SEEK_SEC: f64 = 365.0 * 24.0 * 3600.0;
