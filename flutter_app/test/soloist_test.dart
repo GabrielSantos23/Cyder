@@ -100,7 +100,7 @@ void main() {
     });
     svc = SoloistService(settleTime: const Duration(milliseconds: 100));
     inner = _Inner();
-    bridge = SoloistBridge(inner, svc, startTimeout: const Duration(milliseconds: 150));
+    bridge = SoloistBridge(inner, svc, startTimeout: const Duration(milliseconds: 1000));
     await svc.connect(Uri.parse('ws://127.0.0.1:${server.port}'));
     await connected.future;
     await emit({'type': 'auth_state', 'logged_in': true, 'is_active': true});
@@ -162,6 +162,27 @@ void main() {
     expect(commands().last, 'pause');
     expect((await bridge.poll(0)).completed, isTrue);
     expect(inner.calls, ['stop']);
+  });
+
+  test('the empty item and late track reported after play do not skip the track', () async {
+    for (var i = 0; i < 2; i++) {
+      await bridge.load(0, _url, 0);
+      await bridge.play(0);
+      await emit({'type': 'playback_changed', 'status': 'playing'});
+      await emit({...state('playing', '', 4143), 'item': <String, Object?>{}});
+      expect((await bridge.poll(0)).loading, isTrue);
+      if (i == 1) await emit(state('playing', 'spotify:track:autoplay', 0));
+      await emit({
+        'type': 'track_changed',
+        'item': {'uri': _uri},
+      });
+      await emit(state('buffering', _uri, 0));
+      await emit(state('playing', _uri, 5));
+      final s = await bridge.poll(0);
+      expect((s.playing, s.completed), (true, false));
+      await bridge.stop(0);
+      await emit(state('paused', 'spotify:track:old', 0));
+    }
   });
 
   test('pausing is not taken for the end of the track', () async {
@@ -241,7 +262,7 @@ void main() {
   test('uses the app engine when Soloist does not start the track', () async {
     await bridge.load(0, _url, 12);
     await bridge.play(0);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
     await bridge.poll(0);
     expect(inner.calls, ['stop', 'load $_url 12.0', 'play']);
     expect(svc.detail, isNotNull);
