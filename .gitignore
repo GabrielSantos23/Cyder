@@ -1,14 +1,21 @@
-/target
+# Build & local caches
+/target/
+**/target/
+**/build/
+**/build/symbols/
+flutter_app/dist/
+flutter_app/.dart_tool/
+flutter_app/.flutter-plugins
+flutter_app/.flutter-plugins-dependencies
+flutter_app/windows/flutter/ephemeral/
+**/__pycache__/
+*.pyc
+*.log
+*.exe
+*.zip
 
-installer/Output/
-.claude/
-
-server/target/
-server/smoke/target/
-server/build/
-server/.wrangler/
-server/node_modules/
-.playwright-cli/
-target-bisect/
-result
-/.wrangler/
+# Environment secrets — never commit
+.env
+*.keystore
+*.jks
+**/tunnel.json

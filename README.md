@@ -1,36 +1,71 @@
-<div align="center">
-  <img src="assets/icon/icon.png" alt="Cyder app icon" width="96">
-  <h1>Cyder</h1>
-  <p><strong>YouTube Music and Spotify in one fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui. Spotify plays through Spotify's own Soloist player; YouTube Music plays in the app.</p>
-</div>
+# Waveform
+
+A modern music player for **Windows**, built with **Flutter + Rust**.
+
+Ad-free music listening with offline caching, synchronized lyrics, personalized discovery, shared listening, and playlist transfers.
+
+![Waveform](docs/screenshots/desktop.jpg)
 
 ## Features
 
-- Pick YouTube Music or Spotify on first launch, and switch any time in Settings.
-- Spotify: your library, Spotify's own playlists (Daily Mix, daylist…), Home, search, artist pages and a queue, played on the Soloist.
-- Synced, word-by-word lyrics for both services.
-- English and Brazilian Portuguese.
+- **Flow Matrix and Flow Paper themes:** Pure OLED black and clean light paper aesthetics.
+- **Native Rust core:** Local audio proxy, WASAPI output, volume normalization, caching, and search.
+- **Windows integration:** Configurable local and global shortcuts, system tray, and System Media Transport Controls (SMTC).
+- **Music sources:** SoundCloud, YouTube Music, Spotify, Bandcamp, and local audio files, with a customizable search provider.
+- **Playlist transfers:** Yandex Music, VK Music, Spotify, Apple Music, YouTube Music, and SoundCloud.
+- **Lyrics and albums:** Synchronized lyrics (LRC) and artist pages with discographies.
+- **Optional account:** Synchronizes your library, listening history, and personalized discovery through `music.polyhrome.online`.
 
-## Setting up Spotify
+## Project Structure
 
-The first launch walks you through it:
-
-1. Make an app in Spotify's [developer dashboard](https://developer.spotify.com/dashboard), add `http://127.0.0.1:5589/callback` as its redirect URI, and paste its Client ID.
-2. Sign in once more in the browser page that opens, for Spotify's own playlists.
-3. Paste your Soloist key (needs Spotify Premium).
-
-## Building
-
-```sh
-cargo build --release
+```text
+├── crates/                 # Rust libraries: audio, database, lyrics, and providers
+├── flutter_app/
+│   ├── lib/                # Flutter user interface
+│   ├── rust/               # FFI bridge and local audio proxy
+│   ├── windows/            # Windows project and EXE packaging
+│   └── test/               # Automated tests
+├── LICENSE                 # MIT License
+└── SECURITY.md             # Security policy
 ```
 
-## Credits
+## Building and Testing
 
-Cyder is developed and maintained by GabrielSantos23. It incorporates free-software code originally published
-as [ytm-rs](https://github.com/grapedjuice/ytm-rs) (GPL-3.0), whose original authors are credited here as its license requires.
+### Requirements
+
+- Flutter SDK
+- Rust and Cargo
+- Visual Studio with Desktop development with C++
+
+### Build
+
+```bash
+cd flutter_app
+
+flutter pub get
+flutter analyze lib test
+flutter test
+
+flutter build windows --release
+```
+
+The executable will be generated at:
+
+```text
+build/windows/x64/runner/Release/waveform.exe
+```
+
+### Rust Tests
+
+```bash
+cd flutter_app/rust
+cargo test --lib
+```
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+Waveform is open-source software licensed under the **MIT License**.
+
+You are free to use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the software, subject to the terms of the MIT License.
+
+See [LICENSE](LICENSE) for the complete license text.

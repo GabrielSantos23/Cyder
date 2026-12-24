@@ -1,0 +1,751 @@
+//! Spotify catalogue and library through librespot (metadata only: Soloist plays).
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail};
+use futures_util::{stream, StreamExt, TryStreamExt};
+use librespot_core::{
+    authentication::Credentials, cache::Cache, config::SessionConfig, Session, SpotifyId, SpotifyUri,
+};
+use librespot_protocol as proto;
+use polyhrome_provider_spotify::{normalize_cover_url, home as home_shelves, search_all, CatalogItem, SearchAll, Shelf};
+use proto::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
+use proto::extension_kind::ExtensionKind;
+use proto::playlist4_external::SelectedListContent;
+use protobuf::Message;
+
+use crate::api::core::{make_spotify_track, Track};
+use crate::api::library::{LyricLine, SongLyrics};
+
+/// The address librespot's own program signs in with.
+const REDIRECT_PORT: u16 = 5588;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+const CACHE_TTL: Duration = Duration::from_secs(180);
+/// "Top 50 – Global", kept by Spotify.
+const TOP_50: &str = "37i9dQZEVXbMDoHDwVN2tF";
+/// Id of the pseudo-playlist with the songs the user liked.
+pub(crate) const LIKED: &str = "collection";
+
+static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static SESSION: LazyLock<tokio::sync::Mutex<Option<Session>>> = LazyLock::new(Default::default);
+static SEARCHES: LazyLock<Mutex<HashMap<String, (Instant, SearchAll)>>> = LazyLock::new(Default::default);
+/// One search at a time, so the screens that ask for the same words share one request.
+static SEARCHING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
+/// `source:id` of another service → the same song's Spotify id (`None`: not there).
+static MATCHES: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Default::default);
+
+/// Playlist id → the cover taken from its first song.
+static COVERS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+static LIKES: Mutex<Option<(Instant, Vec<Track>)>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Whether searches, artists and radios must come from Spotify only.
+pub(crate) fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_active(on: bool) {
+    ACTIVE.store(on, Ordering::Relaxed);
+}
+
+fn cache() -> anyhow::Result<Cache> {
+    let dir = lock(&DIR).clone().ok_or_else(|| anyhow!("Spotify: pasta não definida"))?;
+    Ok(Cache::new(Some(dir), None, None, None)?)
+}
+
+/// Sets where the login is kept and returns the signed-in user, without connecting.
+pub(crate) fn init(dir: String) -> Option<String> {
+    *lock(&DIR) = Some(dir.into());
+    cache().ok()?.credentials()?.username
+}
+
+async fn connect(creds: Credentials) -> anyhow::Result<Session> {
+    let session = Session::new(SessionConfig::default(), Some(cache()?));
+    tokio::time::timeout(Duration::from_secs(20), session.connect(creds, true))
+        .await
+        .map_err(|_| anyhow!("Spotify: tempo de conexão esgotado"))??;
+    Ok(session)
+}
+
+async fn session() -> anyhow::Result<Session> {
+    let mut slot = SESSION.lock().await;
+    if let Some(s) = slot.as_ref().filter(|s| !s.is_invalid()) {
+        return Ok(s.clone());
+    }
+    let creds = cache()?.credentials().ok_or_else(|| anyhow!("Spotify: entre na conta"))?;
+    let s = connect(creds).await?;
+    *slot = Some(s.clone());
+    Ok(s)
+}
+
+/// Ends a login that still waits for the browser: librespot's listener has no timeout.
+async fn cancel_pending_login() {
+    use tokio::io::AsyncWriteExt;
+    let addr = ("127.0.0.1", REDIRECT_PORT);
+    if let Ok(Ok(mut s)) =
+        tokio::time::timeout(Duration::from_secs(1), tokio::net::TcpStream::connect(addr)).await
+    {
+        let _ = s.write_all(b"GET /cancel HTTP/1.1\r\n\r\n").await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// Signs in on Spotify's own page in the browser and returns the user name.
+pub(crate) async fn login() -> anyhow::Result<String> {
+    cancel_pending_login().await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    // librespot's flow blocks, so it gets a thread outside the async runtime.
+    std::thread::spawn(move || {
+        let token = librespot_oauth::OAuthClientBuilder::new(
+            &SessionConfig::default().client_id,
+            &format!("http://127.0.0.1:{REDIRECT_PORT}/login"),
+            vec!["streaming", "playlist-read", "playlist-read-private", "playlist-read-collaborative",
+                 "user-library-read", "user-follow-read", "user-read-private"],
+        )
+        .open_in_browser()
+        .with_custom_message("Waveform: login feito. Volte para o aplicativo.")
+        .build()
+        .and_then(|c| c.get_access_token());
+        let _ = tx.send(token);
+    });
+    let token = match tokio::time::timeout(LOGIN_TIMEOUT, rx).await {
+        Ok(r) => r??,
+        Err(_) => {
+            cancel_pending_login().await;
+            bail!("Spotify: tempo de login esgotado");
+        }
+    };
+    let s = connect(Credentials::with_access_token(token.access_token)).await?;
+    let user = s.username();
+    *SESSION.lock().await = Some(s);
+    Ok(user)
+}
+
+pub(crate) async fn logout() {
+    if let Some(s) = SESSION.lock().await.take() {
+        s.shutdown();
+    }
+    if let Some(dir) = lock(&DIR).as_ref() {
+        let _ = std::fs::remove_file(dir.join("credentials.json"));
+    }
+    lock(&SEARCHES).clear();
+    lock(&MATCHES).clear();
+    *lock(&LIKES) = None;
+}
+
+async fn web_tokens(s: &Session) -> anyhow::Result<(String, String)> {
+    Ok((s.login5().auth_token().await?.access_token, s.spclient().client_token().await?))
+}
+
+/// The rows Spotify recommends to the user.
+pub(crate) async fn home(time_zone: &str) -> anyhow::Result<Vec<Shelf>> {
+    let (token, client_token) = web_tokens(&session().await?).await?;
+    Ok(home_shelves(Some((&token, &client_token)), time_zone).await?)
+}
+
+pub(crate) async fn search(query: &str) -> anyhow::Result<SearchAll> {
+    let key = query.trim().to_lowercase();
+    let cached = || lock(&SEARCHES).get(&key).filter(|(at, _)| at.elapsed() < CACHE_TTL).map(|(_, s)| s.clone());
+    if let Some(hit) = cached() {
+        return Ok(hit);
+    }
+    let _one = SEARCHING.lock().await;
+    if let Some(hit) = cached() {
+        return Ok(hit);
+    }
+    let s = session().await?;
+    let (token, client_token) = web_tokens(&s).await?;
+    let found = match search_all(Some((&token, &client_token)), query).await {
+        Ok(f) => f,
+        // The search query is a private one that Spotify may retire; librespot's own
+        // search still gives the songs.
+        Err(_) => SearchAll {
+            tracks: {
+                let words = query.split_whitespace().collect::<Vec<_>>().join("+");
+                let uris = context_uris(&s, &format!("spotify:search:{words}")).await?;
+                candidates(&tracks(&s, uris).await?)
+            },
+            ..Default::default()
+        },
+    };
+    let mut cache = lock(&SEARCHES);
+    cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
+    cache.insert(key, (Instant::now(), found.clone()));
+    Ok(found)
+}
+
+fn candidates(tracks: &[Track]) -> Vec<polyhrome_shared::SearchCandidate> {
+    tracks
+        .iter()
+        .map(|t| polyhrome_shared::SearchCandidate {
+            external_id: t.id.clone(),
+            provider_id: "spotify".into(),
+            title: t.title.clone(),
+            artist: Some(t.artist.clone()),
+            duration_sec: Some(t.duration_sec),
+            channel_or_uploader: None,
+            is_live: false,
+            thumbnail_url: t.artwork.clone(),
+            bitrate_kbps: None,
+            codec: None,
+            description: None,
+        })
+        .collect()
+}
+
+fn image_url(hex: String) -> String {
+    normalize_cover_url(&format!("https://i.scdn.co/image/{hex}"))
+}
+
+fn cover(images: &[proto::metadata::Image]) -> Option<String> {
+    let id = images.iter().max_by_key(|i| i.width())?.file_id();
+    Some(image_url(id.iter().map(|b| format!("{b:02x}")).collect()))
+}
+
+fn names(artists: &[proto::metadata::Artist]) -> String {
+    artists.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ")
+}
+
+/// Metadata of many tracks or albums at once, in the order asked, without the missing ones.
+async fn batch<M: Message>(s: &Session, kind: ExtensionKind, uris: &[String]) -> anyhow::Result<Vec<(String, M)>> {
+    let pages: Vec<HashMap<String, M>> = stream::iter(uris.chunks(200).map(<[String]>::to_vec))
+        .map(|chunk| async move {
+            let request = BatchedEntityRequest {
+                entity_request: chunk
+                    .into_iter()
+                    .map(|entity_uri| EntityRequest {
+                        entity_uri,
+                        query: vec![ExtensionQuery { extension_kind: kind.into(), ..Default::default() }],
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let res = s.spclient().get_extended_metadata(request).await?;
+            anyhow::Ok(
+                res.extended_metadata
+                    .into_iter()
+                    .flat_map(|a| a.extension_data)
+                    .filter_map(|mut d| {
+                        let m = M::parse_from_bytes(&d.extension_data.take()?.value).ok()?;
+                        Some((d.entity_uri, m))
+                    })
+                    .collect(),
+            )
+        })
+        .buffered(4)
+        .try_collect()
+        .await?;
+    let mut found: HashMap<String, M> = pages.into_iter().flatten().collect();
+    Ok(uris.iter().filter_map(|u| found.remove_entry(u)).collect())
+}
+
+async fn tracks(s: &Session, mut uris: Vec<String>) -> anyhow::Result<Vec<Track>> {
+    let mut seen = HashSet::new();
+    uris.retain(|u| u.starts_with("spotify:track:") && seen.insert(u.clone()));
+    let found = batch::<proto::metadata::Track>(s, ExtensionKind::TRACK_V4, &uris).await?;
+    Ok(found
+        .into_iter()
+        .filter(|(_, t)| !t.name().is_empty())
+        .map(|(uri, t)| {
+            make_spotify_track(
+                uri.trim_start_matches("spotify:track:").to_string(),
+                t.name().to_string(),
+                names(&t.artist),
+                cover(&t.album.cover_group.image),
+                f64::from(t.duration()) / 1000.0,
+            )
+        })
+        .collect())
+}
+
+fn album_item(id: String, a: &proto::metadata::Album) -> CatalogItem {
+    use proto::metadata::album::Type;
+    CatalogItem {
+        id,
+        kind: match a.type_() {
+            Type::SINGLE => "single",
+            Type::EP => "ep",
+            _ => "album",
+        }
+        .into(),
+        name: a.name().into(),
+        by: names(&a.artist),
+        artwork: cover(&a.cover_group.image),
+        year: a.date.as_ref().map(|d| d.year()),
+    }
+}
+
+fn uri(kind: &str, gid: &[u8]) -> Option<String> {
+    Some(format!("spotify:{kind}:{}", SpotifyId::from_raw(gid).ok()?.to_base62()))
+}
+
+async fn album(s: &Session, id: &str) -> anyhow::Result<(CatalogItem, Vec<Track>)> {
+    let bytes = s.spclient().get_album_metadata(&SpotifyUri::from_uri(&format!("spotify:album:{id}"))?).await?;
+    let a = proto::metadata::Album::parse_from_bytes(&bytes)?;
+    let uris = a.disc.iter().flat_map(|d| &d.track).filter_map(|t| uri("track", t.gid())).collect();
+    Ok((album_item(id.into(), &a), tracks(s, uris).await?))
+}
+
+/// Every track URI of a context: liked songs, a search.
+async fn context_uris(s: &Session, context: &str) -> anyhow::Result<Vec<String>> {
+    let mut uris = Vec::new();
+    let mut next = Vec::new();
+    for page in s.spclient().get_context(context).await?.pages {
+        uris.extend(page.tracks.iter().map(|t| t.uri().to_string()));
+        next.extend(page.next_page_url.filter(|u| !u.is_empty()));
+    }
+    let mut seen = HashSet::new();
+    while let Some(url) = next.pop().filter(|u| seen.insert(u.clone())) {
+        let page: serde_json::Value = serde_json::from_slice(&s.spclient().get_next_page(&url).await?)?;
+        uris.extend(
+            page["tracks"].as_array().into_iter().flatten().filter_map(|t| Some(t["uri"].as_str()?.to_string())),
+        );
+        next.extend(page["next_page_url"].as_str().filter(|u| !u.is_empty()).map(String::from));
+    }
+    Ok(uris)
+}
+
+fn playlist_item(id: &str, a: &proto::playlist4_external::ListAttributes, owner: &str) -> CatalogItem {
+    let artwork = a
+        .picture_size
+        .iter()
+        .find(|p| p.target_name() == "large")
+        .or(a.picture_size.last())
+        .map(|p| normalize_cover_url(p.url()))
+        .or_else(|| {
+            let hex: String = a.picture().iter().map(|b| format!("{b:02x}")).collect();
+            (!hex.is_empty()).then(|| image_url(hex))
+        });
+    CatalogItem {
+        id: id.into(),
+        kind: "playlist".into(),
+        name: a.name().into(),
+        by: owner.into(),
+        artwork,
+        year: None,
+    }
+}
+
+async fn playlist(s: &Session, id: &str) -> anyhow::Result<(CatalogItem, Vec<Track>)> {
+    let bytes = s.spclient().get_playlist(&SpotifyId::from_base62(id)?).await?;
+    let list = SelectedListContent::parse_from_bytes(&bytes)?;
+    let uris = list.contents.items.iter().map(|i| i.uri().to_string()).collect();
+    let found = tracks(s, uris).await?;
+    let mut item = playlist_item(id, &list.attributes, list.owner_username());
+    if item.artwork.is_none() {
+        item.artwork = found.iter().find_map(|t| t.artwork.clone());
+    }
+    Ok((item, found))
+}
+
+/// An album or a playlist with its tracks.
+pub(crate) async fn open(kind: &str, id: &str) -> anyhow::Result<(CatalogItem, Vec<Track>)> {
+    let s = session().await?;
+    if id == LIKED {
+        let uris = context_uris(&s, &format!("spotify:user:{}:collection", s.username())).await?;
+        return Ok((liked_item(), tracks(&s, uris).await?));
+    }
+    if kind == "playlist" {
+        playlist(&s, id).await
+    } else {
+        album(&s, id).await
+    }
+}
+
+fn liked_item() -> CatalogItem {
+    CatalogItem {
+        id: LIKED.into(),
+        kind: "playlist".into(),
+        name: String::new(),
+        by: String::new(),
+        artwork: None,
+        year: None,
+    }
+}
+
+/// The user's liked songs and playlists, in the order Spotify shows them.
+pub(crate) async fn playlists() -> anyhow::Result<Vec<CatalogItem>> {
+    let s = session().await?;
+    let mut out = vec![liked_item()];
+    let mut from = 0;
+    loop {
+        let list = SelectedListContent::parse_from_bytes(&s.spclient().get_rootlist(from, None).await?)?;
+        let count = list.contents.items.len();
+        for (item, meta) in list.contents.items.iter().zip(&list.contents.meta_items) {
+            // Folders come as start-group/end-group markers.
+            let Some(id) = item.uri().strip_prefix("spotify:playlist:") else { continue };
+            if !meta.attributes.name().is_empty() {
+                out.push(playlist_item(id, &meta.attributes, meta.owner_username()));
+            }
+        }
+        from += count;
+        if count == 0 || from >= list.length() as usize {
+            break;
+        }
+    }
+    add_covers(&s, &mut out).await;
+    Ok(out)
+}
+
+/// Playlists without a picture of their own get the cover of their first song.
+async fn add_covers(s: &Session, list: &mut [CatalogItem]) {
+    let known = lock(&COVERS).clone();
+    let missing: Vec<String> = list
+        .iter()
+        .filter(|p| p.artwork.is_none() && p.id != LIKED && !known.contains_key(&p.id))
+        .map(|p| p.id.clone())
+        .collect();
+    let first_song = |id: String| async move {
+        let bytes = s.spclient().get_playlist(&SpotifyId::from_base62(&id).ok()?).await.ok()?;
+        let list = SelectedListContent::parse_from_bytes(&bytes).ok()?;
+        let uri = list.contents.items.iter().map(|i| i.uri()).find(|u| u.starts_with("spotify:track:"))?.to_string();
+        Some((id, uri))
+    };
+    let firsts: Vec<(String, String)> =
+        stream::iter(missing).map(first_song).buffered(8).filter_map(|f| async move { f }).collect().await;
+    // Without them the playlists still show, only with the plain icon.
+    let songs = tracks(s, firsts.iter().map(|(_, uri)| uri.clone()).collect()).await.unwrap_or_default();
+    let art: HashMap<String, String> =
+        songs.into_iter().filter_map(|t| Some((format!("spotify:track:{}", t.id), t.artwork?))).collect();
+    let mut covers = lock(&COVERS);
+    covers.extend(firsts.into_iter().filter_map(|(id, uri)| Some((id, art.get(&uri)?.clone()))));
+    for p in list.iter_mut().filter(|p| p.artwork.is_none()) {
+        p.artwork = covers.get(&p.id).cloned();
+    }
+}
+
+/// The user's liked songs, kept for a while: they seed every wave.
+pub(crate) async fn liked() -> anyhow::Result<Vec<Track>> {
+    if let Some((_, l)) = lock(&LIKES).as_ref().filter(|(at, _)| at.elapsed() < CACHE_TTL) {
+        return Ok(l.clone());
+    }
+    let list = open("playlist", LIKED).await?.1;
+    *lock(&LIKES) = Some((Instant::now(), list.clone()));
+    Ok(list)
+}
+
+/// Ids of the user's liked songs.
+pub(crate) async fn liked_ids() -> anyhow::Result<Vec<String>> {
+    let s = session().await?;
+    let uris = context_uris(&s, &format!("spotify:user:{}:collection", s.username())).await?;
+    Ok(uris.iter().filter_map(|u| u.strip_prefix("spotify:track:")).map(str::to_string).collect())
+}
+
+/// Adds songs to the liked ones of the account, or takes them out.
+pub(crate) async fn set_liked(ids: &[String], liked: bool) -> anyhow::Result<()> {
+    use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
+    const TYPE: HeaderValue = HeaderValue::from_static("application/vnd.collection-v2.spotify.proto");
+    anyhow::ensure!(ids.iter().all(|id| SpotifyId::from_base62(id).is_ok()), "Spotify: faixa inválida");
+    let s = session().await?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    for ids in ids.chunks(100) {
+        let body = like_request(&s.username(), ids, liked, now)?;
+        let headers = HeaderMap::from_iter([(CONTENT_TYPE, TYPE), (ACCEPT, TYPE)]);
+        s.spclient().request(&reqwest::Method::POST, "/collection/v2/write", Some(headers), Some(&body)).await?;
+    }
+    *lock(&LIKES) = None;
+    Ok(())
+}
+
+/// `collection2v2.proto`'s WriteRequest, which librespot does not compile.
+fn like_request(user: &str, ids: &[String], liked: bool, now: u64) -> anyhow::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut w = protobuf::CodedOutputStream::vec(&mut out);
+        w.write_string(1, user)?;
+        w.write_string(2, "collection")?;
+        for id in ids {
+            let mut item = Vec::new();
+            {
+                let mut i = protobuf::CodedOutputStream::vec(&mut item);
+                i.write_string(1, &format!("spotify:track:{id}"))?;
+                if liked {
+                    i.write_int32(2, i32::try_from(now)?)?;
+                } else {
+                    i.write_bool(3, true)?;
+                }
+                i.flush()?;
+            }
+            w.write_bytes(3, &item)?;
+        }
+        w.flush()?;
+    }
+    Ok(out)
+}
+
+async fn artist_id(name: &str) -> anyhow::Result<CatalogItem> {
+    // A track names all its artists; the page is about the first one.
+    let first = name.split(", ").next().unwrap_or(name);
+    for wanted in [name, first] {
+        let found = search(wanted).await?.artists;
+        if let Some(a) = found.iter().find(|a| a.name.to_lowercase() == wanted.trim().to_lowercase()) {
+            return Ok(a.clone());
+        }
+    }
+    search(first).await?.artists.into_iter().next().ok_or_else(|| anyhow!("Spotify: artista não encontrado"))
+}
+
+async fn artist_proto(s: &Session, id: &str) -> anyhow::Result<proto::metadata::Artist> {
+    let uri = SpotifyUri::from_uri(&format!("spotify:artist:{id}"))?;
+    Ok(proto::metadata::Artist::parse_from_bytes(&s.spclient().get_artist_metadata(&uri).await?)?)
+}
+
+/// The artist with their most played songs in the user's country.
+pub(crate) async fn artist(name: &str) -> anyhow::Result<(CatalogItem, Vec<Track>)> {
+    let item = artist_id(name).await?;
+    let s = session().await?;
+    let a = artist_proto(&s, &item.id).await?;
+    let country = s.country();
+    let top = a.top_track.iter().find(|t| t.country() == country).or(a.top_track.first());
+    let uris: Vec<String> =
+        top.map(|t| t.track.iter().filter_map(|t| uri("track", t.gid())).collect()).unwrap_or_default();
+    let mut found = tracks(&s, uris).await?;
+    if found.is_empty() {
+        // Spotify leaves the top list out for many artists; the search ranks by plays too.
+        let by = item.name.to_lowercase();
+        found = search(&item.name).await?.tracks.into_iter().map(crate::api::core::to_track).collect();
+        found.retain(|t| t.artist.to_lowercase().contains(&by));
+    }
+    Ok((item, found))
+}
+
+/// The artist's albums, then EPs and singles, newest first as Spotify orders them.
+pub(crate) async fn artist_albums(name: &str) -> anyhow::Result<Vec<CatalogItem>> {
+    let id = artist_id(name).await?.id;
+    let s = session().await?;
+    let a = artist_proto(&s, &id).await?;
+    let uris: Vec<String> = a
+        .album_group
+        .iter()
+        .chain(&a.single_group)
+        // A group holds re-releases of one record; the first is the current one.
+        .filter_map(|g| uri("album", g.album.first()?.gid()))
+        .take(100)
+        .collect();
+    let found = batch::<proto::metadata::Album>(&s, ExtensionKind::ALBUM_V4, &uris).await?;
+    Ok(found.iter().map(|(u, a)| album_item(u.trim_start_matches("spotify:album:").into(), a)).collect())
+}
+
+/// Spotify's radio of a track.
+pub(crate) async fn radio(id: &str) -> anyhow::Result<Vec<Track>> {
+    let s = session().await?;
+    let seed = SpotifyUri::from_uri(&format!("spotify:track:{id}"))?;
+    let v: serde_json::Value = serde_json::from_slice(&s.spclient().get_radio_for_track(&seed).await?)?;
+    let list = v["mediaItems"][0]["uri"]
+        .as_str()
+        .and_then(|u| u.strip_prefix("spotify:playlist:"))
+        .ok_or_else(|| anyhow!("Spotify: sem rádio para esta faixa"))?;
+    let mut found = playlist(&s, list).await?.1;
+    found.retain(|t| t.id != id);
+    Ok(found)
+}
+
+pub(crate) async fn trending() -> anyhow::Result<Vec<Track>> {
+    Ok(playlist(&session().await?, TOP_50).await?.1)
+}
+
+async fn track_proto(s: &Session, id: &str) -> anyhow::Result<proto::metadata::Track> {
+    let bytes = s.spclient().get_track_metadata(&SpotifyUri::from_uri(&format!("spotify:track:{id}"))?).await?;
+    Ok(proto::metadata::Track::parse_from_bytes(&bytes)?)
+}
+
+pub(crate) async fn isrc(id: &str) -> anyhow::Result<Option<String>> {
+    let t = track_proto(&session().await?, id).await?;
+    Ok(t.external_id.iter().find(|e| e.type_().eq_ignore_ascii_case("isrc")).map(|e| e.id().to_string()))
+}
+
+pub(crate) async fn lyrics(id: &str) -> anyhow::Result<SongLyrics> {
+    let body = session().await?.spclient().get_lyrics(&SpotifyId::from_base62(id)?).await?;
+    Ok(parse_lyrics(&serde_json::from_slice(&body)?))
+}
+
+/// "♪" marks a stretch without voice.
+fn parse_lyrics(v: &serde_json::Value) -> SongLyrics {
+    let l = &v["lyrics"];
+    let lines: Vec<LyricLine> = l["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
+            Some(LyricLine {
+                time_sec: x["startTimeMs"].as_str()?.parse::<f64>().ok()? / 1000.0,
+                text: x["words"].as_str()?.replace('♪', "").trim().to_string(),
+            })
+        })
+        .collect();
+    let plain = lines.iter().map(|l| l.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    let synced = if l["syncType"] == "LINE_SYNCED" && !plain.is_empty() { lines } else { Vec::new() };
+    SongLyrics { plain, synced, instrumental: false }
+}
+
+/// The album a track belongs to.
+pub(crate) async fn track_album(id: &str) -> anyhow::Result<(CatalogItem, Vec<Track>)> {
+    let s = session().await?;
+    let t = track_proto(&s, id).await?;
+    let album_id = SpotifyId::from_raw(t.album.gid())?.to_base62();
+    album(&s, &album_id).await
+}
+
+/// The Spotify id of a song from any service. `None` when it is clearly not there.
+pub(crate) async fn match_id(key: &str, title: &str, artist: &str, duration_sec: f64) -> anyhow::Result<Option<String>> {
+    if let Some(hit) = lock(&MATCHES).get(key) {
+        return Ok(hit.clone());
+    }
+    let found = search(&format!("{title} {artist}")).await?.tracks;
+    let found = found.into_iter().map(crate::api::core::to_track).collect();
+    let best = crate::api::import::ranked_scored(found, title, artist, duration_sec).into_iter().next();
+    let id = best.map(|(_, t)| t.id);
+    let mut cache = lock(&MATCHES);
+    if cache.len() >= 4000 {
+        cache.clear();
+    }
+    cache.insert(key.to_string(), id.clone());
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_spotify_lyrics() {
+        let mut v = serde_json::json!({"lyrics": {"syncType": "LINE_SYNCED", "lines": [
+            {"startTimeMs": "1000", "words": "oi"}, {"startTimeMs": "2500", "words": "♪"}, {"startTimeMs": "x", "words": "ruim"}]}});
+        let l = parse_lyrics(&v);
+        let lines: Vec<_> = l.synced.iter().map(|l| (l.time_sec, l.text.as_str())).collect();
+        assert_eq!((l.plain.as_str(), lines), ("oi", vec![(1.0, "oi"), (2.5, "")]));
+        v["lyrics"]["syncType"] = "UNSYNCED".into();
+        assert!(parse_lyrics(&v).synced.is_empty());
+        assert_eq!(parse_lyrics(&serde_json::json!({})).plain, "");
+    }
+
+    #[test]
+    fn like_request_follows_the_proto() {
+        let id = ["3AJwUDP919kvQ9QcozQPxg".to_string()];
+        let uri = b"\x0a\x24spotify:track:3AJwUDP919kvQ9QcozQPxg";
+        let head = b"\x0a\x01u\x12\x0acollection\x1a";
+        let like = [&head[..], &[uri.len() as u8 + 3], uri, b"\x10\xac\x02"].concat();
+        assert_eq!(like_request("u", &id, true, 300).unwrap(), like);
+        let unlike = [&head[..], &[uri.len() as u8 + 2], uri, b"\x18\x01"].concat();
+        assert_eq!(like_request("u", &id, false, 300).unwrap(), unlike);
+    }
+
+    /// Likes a song the account does not have and takes it out again.
+    #[test]
+    #[ignore = "network and login; writes to the account"]
+    fn live_like_and_undo() {
+        crate::api::core::RT.block_on(async {
+            init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+            let before = liked_ids().await.unwrap();
+            let top = trending().await.unwrap();
+            let id = top.iter().rev().map(|t| t.id.clone()).find(|id| !before.contains(id)).unwrap();
+            let one = [id.clone()];
+            set_liked(&one, true).await.unwrap();
+            let during = liked_ids().await;
+            set_liked(&one, false).await.unwrap();
+            let after = liked_ids().await.unwrap();
+            println!("{} -> {} -> {}", before.len(), during.as_ref().unwrap().len(), after.len());
+            assert_eq!(during.unwrap().first(), Some(&id));
+            assert_eq!(before, after);
+        });
+    }
+
+    /// Everything the screens ask of the core, with the Spotify mode off and on.
+    #[test]
+    #[ignore = "network and login"]
+    fn live_both_modes() {
+        use crate::api::{core::*, library, spotify::*};
+        let tmp = std::env::temp_dir().join(format!("poly_modes_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = |s: &str| tmp.join(s).to_string_lossy().into_owned();
+        library::init_library(dir("library")).unwrap();
+        start().unwrap();
+        set_offline_dir(dir("offline")).unwrap();
+        init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+        fn n<T, E: std::fmt::Display>(r: Result<Vec<T>, E>) -> String {
+            r.map(|l| l.len().to_string()).unwrap_or_else(|e| format!("ERR {e}"))
+        }
+        fn from(l: &[Track]) -> String {
+            let mut s: Vec<_> = l.iter().map(|t| t.source.clone()).collect();
+            s.sort();
+            s.dedup();
+            s.join("+")
+        }
+        RT.block_on(async {
+            for on in [false, true] {
+                set_active(on);
+                println!("--- spotify {on}");
+                let at = Instant::now();
+                let found = search_in("coldplay yellow".into(), "all".into()).await.unwrap();
+                println!("search {} {} in {:?}", found.len(), from(&found), at.elapsed());
+                let t = found[0].clone();
+                println!("suggest {}", n(suggest("coldp".into()).await));
+                println!("trending {}", n(trending().await));
+                println!("related {}", n(related(t.source.clone(), t.id.clone()).await));
+                match artist(t.source.clone(), "Coldplay".into(), None).await {
+                    Ok(a) => println!("artist {} {} avatar {}", a.name, a.tracks.len(), a.avatar.is_some()),
+                    Err(e) => println!("artist ERR {e}"),
+                }
+                let at = Instant::now();
+                match library::my_wave().await {
+                    Ok(w) => println!("wave {} {} in {:?}", w.len(), from(&w), at.elapsed()),
+                    Err(e) => println!("wave ERR {e}"),
+                }
+                let l = library::lyrics(t.title.clone(), t.artist.clone(), t.duration_sec).await;
+                println!("lyrics {:?}", l.map(|l| l.map(|l| l.synced.len())));
+                println!("snippet {}", snippet(t.source.clone(), t.id.clone(), t.duration_sec).await.is_some());
+                let at = Instant::now();
+                let d = download(t.source.clone(), t.id.clone()).await;
+                println!("download {:?} (files, MB) {:?} in {:?}", d.map_err(|e| e.to_string()), downloads_size(), at.elapsed());
+                clear_downloads();
+            }
+            let all = spotify_playlists().await.unwrap();
+            println!("playlists without a cover {} of {}", all.iter().filter(|p| p.artwork.is_none()).count(), all.len());
+            let s = session().await.unwrap();
+            for p in all.iter().skip(1).take(25) {
+                let bytes = s.spclient().get_playlist(&SpotifyId::from_base62(&p.id).unwrap()).await.unwrap();
+                let list = SelectedListContent::parse_from_bytes(&bytes).unwrap();
+                let shown = open("playlist", &p.id).await.unwrap().1.len();
+                println!("playlist says {} sent {} shown {shown}", list.length(), list.contents.items.len());
+            }
+        });
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// Needs a login: POLY_SPOTIFY_DIR=<folder with credentials.json> cargo test -- --ignored
+    #[test]
+    #[ignore = "network and login"]
+    fn live_catalogue() {
+        crate::api::core::RT.block_on(async {
+            println!("user {:?}", init(std::env::var("POLY_SPOTIFY_DIR").unwrap()));
+            let s = search("coldplay").await.unwrap();
+            assert!(!s.tracks.is_empty() && !s.albums.is_empty());
+            let (al, t) = open("album", &s.albums[0].id).await.unwrap();
+            println!("album {} {}", al.name, t.len());
+            assert!(!t.is_empty());
+            let (pl, t) = open("playlist", &s.playlists[0].id).await.unwrap();
+            println!("playlist {} {}", pl.name, t.len());
+            let (ar, t) = artist("Coldplay").await.unwrap();
+            println!("artist {} {}", ar.name, t.len());
+            println!("albums {}", artist_albums("Coldplay").await.unwrap().len());
+            println!("radio {}", radio(&t[0].id).await.unwrap().len());
+            println!("album of track {}", track_album(&t[0].id).await.unwrap().0.name);
+            println!("top 50 {}", trending().await.unwrap().len());
+            println!("library {}", playlists().await.unwrap().len());
+            println!("liked {}", open("playlist", LIKED).await.unwrap().1.len());
+            for shelf in home("Etc/GMT+3").await.unwrap() {
+                println!("home row with {}", shelf.items.len());
+            }
+            println!("match {:?}", match_id("youtube:x", "Yellow", "Coldplay", 267.0).await.unwrap());
+        });
+    }
+}
