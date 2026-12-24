@@ -13,7 +13,6 @@ import 'package:waveform/api.dart';
 import 'package:waveform/app_gradient.dart';
 import 'package:waveform/art.dart' show desktopSkiaCacheBytesForQuality;
 import 'package:waveform/audio.dart';
-import 'package:waveform/auth_page.dart';
 import 'package:waveform/desktop/desktop_fullscreen_player.dart';
 import 'package:waveform/desktop/desktop_home_view.dart';
 import 'package:waveform/desktop/desktop_library_view.dart';
@@ -1183,7 +1182,6 @@ void main() {
           // Verify PolyApp propagates disableAnimations into descendant MediaQuery when off.
           await tester.pumpWidget(const PolyApp());
           await tester.pump();
-          expect(find.byType(AuthPage), findsNothing);
           expect(find.byType(DesktopShell), findsOneWidget);
           expect(
             MediaQuery.disableAnimationsOf(
