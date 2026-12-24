@@ -797,7 +797,7 @@ Future<void> _saveImportedLinkRecord(
 }
 
 /// Whether a failed direct [importFetch] should transparently retry via the
-/// Cyder server (e.g. when Spotify or another service geo-blocks/throttles
+/// Waveform server (e.g. when Spotify or another service geo-blocks/throttles
 /// a mobile carrier IP while the link itself is valid).
 @visibleForTesting
 bool shouldTryServerImportFallback(String link, Object err) {

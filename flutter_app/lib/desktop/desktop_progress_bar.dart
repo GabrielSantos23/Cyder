@@ -21,7 +21,7 @@ abstract final class DesktopPlayerBarBus {
 }
 
 /// Target HSL lightness for the adaptive track-cover bar background in dark mode:
-/// deep enough to harmonize with Cyder's dark surfaces while preserving
+/// deep enough to harmonize with Waveform's dark surfaces while preserving
 /// clear cover hue character without looking washed out.
 const double adaptiveBarTargetLightness = 0.115;
 

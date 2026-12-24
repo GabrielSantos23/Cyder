@@ -1,5 +1,5 @@
 // Shared reactive borderless «Luz de seda» silk wave engine & cross-pane
-// desktop bridge for Cyder (Home «Minha Onda», Search Spotlights, Artist /
+// desktop bridge for Waveform (Home «Minha Onda», Search Spotlights, Artist /
 // Album / Playlist / Collection / Profile heroes, and Player Bar).
 //
 // Design principles:

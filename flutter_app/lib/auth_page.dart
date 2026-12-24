@@ -678,7 +678,7 @@ class _AuthPageState extends State<AuthPage> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // User's real Cyder Starburst Logo
+                          // User's real Waveform Starburst Logo
                           Center(
                             child: PolyStarburstMark(
                               size: veryShortH ? 34 : 40,
@@ -689,7 +689,7 @@ class _AuthPageState extends State<AuthPage> {
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              'Cyder',
+                              'Waveform',
                               style: TextStyle(
                                 fontFamily: 'Onest',
                                 fontSize: 21,
@@ -958,7 +958,7 @@ class _AuthPageState extends State<AuthPage> {
             style: _primaryPillStyle(isDark, btnHeight),
             child: _loginBusy
                 ? const SizedBox(width: 18, height: 18, child: PolyLiquidLoader(strokeWidth: 2))
-                : Text(tr('Entrar no Cyder')),
+                : Text(tr('Entrar no Waveform')),
           ),
         ],
       ] else ...[

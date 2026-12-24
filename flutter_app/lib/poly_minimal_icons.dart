@@ -1,4 +1,4 @@
-// Crisp 1.5px stroke minimalist vector icons for Cyder Desktop & Mobile.
+// Crisp 1.5px stroke minimalist vector icons for Waveform Desktop & Mobile.
 // Replaces chunky generic Material Icons with optically balanced Swiss hairlines.
 import 'dart:math' as math;
 

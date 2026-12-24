@@ -314,7 +314,7 @@ class PolyConnectService {
     final playing = ev['playing'] == true;
     final positionMs = math.max(0, (ev['position_ms'] as num?)?.toInt() ?? 0);
     final rawName = (ev['device_name'] as String? ?? '').trim();
-    final devName = rawName.isEmpty ? 'Cyder' : rawName;
+    final devName = rawName.isEmpty ? 'Waveform' : rawName;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final updatedAtMs = (ev['updated_at'] as num?)?.toInt() ?? nowMs;
     final ageMs = math.max(0, nowMs - updatedAtMs);

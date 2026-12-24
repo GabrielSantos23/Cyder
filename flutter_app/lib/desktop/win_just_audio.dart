@@ -184,7 +184,7 @@ void registerWindowsJustAudio({WinAudioBridge? bridge, bool dryRun = false}) {
   );
 }
 
-/// `just_audio` platform implementation backed by Cyder's Rust WASAPI dual-deck engine.
+/// `just_audio` platform implementation backed by Waveform's Rust WASAPI dual-deck engine.
 class WindowsRustJustAudioPlatform extends JustAudioPlatform {
   WindowsRustJustAudioPlatform({WinAudioBridge? bridge, bool dryRun = false})
       : _bridge = bridge ??

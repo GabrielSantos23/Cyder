@@ -1,4 +1,4 @@
-// Cyder — Spring-Physics Radial Arc Wheel Source Picker for Search
+// Waveform — Spring-Physics Radial Arc Wheel Source Picker for Search
 // Collapsed compact matte pill that symmetrically blooms into a curved radial
 // dial with fine arc ticks, mouse-wheel/touch inertia, rubber-band bounds, and
 // critically-damped spring settle. Works identically on Desktop & Mobile.

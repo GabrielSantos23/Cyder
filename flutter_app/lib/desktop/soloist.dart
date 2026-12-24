@@ -10,7 +10,7 @@ import '../src/rust/api/library.dart' show getSetting, setSetting;
 import 'win_just_audio.dart';
 import 'win_platform_service.dart';
 
-const soloistDeviceName = 'Cyder';
+const soloistDeviceName = 'Waveform';
 const _enabledKey = 'soloist_enabled';
 const _exeKey = 'soloist_exe';
 
@@ -148,7 +148,7 @@ class SoloistService extends ChangeNotifier {
         '--data-dir', data,
         '--cache-dir', '$data\\cache',
         '--ws', '127.0.0.1:0',
-        '--integrator-name', 'Cyder',
+        '--integrator-name', 'Waveform',
       ]);
       if (run != _run) {
         p.kill();

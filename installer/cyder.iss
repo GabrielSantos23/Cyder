@@ -1,12 +1,13 @@
-; Inno Setup script for cyder.
+; Inno Setup script for Waveform, called Cyder up to 0.15.0. The AppId, the exe, the install folder and the
+; download names stay "cyder": copies already installed update through them.
 ; Build: powershell flutter_app\tool\build-windows.ps1, then
 ;   iscc installer\cyder.iss
 ; Output: installer\Output\cyder-setup-<version>.exe
 
-#define AppName "cyder"
+#define AppName "Waveform"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
-  #define AppVersion "0.15.0"
+  #define AppVersion "0.15.1"
 #endif
 #define AppExe "cyder.exe"
 #define BinDir "..\flutter_app\dist"
@@ -18,8 +19,9 @@ AppVersion={#AppVersion}
 AppPublisher=GabrielSantos23
 AppPublisherURL=https://github.com/GabrielSantos23/Cyder
 AppSupportURL=https://github.com/GabrielSantos23/Cyder/issues
-DefaultDirName={autopf}\{#AppName}
+DefaultDirName={autopf}\cyder
 DefaultGroupName={#AppName}
+UsePreviousGroup=no
 DisableProgramGroupPage=yes
 ; Per-user install by default (no UAC prompt); the user can pick all-users instead.
 PrivilegesRequired=lowest
@@ -43,6 +45,13 @@ Source: "{#BinDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; Shortcuts under the old name.
+Type: files; Name: "{autoprograms}\cyder\cyder.lnk"
+Type: files; Name: "{autoprograms}\cyder\Uninstall cyder.lnk"
+Type: dirifempty; Name: "{autoprograms}\cyder"
+Type: files; Name: "{autodesktop}\cyder.lnk"
+
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
@@ -56,8 +65,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; Installers downloaded by the in-app updater.
 Type: filesandordirs; Name: "{userappdata}\cyder\data\updates"
 ; The app's own Start menu shortcut on an all-users install, for a custom app icon.
-Type: files; Name: "{userprograms}\{#AppName}\{#AppName}.lnk"
-Type: dirifempty; Name: "{userprograms}\{#AppName}"
+Type: files; Name: "{userprograms}\cyder\cyder.lnk"
+Type: dirifempty; Name: "{userprograms}\cyder"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

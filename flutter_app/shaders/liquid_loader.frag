@@ -1,6 +1,6 @@
 #include <flutter/runtime_effect.glsl>
 
-// Cyder — Chromatic Metaball Gooey Loader
+// Waveform — Chromatic Metaball Gooey Loader
 // 6 graduated orbiting droplets with razor-thin electric blue/cyan & subtle amber
 // chromatic dispersion fringe that smoothly fuse into a liquid arc and pinch apart.
 

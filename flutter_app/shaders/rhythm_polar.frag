@@ -1,6 +1,6 @@
 #include <flutter/runtime_effect.glsl>
 
-// Cyder — Liquid Thermal Polar Heatmap («Ritmo da semana»)
+// Waveform — Liquid Thermal Polar Heatmap («Ritmo da semana»)
 // 7-sector organic liquid polar field with continuous multi-harmonic surface waves,
 // drifting internal thermal shimmer, and vivid violet -> cobalt -> aqua -> lime -> yellow contour.
 

@@ -135,7 +135,7 @@ class _DesktopWeekShareDialogState extends State<_DesktopWeekShareDialog> {
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(f.path, mimeType: 'image/png')],
-          text: tr('Minha semana no Cyder'),
+          text: tr('Minha semana no Waveform'),
         ),
       );
     } catch (_) {
@@ -521,7 +521,7 @@ class _DesktopWeekSummaryCardState extends State<_DesktopWeekSummaryCard> {
                     ],
                     const SizedBox(height: 14),
                     Text(
-                      '♪ Cyder',
+                      '♪ Waveform',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,

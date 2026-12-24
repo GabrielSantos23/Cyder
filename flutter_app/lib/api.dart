@@ -92,7 +92,7 @@ class Account {
   /// Full URL of the profile banner, null = none.
   String? get bannerUrl => json['banner'] is String ? '$apiBase${json['banner']}' : null;
   String get title =>
-      displayName ?? username ?? email ?? (telegram?['name'] is String ? telegram!['name'] as String : null) ?? 'Cyder';
+      displayName ?? username ?? email ?? (telegram?['name'] is String ? telegram!['name'] as String : null) ?? 'Waveform';
 }
 
 class Api {
@@ -1058,7 +1058,7 @@ class Api {
         false,
       );
 
-  /// Searches music catalog on the Cyder server (automatic fallback when
+  /// Searches music catalog on the Waveform server (automatic fallback when
   /// Spotify or another provider is geo-blocked / rate-limited on the device).
   /// Returns raw track maps `{source, id, title, artist, artwork, duration_sec}`.
   Future<List<Map<String, dynamic>>> searchMusicServer({
@@ -1127,7 +1127,7 @@ class Api {
     return matched;
   }
 
-  /// Fetches an artist profile from the Cyder server (`GET /api/music/artist`),
+  /// Fetches an artist profile from the Waveform server (`GET /api/music/artist`),
   /// used as a fallback when Spotify/YouTube artist lookup is geo-blocked locally.
   Future<Map<String, dynamic>?> fetchArtistServer({
     required String name,
