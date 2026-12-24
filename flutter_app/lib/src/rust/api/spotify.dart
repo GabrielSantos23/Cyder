@@ -10,7 +10,7 @@ import 'library.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `item`, `items`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the login is kept; returns the user already signed in.
 Future<String?> spotifyInit({required String dir}) =>
@@ -84,6 +84,15 @@ Future<SpotifyCollection?> spotifyTrackAlbum({
   durationSec: durationSec,
 );
 
+/// Reports the account's devices and playback at once and on every change, until the
+/// login or the connection ends.
+Stream<SpotifyPlayback> spotifyWatch() =>
+    RustLib.instance.api.crateApiSpotifySpotifyWatch();
+
+/// Moves what the account plays to another of its devices.
+Future<void> spotifyTransfer({required String deviceId}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyTransfer(deviceId: deviceId);
+
 class SpotifyCollection {
   final SpotifyItem item;
   final List<Track> tracks;
@@ -100,6 +109,39 @@ class SpotifyCollection {
           runtimeType == other.runtimeType &&
           item == other.item &&
           tracks == other.tracks;
+}
+
+/// A Spotify app or speaker of the account that is online now.
+class SpotifyDevice {
+  final String id;
+  final String name;
+
+  /// `computer` | `phone` | `tv` | `speaker`
+  final String kind;
+
+  /// Playback belongs to it, playing or paused.
+  final bool active;
+
+  const SpotifyDevice({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.active,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ kind.hashCode ^ active.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyDevice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          kind == other.kind &&
+          active == other.active;
 }
 
 /// An album, playlist or artist of Spotify.
@@ -144,6 +186,38 @@ class SpotifyItem {
           by == other.by &&
           artwork == other.artwork &&
           year == other.year;
+}
+
+/// What the account plays, on any of its devices.
+class SpotifyPlayback {
+  final List<SpotifyDevice> devices;
+  final bool playing;
+  final String title;
+  final String artist;
+
+  const SpotifyPlayback({
+    required this.devices,
+    required this.playing,
+    required this.title,
+    required this.artist,
+  });
+
+  static Future<SpotifyPlayback> default_() =>
+      RustLib.instance.api.crateApiSpotifySpotifyPlaybackDefault();
+
+  @override
+  int get hashCode =>
+      devices.hashCode ^ playing.hashCode ^ title.hashCode ^ artist.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyPlayback &&
+          runtimeType == other.runtimeType &&
+          devices == other.devices &&
+          playing == other.playing &&
+          title == other.title &&
+          artist == other.artist;
 }
 
 class SpotifySearch {

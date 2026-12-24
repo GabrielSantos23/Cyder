@@ -36,7 +36,7 @@ import '../smart_wave.dart'
     show isTrackLiked, markTrackNotInterested, smartWave, toggleTrackFavoriteWithWave;
 import '../src/rust/api/core.dart' show Snippet, Track, snippet;
 import '../src/rust/api/win_audio.dart'
-    show winAudioListDevices, winAudioSetDevice;
+    show winAudioListDevices;
 import '../theme.dart'
     show
         isDualAccentPreset,
@@ -44,6 +44,7 @@ import '../theme.dart'
         themeAccent,
         themePreset;
 import '../together.dart' show Together, showTogetherSheet;
+import 'audio_devices.dart' show audioOutput, setAudioOutput;
 import 'desktop_dialogs.dart';
 import 'desktop_motion.dart'
     show DesktopSmoothScrollWrapper, DesktopTapScale;
@@ -123,7 +124,6 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
   bool _lastBuildCanSeek = false;
 
   List<String> _audioDevices = const [];
-  String? _selectedDevice;
   bool _handoffBusy = false;
   bool _startingWave = false;
 
@@ -170,6 +170,7 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
     _windowVisibilityListenable.addListener(_onWindowVisibilityChanged);
     _bindHandler(_safeAudio());
     unawaited(_refreshAudioDevices());
+    audioOutput.addListener(_onAudioOutput);
   }
 
   void _onWindowVisibilityChanged() {
@@ -191,6 +192,7 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
 
   @override
   void dispose() {
+    audioOutput.removeListener(_onAudioOutput);
     _positionSub?.cancel();
     _durationSub?.cancel();
     _mediaSub?.cancel();
@@ -536,6 +538,8 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
     }
   }
 
+  void _onAudioOutput() => setState(() {});
+
   Future<void> _refreshAudioDevices() async {
     try {
       final list = await winAudioListDevices();
@@ -549,10 +553,7 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
     tick();
     final String? name = value == _defaultDeviceValue ? null : value;
     try {
-      await winAudioSetDevice(name: name);
-      if (mounted) {
-        setState(() => _selectedDevice = name);
-      }
+      await setAudioOutput(name);
     } catch (_) {}
   }
 
@@ -1624,12 +1625,12 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
-                            selected: _selectedDevice == null,
+                            selected: audioOutput.value == null,
                             leading: Icon(
-                              _selectedDevice == null
+                              audioOutput.value == null
                                   ? Icons.check_circle_rounded
                                   : Icons.speaker_rounded,
-                              color: _selectedDevice == null
+                              color: audioOutput.value == null
                                   ? cs.primary
                                   : cs.onSurfaceVariant,
                             ),
@@ -1646,12 +1647,12 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                               ),
-                              selected: _selectedDevice == dev,
+                              selected: audioOutput.value == dev,
                               leading: Icon(
-                                _selectedDevice == dev
+                                audioOutput.value == dev
                                     ? Icons.check_circle_rounded
                                     : Icons.headphones_rounded,
-                                color: _selectedDevice == dev
+                                color: audioOutput.value == dev
                                     ? cs.primary
                                     : cs.onSurfaceVariant,
                               ),
@@ -1873,11 +1874,11 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
         },
       ),
       _PlayerMoreEntry.item(
-          icon: _selectedDevice != null
+          icon: audioOutput.value != null
               ? Icons.headphones_outlined
               : Icons.speaker_group_outlined,
           label: _outputDeviceLabel,
-          trailingValue: _selectedDevice,
+          trailingValue: audioOutput.value,
           onTap: () => unawaited(_showWasapiDialog()),
         ),
     ];

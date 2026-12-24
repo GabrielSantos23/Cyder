@@ -29,6 +29,7 @@ import 'desktop/desktop_profile_view.dart' show resetDesktopProfileMemoryCache;
 import 'desktop/desktop_shell.dart';
 import 'desktop/desktop_week_view.dart' show resetDesktopWeekMemoryCache;
 import 'desktop/poly_connect.dart';
+import 'desktop/audio_devices.dart' show initAudioOutput;
 import 'desktop/soloist.dart';
 import 'desktop/updater.dart';
 import 'desktop/win_just_audio.dart';
@@ -112,6 +113,7 @@ Future<void> main() async {
     initWaveSettings(),
     if (restoredId > 0) ensureLocalAccountOwnership(restoredId),
   ]);
+  await initAudioOutput().catchError((_) {});
   await SoloistService.instance.init().catchError((_) {});
   spotifyActive.addListener(() {
     resetDesktopHomeMemoryCache();

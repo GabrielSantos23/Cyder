@@ -13,6 +13,10 @@ use librespot_core::{
 };
 use librespot_protocol as proto;
 use polyhrome_provider_spotify::{normalize_cover_url, home as home_shelves, search_all, CatalogItem, SearchAll, Shelf};
+use proto::connect::{
+    Capabilities, Cluster, ClusterUpdate, Device, DeviceInfo, MemberType, PutStateReason, PutStateRequest,
+};
+use proto::devices::DeviceType;
 use proto::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
 use proto::extension_kind::ExtensionKind;
 use proto::playlist4_external::SelectedListContent;
@@ -20,6 +24,7 @@ use protobuf::Message;
 
 use crate::api::core::{make_spotify_track, Track};
 use crate::api::library::{LyricLine, SongLyrics};
+use crate::api::spotify::{SpotifyDevice, SpotifyPlayback};
 
 /// The address librespot's own program signs in with.
 const REDIRECT_PORT: u16 = 5588;
@@ -37,6 +42,8 @@ static SEARCHES: LazyLock<Mutex<HashMap<String, (Instant, SearchAll)>>> = LazyLo
 /// One search at a time, so the screens that ask for the same words share one request.
 static SEARCHING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
 /// `source:id` of another service → the same song's Spotify id (`None`: not there).
+/// The connection of `watch`, apart from `SESSION` because a session can listen only once.
+static WATCHING: Mutex<Option<Session>> = Mutex::new(None);
 static MATCHES: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Default::default);
 
 /// Playlist id → the cover taken from its first song.
@@ -133,12 +140,145 @@ pub(crate) async fn logout() {
     if let Some(s) = SESSION.lock().await.take() {
         s.shutdown();
     }
+    if let Some(s) = lock(&WATCHING).take() {
+        s.shutdown();
+    }
     if let Some(dir) = lock(&DIR).as_ref() {
         let _ = std::fs::remove_file(dir.join("credentials.json"));
     }
     lock(&SEARCHES).clear();
     lock(&MATCHES).clear();
     *lock(&LIKES) = None;
+}
+
+/// What the account plays; `own` is this observer, which no list should show.
+fn playback(c: &Cluster, own: &str) -> SpotifyPlayback {
+    let mut devices: Vec<_> = c
+        .device
+        .iter()
+        .filter(|(id, d)| id.as_str() != own && d.can_play && !d.capabilities.hidden && !d.is_offline)
+        .map(|(id, d)| SpotifyDevice {
+            id: id.clone(),
+            name: d.name.clone(),
+            kind: match d.device_type.enum_value_or_default() {
+                DeviceType::COMPUTER | DeviceType::CHROMEBOOK => "computer",
+                DeviceType::SMARTPHONE | DeviceType::TABLET | DeviceType::SMARTWATCH => "phone",
+                DeviceType::TV | DeviceType::CAST_VIDEO | DeviceType::STB | DeviceType::GAME_CONSOLE => "tv",
+                _ => "speaker",
+            }
+            .into(),
+            active: *id == c.active_device_id,
+        })
+        .collect();
+    devices.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+    let p = &c.player_state;
+    let meta = |k: &str| p.track.metadata.get(k).cloned().unwrap_or_default();
+    SpotifyPlayback {
+        playing: p.is_playing && !p.is_paused && devices.iter().any(|d| d.active),
+        devices,
+        title: meta("title"),
+        artist: meta("artist_name"),
+    }
+}
+
+/// Joins the account's devices as a hidden observer and reports what they play.
+/// Ends when `report` returns false or the connection drops.
+pub(crate) async fn watch(report: impl Fn(SpotifyPlayback) -> bool + Send + 'static) -> anyhow::Result<()> {
+    let creds = cache()?.credentials().ok_or_else(|| anyhow!("Spotify: entre na conta"))?;
+    let s = connect(creds).await?;
+    if let Some(old) = lock(&WATCHING).replace(s.clone()) {
+        old.shutdown();
+    }
+    let result = observe(&s, report).await;
+    s.dealer().close().await;
+    s.shutdown();
+    result
+}
+
+async fn observe(s: &Session, report: impl Fn(SpotifyPlayback) -> bool) -> anyhow::Result<()> {
+    let mut connections = s.dealer().listen_for("hm://pusher/v1/connections/", |m| {
+        Ok(m.headers.get("Spotify-Connection-Id").cloned().unwrap_or_default())
+    })?;
+    let mut updates =
+        s.dealer().listen_for("hm://connect-state/v1/cluster", librespot_core::dealer::protocol::Message::from_raw::<ClusterUpdate>)?;
+    s.dealer().start().await?;
+    let mut alive = tokio::time::interval(Duration::from_secs(5));
+    let mut names: HashMap<String, (String, String)> = HashMap::new();
+    let mut last = None;
+    loop {
+        let cluster = tokio::select! {
+            // The first one, and another after each reconnection.
+            id = connections.next() => {
+                s.set_connection_id(&id.ok_or_else(|| anyhow!("Spotify: conexão encerrada"))??);
+                let bytes = s.spclient().put_connect_state_request(&observer(s)).await?;
+                Cluster::parse_from_bytes(&bytes)?
+            }
+            update = updates.next() => {
+                match update.ok_or_else(|| anyhow!("Spotify: conexão encerrada"))?.map(|u| u.cluster.into_option()) {
+                    Ok(Some(c)) => c,
+                    _ => continue,
+                }
+            }
+            _ = alive.tick() => {
+                if s.is_invalid() {
+                    bail!("Spotify: conexão encerrada");
+                }
+                continue;
+            }
+        };
+        let mut now = playback(&cluster, s.device_id());
+        let uri = &cluster.player_state.track.uri;
+        if now.playing && now.title.is_empty() {
+            if !names.contains_key(uri) {
+                if let Some(t) = tracks(s, vec![uri.clone()]).await.ok().and_then(|mut l| l.pop()) {
+                    names.insert(uri.clone(), (t.title, t.artist));
+                }
+            }
+            if let Some((title, artist)) = names.get(uri).cloned() {
+                (now.title, now.artist) = (title, artist);
+            }
+        }
+        if last.as_ref() != Some(&now) {
+            if !report(now.clone()) {
+                return Ok(());
+            }
+            last = Some(now);
+        }
+    }
+}
+
+fn observer(s: &Session) -> PutStateRequest {
+    PutStateRequest {
+        member_type: MemberType::CONNECT_STATE.into(),
+        put_state_reason: PutStateReason::NEW_DEVICE.into(),
+        device: Some(Device {
+            device_info: Some(DeviceInfo {
+                device_id: s.device_id().into(),
+                name: "Waveform".into(),
+                client_id: s.client_id(),
+                device_type: DeviceType::OBSERVER.into(),
+                capabilities: Some(Capabilities {
+                    hidden: true,
+                    needs_full_player_state: true,
+                    supports_gzip_pushes: true,
+                    ..Default::default()
+                })
+                .into(),
+                ..Default::default()
+            })
+            .into(),
+            ..Default::default()
+        })
+        .into(),
+        ..Default::default()
+    }
+}
+
+pub(crate) async fn transfer(to: &str) -> anyhow::Result<()> {
+    let s = session().await?;
+    // The same id twice means "from whichever device is active".
+    s.spclient().transfer(to, to, None).await?;
+    Ok(())
 }
 
 async fn web_tokens(s: &Session) -> anyhow::Result<(String, String)> {
@@ -637,6 +777,57 @@ mod tests {
         assert_eq!(like_request("u", &id, true, 300).unwrap(), like);
         let unlike = [&head[..], &[uri.len() as u8 + 2], uri, b"\x18\x01"].concat();
         assert_eq!(like_request("u", &id, false, 300).unwrap(), unlike);
+    }
+
+    #[test]
+    fn playback_names_the_active_device_and_hides_the_observer() {
+        let info = |name: &str, hidden| DeviceInfo {
+            name: name.into(),
+            can_play: true,
+            device_type: DeviceType::SMARTPHONE.into(),
+            capabilities: Some(Capabilities { hidden, ..Default::default() }).into(),
+            ..Default::default()
+        };
+        let mut c = Cluster { active_device_id: "p".into(), ..Default::default() };
+        c.device.insert("p".into(), info("Celular", false));
+        c.device.insert("me".into(), info("Waveform", false));
+        c.device.insert("h".into(), info("Outro", true));
+        let state = c.player_state.mut_or_insert_default();
+        state.is_playing = true;
+        state.track.mut_or_insert_default().metadata.insert("title".into(), "Yellow".into());
+        let p = playback(&c, "me");
+        assert_eq!((p.playing, p.title.as_str()), (true, "Yellow"));
+        assert_eq!(
+            p.devices,
+            [SpotifyDevice { id: "p".into(), name: "Celular".into(), kind: "phone".into(), active: true }]
+        );
+        // Spotify keeps `is_playing` on while paused.
+        c.player_state.mut_or_insert_default().is_paused = true;
+        assert!(!playback(&c, "me").playing);
+        assert!(!playback(&Cluster::new(), "me").playing);
+    }
+
+    /// Prints the account's devices for `POLY_WATCH_SECS` seconds; only reads.
+    #[test]
+    #[ignore = "network and login"]
+    fn live_watch() {
+        crate::api::core::RT.block_on(async {
+            init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+            let secs = std::env::var("POLY_WATCH_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+            let seen = std::sync::Arc::new(AtomicBool::new(false));
+            let flag = seen.clone();
+            let end = tokio::time::timeout(
+                Duration::from_secs(secs),
+                watch(move |p| {
+                    println!("{p:?}");
+                    flag.store(true, Ordering::Relaxed);
+                    true
+                }),
+            )
+            .await;
+            println!("{end:?}");
+            assert!(seen.load(Ordering::Relaxed));
+        });
     }
 
     /// Likes a song the account does not have and takes it out again.

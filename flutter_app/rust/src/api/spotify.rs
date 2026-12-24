@@ -4,6 +4,7 @@ use polyhrome_provider_spotify::CatalogItem;
 
 use super::core::{to_track, Track, META, RT};
 use super::library::SongLyrics;
+use crate::frb_generated::StreamSink;
 use crate::spotify_session as session;
 
 /// An album, playlist or artist of Spotify.
@@ -38,6 +39,26 @@ pub struct SpotifyCollection {
 pub struct SpotifyShelf {
     pub title: String,
     pub items: Vec<SpotifyItem>,
+}
+
+/// A Spotify app or speaker of the account that is online now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpotifyDevice {
+    pub id: String,
+    pub name: String,
+    /// `computer` | `phone` | `tv` | `speaker`
+    pub kind: String,
+    /// Playback belongs to it, playing or paused.
+    pub active: bool,
+}
+
+/// What the account plays, on any of its devices.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpotifyPlayback {
+    pub devices: Vec<SpotifyDevice>,
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
 }
 
 fn item(c: CatalogItem) -> SpotifyItem {
@@ -146,4 +167,18 @@ pub async fn spotify_track_album(source: String, id: String, title: String, arti
         })
         .await??;
     Ok(found.map(|(i, tracks)| SpotifyCollection { item: item(i), tracks }))
+}
+
+/// Reports the account's devices and playback at once and on every change, until the
+/// login or the connection ends.
+pub async fn spotify_watch(sink: StreamSink<SpotifyPlayback>) {
+    // An error of a stream function would be uncaught in Dart; there the end is enough.
+    if let Ok(Err(e)) = RT.spawn(session::watch(move |p| sink.add(p).is_ok())).await {
+        eprintln!("spotify watch: {e}");
+    }
+}
+
+/// Moves what the account plays to another of its devices.
+pub async fn spotify_transfer(device_id: String) -> anyhow::Result<()> {
+    RT.spawn(async move { session::transfer(&device_id).await }).await?
 }

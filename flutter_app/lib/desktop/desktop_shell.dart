@@ -9,6 +9,7 @@ import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
 
 import '../ambient_pulse.dart';
+import 'audio_devices.dart' show AudioDevicesButton;
 import '../artist_page.dart' show DesktopTrackMenuAnchor;
 import '../album_page.dart' show peekCachedCatalogAlbum;
 import '../anim_settings.dart'
@@ -2931,6 +2932,7 @@ class _DesktopShellState extends State<DesktopShell> {
                               badge: n,
                             ),
                           ),
+                          const AudioDevicesButton(),
                         ],
                       ),
                       if (_nav.rightSideEnabled) ...[
