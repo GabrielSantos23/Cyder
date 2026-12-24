@@ -76,6 +76,10 @@ Future<void> winAudioSetDevice({String? name}) =>
 (double, int) winAudioBeat() =>
     RustLib.instance.api.crateApiWinAudioWinAudioBeat();
 
+/// Also follows the beat of what the process `pid` plays; 0 stops.
+void winAudioListenTo({required int pid}) =>
+    RustLib.instance.api.crateApiWinAudioWinAudioListenTo(pid: pid);
+
 class WinDeckState {
   final bool playing;
   final bool completed;
