@@ -1,4 +1,4 @@
-// Waveform — Settings V9 Shared Controls (Desktop & Mobile)
+// Cyder — Settings V9 Shared Controls (Desktop & Mobile)
 // Pure obsidian #040405 / #08080A (Dark Flow Matrix) & warm paper #F4F3EE / #FFFFFF (Light Flow Paper).
 // Soft 10px matte dropdown triggers, pure-black/white floating popovers with 1.5px monochrome icons,
 // smooth matte toggle switches, live progress-bar preview strip, and instant Flow Matrix / Paper tiles.

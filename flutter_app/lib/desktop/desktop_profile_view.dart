@@ -2191,7 +2191,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             children: [
               Flexible(
                 child: Text(
-                  p.name.isEmpty ? 'Waveform' : p.name,
+                  p.name.isEmpty ? 'Cyder' : p.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -3170,7 +3170,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
                               child: GestureDetector(
                                 onTap: canOpenAuthor ? openAuthor : null,
                                 child: Text(
-                                  c.author.name.isEmpty ? 'Waveform' : c.author.name,
+                                  c.author.name.isEmpty ? 'Cyder' : c.author.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -3451,7 +3451,7 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
           Icon(Icons.cake_rounded, size: 15, color: cs.outline),
           const SizedBox(width: 7),
           Text(
-            tr('No Waveform desde {date}').replaceAll('{date}', dateStr),
+            tr('No Cyder desde {date}').replaceAll('{date}', dateStr),
             style: TextStyle(fontSize: 12.5, color: cs.outline),
           ),
         ],
@@ -5870,7 +5870,7 @@ class _SocialConnectionsDialogState extends State<_SocialConnectionsDialog> {
                       children: [
                         Flexible(
                           child: Text(
-                            u.name.isEmpty ? 'Waveform' : u.name,
+                            u.name.isEmpty ? 'Cyder' : u.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

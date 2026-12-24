@@ -491,7 +491,7 @@ class MaintenanceBanner extends StatelessWidget {
 }
 
 /// Opens a clear dialog explaining what continues to work locally vs what
-/// temporarily pauses while the Waveform home server is undergoing maintenance.
+/// temporarily pauses while the Cyder home server is undergoing maintenance.
 Future<void> showMaintenanceInfoDialog(
   BuildContext context, {
   bool desktop = false,
@@ -630,7 +630,7 @@ class _MaintenanceInfoDialogState extends State<_MaintenanceInfoDialog> {
     final intro = st.message.isNotEmpty
         ? st.message
         : tr(
-            'O servidor do Waveform está temporariamente em manutenção. Você pode continuar ouvindo música — as funções principais funcionam sem o servidor.',
+            'O servidor do Cyder está temporariamente em manutenção. Você pode continuar ouvindo música — as funções principais funcionam sem o servidor.',
           );
 
     final mobileDialogBg = Color.alphaBlend(

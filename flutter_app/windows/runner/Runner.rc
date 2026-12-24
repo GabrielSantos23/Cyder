@@ -89,14 +89,14 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.polyhrom" "\0"
-            VALUE "FileDescription", "Waveform" "\0"
+            VALUE "CompanyName", "GabrielSantos23" "\0"
+            VALUE "FileDescription", "Cyder" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "waveform" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.polyhrom. All rights reserved." "\0"
-            VALUE "OriginalFilename", "waveform.exe" "\0"
-            // Names the user's data folder (%APPDATA%\com.polyhrom\Poly Music): changing it loses the logins.
-            VALUE "ProductName", "Poly Music" "\0"
+            VALUE "InternalName", "cyder" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 GabrielSantos23. All rights reserved." "\0"
+            VALUE "OriginalFilename", "cyder.exe" "\0"
+            // Names the user's data folder (%APPDATA%\GabrielSantos23\Cyder): changing it loses the logins.
+            VALUE "ProductName", "Cyder" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

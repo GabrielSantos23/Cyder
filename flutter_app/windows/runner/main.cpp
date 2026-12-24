@@ -14,7 +14,7 @@
 namespace {
 
 constexpr const wchar_t kSingleInstanceMutexName[] =
-    L"Local\\WaveformWindowsInstance";
+    L"Local\\CyderWindowsInstance";
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 std::string ToAsciiLower(std::string s) {
@@ -30,7 +30,7 @@ bool IsDeepLinkArg(const std::string& arg) {
          lower.rfind("https://music.polyhrome.online/", 0) == 0;
 }
 
-HWND FindExistingWaveformWindow() {
+HWND FindExistingCyderWindow() {
   HWND hwnd = ::FindWindowW(kWindowClassName, kPolyWindowTitle);
   if (hwnd != nullptr) {
     return hwnd;
@@ -131,7 +131,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
   }
   if (instance_mutex != nullptr && mutex_err == ERROR_ALREADY_EXISTS) {
-    HWND existing = FindExistingWaveformWindow();
+    HWND existing = FindExistingCyderWindow();
     ForwardDeepLinkToExisting(existing, command_line_arguments);
     ::CloseHandle(instance_mutex);
     return 0;

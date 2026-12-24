@@ -17,12 +17,12 @@
 // Distinct WM_COPYDATA identifier so app_links (WM_USER + 2) leaves our
 // single-instance deep-link handoff untouched for FlutterWindow to handle.
 inline constexpr ULONG_PTR kPolyDeepLinkCopyDataId = 0x504F4C59;  // 'POLY'
-inline constexpr const wchar_t kPolyMainWindowProp[] = L"WaveformMainWindow";
-inline constexpr const wchar_t kPolyWindowTitle[] = L"Waveform";
+inline constexpr const wchar_t kPolyMainWindowProp[] = L"CyderMainWindow";
+inline constexpr const wchar_t kPolyWindowTitle[] = L"Cyder";
 inline constexpr const wchar_t kPolyAppUserModelId[] =
-    L"Waveform";
+    L"Cyder";
 
-// A window that hosts the Waveform Flutter view and Windows OS integration
+// A window that hosts the Cyder Flutter view and Windows OS integration
 // (tray icon, close-to-tray, global media hotkeys, DWM dark frame, deep links).
 class FlutterWindow : public Win32Window {
  public:
@@ -92,7 +92,7 @@ class FlutterWindow : public Win32Window {
   bool quitting_ = false;
   bool window_focused_ = true;
   bool taskbar_props_applied_ = false;
-  std::wstring tray_tooltip_ = L"Waveform";
+  std::wstring tray_tooltip_ = L"Cyder";
   HICON tray_icon_ = nullptr;
   UINT taskbar_created_msg_ = 0;
   std::unordered_map<int, std::string> custom_hotkey_actions_;

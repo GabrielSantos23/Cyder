@@ -1,7 +1,7 @@
 // Client-First Album Discovery & Assembly Engine (Variant A).
 //
 // Runs directly on the user's device (Android / Windows / Linux / macOS) with
-// ZERO dependency on Waveform's server:
+// ZERO dependency on Cyder's server:
 // 1. Direct YouTube Music `next` -> `MPREb_` -> `browse` (for YouTube seeds)
 // 2. Parallel YouTube Music Songs search + iTunes (US & RU) + Deezer discovery
 // 3. YTM Albums `MPREb_` browse (fast native playable tracks, 1500ms head-start)
@@ -1950,7 +1950,7 @@ Future<AlbumData?> resolveAlbumLocally(
 
 // ───────────────────────── Custom Curated Albums & Artist Discography
 
-/// Summary card of an artist's album (either curated in Waveform's custom
+/// Summary card of an artist's album (either curated in Cyder's custom
 /// albums API or fetched directly from Deezer / iTunes official discography).
 class ArtistAlbumSummary {
   const ArtistAlbumSummary({
@@ -2337,7 +2337,7 @@ int _albumKindRank(ArtistAlbumSummary a) {
 }
 
 /// Fetches verified studio albums, EPs, and singles for [artistName].
-/// Merges Waveform's curated `/api/albums/artist` (higher priority) with
+/// Merges Cyder's curated `/api/albums/artist` (higher priority) with
 /// direct client-first Deezer/iTunes discography so it works even when the
 /// home server is offline.
 Future<List<ArtistAlbumSummary>> fetchArtistAlbums(
@@ -2431,7 +2431,7 @@ Future<List<ArtistAlbumSummary>> fetchArtistAlbums(
   return merged;
 }
 
-/// Checks Waveform's curated custom albums API (`/api/albums/resolve`) for
+/// Checks Cyder's curated custom albums API (`/api/albums/resolve`) for
 /// [seed] with a short timeout, returning `null` silently if not found or if
 /// the home server is offline.
 Future<AlbumData?> resolveCustomAlbumForSeed(

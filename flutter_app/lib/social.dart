@@ -727,7 +727,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
 /// «Compartilhar» on a profile: its /u/ link (opens the profile in the app).
 Future<void> shareProfileLink(String username, String name) => SharePlus.instance.share(ShareParams(
-      text: tr('{name} no Waveform — adicione como amigo: {url}').replaceAll('{name}', name).replaceAll('{url}', profileLink(username)),
+      text: tr('{name} no Cyder — adicione como amigo: {url}').replaceAll('{name}', name).replaceAll('{url}', profileLink(username)),
     ));
 
 // ───────────────────────── comments

@@ -1,7 +1,7 @@
 ﻿# Release Windows build for agents — never hangs the caller and writes full logs to disk.
 #
 # Usage (from anywhere):  powershell -NoProfile -ExecutionPolicy Bypass -File P:\flutter_app\tool\build-windows.ps1
-# Result: last 20 lines of the log + waveform.exe and poly_core.dll paths/sizes; full log in build-windows.log.
+# Result: last 20 lines of the log + cyder.exe and poly_core.dll paths/sizes; full log in build-windows.log.
 $ErrorActionPreference = 'Stop'
 
 if (-not (Test-Path 'P:\flutter_app')) {
@@ -40,7 +40,7 @@ function Ensure-WindowsPluginJunctions {
     }
 }
 
-Get-Process -Name waveform -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*flutter_app\build\windows*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name cyder -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*flutter_app\build\windows*' } | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 400
 
 Push-Location 'P:\flutter_app'
@@ -67,7 +67,7 @@ if ($code -ne 0) {
 }
 
 $releaseDir = 'P:\flutter_app\build\windows\x64\runner\Release'
-$exePath = Join-Path $releaseDir 'waveform.exe'
+$exePath = Join-Path $releaseDir 'cyder.exe'
 $dllPath = Join-Path $releaseDir 'poly_core.dll'
 $flutterDllPath = Join-Path $releaseDir 'flutter_windows.dll'
 $fontManifestPath = Join-Path $releaseDir 'data\flutter_assets\FontManifest.json'

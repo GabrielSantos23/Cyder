@@ -51,7 +51,7 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 
 fn show_error(msg: &str) {
     let text = to_wide_null(msg);
-    let caption = to_wide_null("Waveform");
+    let caption = to_wide_null("Cyder");
     unsafe {
         MessageBoxW(
             std::ptr::null_mut(),
@@ -69,7 +69,7 @@ struct ExtractLock {
 
 impl ExtractLock {
     fn acquire() -> Self {
-        let name = to_wide_null(r"Local\WaveformSingleExeExtract");
+        let name = to_wide_null(r"Local\CyderSingleExeExtract");
         let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
         if handle.is_null() {
             return Self {
@@ -111,10 +111,10 @@ fn hex_lower(bytes: &[u8]) -> String {
 fn app_data_root() -> PathBuf {
     if let Some(local) = env::var_os("LOCALAPPDATA") {
         if !local.is_empty() {
-            return PathBuf::from(local).join("Waveform");
+            return PathBuf::from(local).join("Cyder");
         }
     }
-    env::temp_dir().join("Waveform")
+    env::temp_dir().join("Cyder")
 }
 
 fn runtime_cache_root() -> PathBuf {
@@ -127,9 +127,9 @@ fn is_ephemeral_launcher_path(path: &Path) -> bool {
         return true;
     }
     norm.contains("\\ota_update\\")
-        || norm.contains("\\waveform\\runtime\\v-")
+        || norm.contains("\\cyder\\runtime\\v-")
         || norm.contains("\\appdata\\local\\temp\\")
-        || norm.ends_with("\\runtime\\waveform.exe")
+        || norm.ends_with("\\runtime\\cyder.exe")
 }
 
 fn persist_stable_launcher_path(exe_path: &Path) {
@@ -160,7 +160,7 @@ fn is_ready(target_dir: &Path, full_hex: &str) -> bool {
     if marker.trim() != full_hex {
         return false;
     }
-    target_dir.join("waveform.exe").is_file()
+    target_dir.join("cyder.exe").is_file()
         && target_dir.join("poly_core.dll").is_file()
         && target_dir.join("flutter_windows.dll").is_file()
         && target_dir
@@ -220,14 +220,14 @@ fn extract_runtime(
         .map_err(|_| "Arquivo embutido grande demais".to_string())?;
     let mut compressed = vec![0u8; payload_usize];
     f.read_exact(&mut compressed).map_err(|_| {
-        "O arquivo Waveform.exe foi baixado pela metade ou está corrompido. Baixe-o novamente."
+        "O arquivo cyder.exe foi baixado pela metade ou está corrompido. Baixe-o novamente."
             .to_string()
     })?;
 
     let actual_sha: [u8; 32] = Sha256::digest(&compressed).into();
     if &actual_sha != expected_sha256 {
         return Err(
-            "O arquivo Waveform.exe foi baixado pela metade ou está corrompido. Baixe-o novamente."
+            "O arquivo cyder.exe foi baixado pela metade ou está corrompido. Baixe-o novamente."
                 .to_string(),
         );
     }
@@ -241,7 +241,7 @@ fn extract_runtime(
     cur.read_exact(&mut magic)
         .map_err(|e| format!("Cabeçalho do arquivo corrompido: {e}"))?;
     if &magic != BUNDLE_MAGIC {
-        return Err("Formato desconhecido do arquivo embutido do Waveform.".to_string());
+        return Err("Formato desconhecido do arquivo embutido do Cyder.".to_string());
     }
 
     let file_count = read_u32_le(&mut cur)
@@ -292,7 +292,7 @@ fn extract_runtime(
     if fs::rename(&tmp_dir, target_dir).is_err() {
         let _ = fs::remove_dir_all(&tmp_dir);
         if !is_ready(target_dir, full_hex) {
-            return Err("Não foi possível finalizar a pasta de execução do Waveform.".to_string());
+            return Err("Não foi possível finalizar a pasta de execução do Cyder.".to_string());
         }
     }
 
@@ -324,6 +324,9 @@ fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
 fn cleanup_updater_artifacts(exe_path: &Path) {
     let _ = fs::remove_file(append_path_suffix(exe_path, ".poly-old"));
     let _ = fs::remove_file(append_path_suffix(exe_path, ".poly-new"));
+    // Left by the updaters of Cyder 0.14 and 0.13, which this one replaces.
+    let _ = fs::remove_file(append_path_suffix(exe_path, ".old"));
+    let _ = fs::remove_file(exe_path.with_extension("old.exe"));
 }
 
 fn cleanup_old_runtimes(cache_root: &Path, current_dir_name: &str) {
@@ -358,7 +361,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("metadata: {e}"))?
         .len();
     if file_len < TRAILER_LEN {
-        return Err("O Waveform.exe não contém os dados embutidos do aplicativo.".to_string());
+        return Err("O cyder.exe não contém os dados embutidos do aplicativo.".to_string());
     }
 
     f.seek(SeekFrom::End(-(TRAILER_LEN as i64)))
@@ -369,7 +372,7 @@ fn run() -> Result<(), String> {
     drop(f);
 
     if &trailer[48..56] != TRAILER_MAGIC {
-        return Err("Falta a assinatura do pacote embutido no Waveform.exe.".to_string());
+        return Err("Falta a assinatura do pacote embutido no cyder.exe.".to_string());
     }
 
     let payload_offset = u64::from_le_bytes(trailer[0..8].try_into().unwrap());
@@ -377,7 +380,7 @@ fn run() -> Result<(), String> {
     let sha256: [u8; 32] = trailer[16..48].try_into().unwrap();
     if !trailer_bounds_valid(payload_offset, payload_len, file_len) {
         return Err(
-            "O arquivo Waveform.exe foi baixado pela metade ou está corrompido. Baixe-o novamente."
+            "O arquivo cyder.exe foi baixado pela metade ou está corrompido. Baixe-o novamente."
                 .to_string(),
         );
     }
@@ -400,7 +403,7 @@ fn run() -> Result<(), String> {
         if !lock.locked {
             if !is_ready(&target_dir, &full_hex) {
                 return Err(
-                    "Outra instância do Waveform está extraindo uma atualização. Aguarde alguns segundos e abra novamente."
+                    "Outra instância do Cyder está extraindo uma atualização. Aguarde alguns segundos e abra novamente."
                         .to_string(),
                 );
             }
@@ -420,14 +423,14 @@ fn run() -> Result<(), String> {
 
     cleanup_old_runtimes(&cache_root, &target_name);
 
-    let app_exe = target_dir.join("waveform.exe");
+    let app_exe = target_dir.join("cyder.exe");
     Command::new(&app_exe)
         .current_dir(&target_dir)
         .env("POLY_LAUNCHER_EXE", &exe_path)
         .env_remove("POLY_WAIT_PID")
         .args(env::args_os().skip(1))
         .spawn()
-        .map_err(|e| format!("Não foi possível iniciar o Waveform ({}): {e}", app_exe.display()))?;
+        .map_err(|e| format!("Não foi possível iniciar o Cyder ({}): {e}", app_exe.display()))?;
 
     Ok(())
 }
@@ -447,26 +450,26 @@ mod tests {
     fn ephemeral_launcher_paths_are_rejected() {
         assert!(is_ephemeral_launcher_path(Path::new("")));
         assert!(is_ephemeral_launcher_path(Path::new(
-            r"C:\Users\Test\AppData\Local\Waveform\runtime\v-1234abcd\waveform.exe"
+            r"C:\Users\Test\AppData\Local\Cyder\runtime\v-1234abcd\cyder.exe"
         )));
         assert!(is_ephemeral_launcher_path(Path::new(
-            r"C:\Users\Test\AppData\Roaming\com.polyhrom\waveform\ota_update\Waveform-update-2185.exe"
+            r"C:\Users\Test\AppData\Roaming\com.polyhrom\cyder\ota_update\Cyder-update-2185.exe"
         )));
         assert!(is_ephemeral_launcher_path(Path::new(
-            r"C:\Users\Test\AppData\Local\Temp\Waveform.exe"
+            r"C:\Users\Test\AppData\Local\Temp\cyder.exe"
         )));
     }
 
     #[test]
     fn stable_launcher_paths_are_accepted() {
         assert!(!is_ephemeral_launcher_path(Path::new(
-            r"C:\Users\Test\Desktop\Waveform.exe"
+            r"C:\Users\Test\Desktop\cyder.exe"
         )));
         assert!(!is_ephemeral_launcher_path(Path::new(
-            r"C:\Users\Test\Downloads\Waveform-1.5.56+183.exe"
+            r"C:\Users\Test\Downloads\Cyder-1.5.56+183.exe"
         )));
         assert!(!is_ephemeral_launcher_path(Path::new(
-            r"C:\Users\Test\AppData\Local\Waveform\Waveform.exe"
+            r"C:\Users\Test\AppData\Local\Cyder\cyder.exe"
         )));
     }
 

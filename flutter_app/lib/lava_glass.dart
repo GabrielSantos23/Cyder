@@ -1,5 +1,5 @@
 // Special Theme "Lava Graphite" — GPU GLSL Thermal Lava Wave & Smoked-Graphite
-// Liquid Glass primitives for Waveform (Desktop v6 + Mobile v4).
+// Liquid Glass primitives for Cyder (Desktop v6 + Mobile v4).
 //
 // Design principles:
 // - Zero garish gloss: whisper-thin 0.85px optical hairlines, never thick white

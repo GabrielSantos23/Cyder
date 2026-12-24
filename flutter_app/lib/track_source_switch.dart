@@ -1,4 +1,4 @@
-// Waveform — Switch Track Audio Source ("Outra fonte")
+// Cyder — Switch Track Audio Source ("Outra fonte")
 // Lets the user pick an alternative upload/provider (SoundCloud, YouTube,
 // Bandcamp, Spotify, External FLAC/320k) for any track from the ⋮ menu and swap
 // it in-place inside the active queue without resetting My Wave or playback flow.

@@ -1,7 +1,7 @@
 // Client-First multi-provider lyrics engine (Variant A autonomy).
 //
 // Runs directly on native devices (Android, Windows, Linux, macOS) with zero
-// dependency on the Waveform server:
+// dependency on the Cyder server:
 //   - Stage 1 (parallel, until no source still running could win): Better Lyrics
 //     (with QQ Music and KuGou), Unison, BiniLyrics, Spotify (in Spotify mode),
 //     LRCLIB, Musixmatch keyless, NetEase, YouTube Music MPLY
@@ -37,7 +37,7 @@ import 'src/rust/api/core.dart' show Track;
 import 'src/rust/api/spotify.dart' show spotifyIsrc, spotifyLyrics, spotifyMatch;
 import 'word_lyrics.dart';
 
-const String _kLrclibUa = 'Waveform/1.4';
+const String _kLrclibUa = 'Cyder/1.4';
 const String _kDiskCacheFileName = 'poly_lyrics_cache_v1.json';
 const int _kDiskCacheVersion = 3;
 const int _kDiskCacheMaxEntries = 256;

@@ -717,7 +717,7 @@ class _DesktopQrLoginDialogState extends State<_DesktopQrLoginDialog> {
     });
 
     try {
-      final qrDevice = 'Waveform (Windows)';
+      final qrDevice = 'Cyder (Windows)';
       http.Response? resp;
       Object? lastErr;
       for (var attempt = 0; attempt < 2; attempt++) {
@@ -915,7 +915,7 @@ class _DesktopQrLoginDialogState extends State<_DesktopQrLoginDialog> {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
-              tr('Leia o QR no app Waveform do celular e confira os números:'),
+              tr('Leia o QR no app Cyder do celular e confira os números:'),
               style: ts.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),

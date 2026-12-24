@@ -1,5 +1,5 @@
 //! `provider-external` — keyless, zero-registration third-party audio sources
-//! for Waveform's «Outra fonte» (Switch Source) picker.
+//! for Cyder's «Outra fonte» (Switch Source) picker.
 //!
 //! Queries 5 open audio providers in parallel with strict per-provider timeouts,
 //! first-class FLAC detection, and SSRF-safe structured external IDs (raw URLs
@@ -1167,7 +1167,7 @@ fn parse_audius_search(v: &Value) -> Vec<SearchCandidate> {
 
 fn parse_audius_flac_stream(track_id: &str, v: &Value) -> ExternalStream {
     let mp3_fallback = ExternalStream {
-        url: format!("https://api.audius.co/v1/tracks/{track_id}/stream?app_name=Waveform"),
+        url: format!("https://api.audius.co/v1/tracks/{track_id}/stream?app_name=Cyder"),
         content_type: "audio/mpeg".to_string(),
         user_agent: Some(UA.to_string()),
         referer: None,
@@ -1272,7 +1272,7 @@ async fn search_audius(query: &str) -> Result<Vec<SearchCandidate>, ProviderErro
         .query(&[
             ("query", query),
             ("limit", "10"),
-            ("app_name", "Waveform"),
+            ("app_name", "Cyder"),
         ])
         .send()
         .await
@@ -1999,7 +1999,7 @@ pub async fn stream_source(id: &str) -> Result<ExternalStream, ProviderError> {
 
     if let Some(track_id) = id.strip_prefix("audius:") {
         return Ok(ExternalStream {
-            url: format!("https://api.audius.co/v1/tracks/{track_id}/stream?app_name=Waveform"),
+            url: format!("https://api.audius.co/v1/tracks/{track_id}/stream?app_name=Cyder"),
             content_type: "audio/mpeg".to_string(),
             user_agent: Some(UA.to_string()),
             referer: None,
@@ -2008,7 +2008,7 @@ pub async fn stream_source(id: &str) -> Result<ExternalStream, ProviderError> {
     }
 
     if let Some(track_id) = id.strip_prefix("audius-flac:") {
-        let meta_url = format!("https://api.audius.co/v1/tracks/{track_id}?app_name=Waveform");
+        let meta_url = format!("https://api.audius.co/v1/tracks/{track_id}?app_name=Cyder");
         match CLIENT.get(&meta_url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 if let Ok(json) = resp.json::<Value>().await {
@@ -2022,7 +2022,7 @@ pub async fn stream_source(id: &str) -> Result<ExternalStream, ProviderError> {
         }
         // Graceful fallback to official 320 kbps stream if metadata/content node unavailable.
         return Ok(ExternalStream {
-            url: format!("https://api.audius.co/v1/tracks/{track_id}/stream?app_name=Waveform"),
+            url: format!("https://api.audius.co/v1/tracks/{track_id}/stream?app_name=Cyder"),
             content_type: "audio/mpeg".to_string(),
             user_agent: Some(UA.to_string()),
             referer: None,
@@ -2534,7 +2534,7 @@ mod tests {
         assert!(!fallback.is_flac);
         assert_eq!(
             fallback.url,
-            "https://api.audius.co/v1/tracks/D7KyD/stream?app_name=Waveform"
+            "https://api.audius.co/v1/tracks/D7KyD/stream?app_name=Cyder"
         );
     }
 

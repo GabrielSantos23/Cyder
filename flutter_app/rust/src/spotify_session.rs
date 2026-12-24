@@ -111,7 +111,7 @@ pub(crate) async fn login() -> anyhow::Result<String> {
                  "user-library-read", "user-follow-read", "user-read-private"],
         )
         .open_in_browser()
-        .with_custom_message("Waveform: login feito. Volte para o aplicativo.")
+        .with_custom_message("Cyder: login feito. Volte para o aplicativo.")
         .build()
         .and_then(|c| c.get_access_token());
         let _ = tx.send(token);

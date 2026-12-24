@@ -759,8 +759,8 @@ class _DesktopNotificationsViewState extends State<DesktopNotificationsView> {
     final accepted = _acceptedIds.contains(u.id) || _friendIds.contains(u.id);
     final busy = _busyIds.contains(u.id);
     final name = isSysReply
-        ? tr('Equipe Waveform')
-        : (u.name.isEmpty ? (u.username ?? 'Waveform') : u.name);
+        ? tr('Equipe Cyder')
+        : (u.name.isEmpty ? (u.username ?? 'Cyder') : u.name);
     final sub = '${_subtitle(n)}${n.at != null ? ' · ${relTime(n.at!)}' : ''}';
 
     Widget? trailing;

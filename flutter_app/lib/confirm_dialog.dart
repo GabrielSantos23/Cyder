@@ -29,7 +29,7 @@ const FlowPlasmaTarget _confirmNeutralPlasma = FlowPlasmaTarget(
 );
 
 /// Unified Flow Surface «Sim / Não» confirmation dialog for sensitive,
-/// destructive, or state-losing actions across Waveform (Desktop & Mobile).
+/// destructive, or state-losing actions across Cyder (Desktop & Mobile).
 Future<bool> showPolyConfirmDialog(
   BuildContext context, {
   required String title,

@@ -1468,7 +1468,7 @@ class _DesktopDownloadsViewState extends State<DesktopDownloadsView> {
   int _dlCount = 0;
   double _dlMb = 0.0;
   double _cacheMb = 0.0;
-  String _folderPath = 'Music/Waveform';
+  String _folderPath = 'Music/Cyder';
   final Set<String> _redownloadingKeys = <String>{};
 
   StreamSubscription<MediaItem?>? _mediaSub;
@@ -1940,7 +1940,7 @@ class _DesktopDownloadsViewState extends State<DesktopDownloadsView> {
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 420),
                             child: Text(
-                              tr('Clique em «Baixar» no menu de qualquer faixa ou playlist — os arquivos aparecerão aqui e na pasta Music/Waveform'),
+                              tr('Clique em «Baixar» no menu de qualquer faixa ou playlist — os arquivos aparecerão aqui e na pasta Music/Cyder'),
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 12.4,
@@ -2389,7 +2389,7 @@ class _DesktopDownloadsViewState extends State<DesktopDownloadsView> {
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 420),
                         child: Text(
-                          tr('Clique em «Baixar» no menu de qualquer faixa ou playlist — os arquivos aparecerão aqui e na pasta Music/Waveform'),
+                          tr('Clique em «Baixar» no menu de qualquer faixa ou playlist — os arquivos aparecerão aqui e na pasta Music/Cyder'),
                           textAlign: TextAlign.center,
                           style: ts.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                         ),
