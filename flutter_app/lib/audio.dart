@@ -380,7 +380,7 @@ class SavedPlaybackState {
 }
 
 /// Encodes a bounded playback snapshot (up to [maxBefore] tracks before +
-/// current + up to [maxAfter] tracks after = max 51 tracks by default) into
+/// current + up to [maxAfter] tracks after = max 511 tracks by default) into
 /// compact JSON without ephemeral proxy URLs. Returns null when [queue] is empty.
 String? encodeLastPlaybackJson({
   required List<Track> queue,
@@ -390,7 +390,7 @@ String? encodeLastPlaybackJson({
   required bool shuffle,
   required String loopMode,
   int maxBefore = 10,
-  int maxAfter = 40,
+  int maxAfter = 500,
 }) {
   if (queue.isEmpty) return null;
   final safeBefore = math.max(0, maxBefore);
@@ -1227,8 +1227,18 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   String? _lastSavedPlaybackJson;
   Future<void> _saveChain = Future<void>.value();
 
-  int? get _currentIdx => _restoredUnloaded ? _restoredIdx : _ap.currentIndex;
-  Duration get _currentPosition => _restoredUnloaded ? _restoredPos : _ap.position;
+  /// The song a new list opens on, while the player still reports its place in the old one.
+  int? get _openingIdx => _opening?.$1 == _loadingGen ? _opening?.$2 : null;
+  (int gen, int idx)? _opening;
+
+  int? get _currentIdx => _restoredUnloaded
+      ? _restoredIdx
+      : _openingIdx ?? (_trimmingPrefix ? _activeIdx : _ap.currentIndex);
+  Duration get _currentPosition => _restoredUnloaded
+      ? _restoredPos
+      : _openingIdx != null
+          ? Duration.zero
+          : _ap.position;
   Duration? get _currentDuration => _restoredUnloaded ? _restoredDuration : _ap.duration;
 
   LoopMode get _effectiveLoopMode {
@@ -2717,7 +2727,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         if (deckIdx != _activeDeck || _restoredUnloaded || remoteTrack != null) return;
         _posCtrl.add(pos);
         if (_trimmingPrefix) return;
-        final i = p.currentIndex;
+        final i = _currentIdx;
         final t = current;
         if (i == null || t == null) return;
         final curMs = pos.inMilliseconds;
@@ -2857,65 +2867,9 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       });
 
       p.currentIndexStream.listen((i) {
-        if (deckIdx != _activeDeck || _restoredUnloaded) return;
-        _indexCtrl.add(i);
-        final prevIdx = _lastIndex;
-        final wasManual = _manualSkip;
-        if (i != null && _lastIndex != null && i != _lastIndex) {
-          final prevDurSec = _knownDurMs > 0 ? _knownDurMs / 1000.0 : (_activeTrack?.durationSec ?? 0.0);
-          final prevCursorSec = (_lastPosMs ?? 0) / 1000.0;
-          final prevPlayedSec = _playedMs / 1000.0;
-          final minPlayed = prevDurSec > 0 ? (prevDurSec * 0.5).clamp(5.0, 30.0) : 15.0;
-          final endedNat = !_manualSkip &&
-              prevPlayedSec >= minPlayed &&
-              (prevDurSec <= 0 ? prevPlayedSec >= 15.0 : prevCursorSec >= prevDurSec - 3.0);
-          _finalizePlay(endedNaturally: endedNat, manualSkip: _manualSkip);
-          _manualSkip = false;
-        }
-        if (i != null && i != _lastIndex && i < tracks.length) {
-          _cancelPendingErrorRecovery();
-          _errorCoordinator.resetForTrackChange();
-          _activeIdx = i;
-          _activeTrack = tracks[i];
-          _playedMs = 0;
-          _lastPosMs = null;
-          _knownDurMs = (_activeTrack!.durationSec * 1000).round();
-          _finalized = false;
-          _lastManualSeekAt = null;
-          _suppressCrossfadeForCurrentTrack = false;
-          _resetPreparedCrossfade();
-          unawaited(applyEffectiveEqForTrack(_activeTrack, deckIdx: _activeDeck));
-          eqVersion.value++;
-          unawaited(_applyDeckGain(_activeDeck, _activeTrack, fadeFactor: _xfadeInFactor));
-          unawaited(_ensureLoudnessHint(_activeTrack!));
-          _schedulePrewarm(i);
-          _prefetchActiveAlbum(_activeTrack);
-          if (prevIdx != null) {
-            _logDiag('source_switch #${windowStart + i} ${_safeTrackKey(tracks[i])}${wasManual ? " (skip)" : ""}');
-          }
-          _scheduleSavePlayback();
-        }
-        if (i != null && _lastIndex != null && i != _lastIndex && sleepAfterTracks != null) {
-          sleepAfterTracks = sleepAfterTracks! - 1;
-          if (sleepAfterTracks! <= 0) {
-            sleepAfterTracks = null;
-            pause();
-          }
-        }
-        if (i != null && _lastIndex != null && i > _lastIndex! && _userQueuedCount > 0) {
-          _userQueuedCount = math.max(0, _userQueuedCount - (i - _lastIndex!));
-        }
-        _lastIndex = i;
-        _syncLoop();
-        if (i != null && i < _items.length && remoteTrack == null) {
-          mediaItem.add(_items[i]);
-        }
-        if (i != null) _extend(i);
-        for (var k = 1; i != null && k <= 2 && i + k < _items.length; k++) {
-          final art = _items[i + k].artUri?.toString();
-          prefetchArt(art);
-          prefetchArt(art, size: 52);
-        }
+        if (deckIdx != _activeDeck || _restoredUnloaded || _trimmingPrefix) return;
+        if (_openingIdx != null && i != _openingIdx) return;
+        _onIndex(i);
       });
 
       p.durationStream.listen((d) {
@@ -2928,6 +2882,67 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           mediaItem.add(_items[i]);
         }
       });
+    }
+  }
+
+  void _onIndex(int? i) {
+    _indexCtrl.add(i);
+    final prevIdx = _lastIndex;
+    final wasManual = _manualSkip;
+    if (i != null && _lastIndex != null && i != _lastIndex) {
+      final prevDurSec = _knownDurMs > 0 ? _knownDurMs / 1000.0 : (_activeTrack?.durationSec ?? 0.0);
+      final prevCursorSec = (_lastPosMs ?? 0) / 1000.0;
+      final prevPlayedSec = _playedMs / 1000.0;
+      final minPlayed = prevDurSec > 0 ? (prevDurSec * 0.5).clamp(5.0, 30.0) : 15.0;
+      final endedNat = !_manualSkip &&
+          prevPlayedSec >= minPlayed &&
+          (prevDurSec <= 0 ? prevPlayedSec >= 15.0 : prevCursorSec >= prevDurSec - 3.0);
+      _finalizePlay(endedNaturally: endedNat, manualSkip: _manualSkip);
+      _manualSkip = false;
+    }
+    if (i != null && i != _lastIndex && i < tracks.length) {
+      _cancelPendingErrorRecovery();
+      _errorCoordinator.resetForTrackChange();
+      _activeIdx = i;
+      _activeTrack = tracks[i];
+      _playedMs = 0;
+      _lastPosMs = null;
+      _knownDurMs = (_activeTrack!.durationSec * 1000).round();
+      _finalized = false;
+      _lastManualSeekAt = null;
+      _suppressCrossfadeForCurrentTrack = false;
+      _resetPreparedCrossfade();
+      unawaited(applyEffectiveEqForTrack(_activeTrack, deckIdx: _activeDeck));
+      eqVersion.value++;
+      unawaited(_applyDeckGain(_activeDeck, _activeTrack, fadeFactor: _xfadeInFactor));
+      unawaited(_ensureLoudnessHint(_activeTrack!));
+      _schedulePrewarm(i);
+      _prefetchActiveAlbum(_activeTrack);
+      if (prevIdx != null) {
+        _logDiag('source_switch #${windowStart + i} ${_safeTrackKey(tracks[i])}${wasManual ? " (skip)" : ""}');
+      }
+      _scheduleSavePlayback();
+    }
+    if (i != null && _lastIndex != null && i != _lastIndex && sleepAfterTracks != null) {
+      sleepAfterTracks = sleepAfterTracks! - 1;
+      if (sleepAfterTracks! <= 0) {
+        sleepAfterTracks = null;
+        pause();
+      }
+    }
+    if (i != null && _lastIndex != null && i > _lastIndex! && _userQueuedCount > 0) {
+      _userQueuedCount = math.max(0, _userQueuedCount - (i - _lastIndex!));
+    }
+    _lastIndex = i;
+    _syncLoop();
+    if (i != null && i < _items.length && remoteTrack == null) {
+      mediaItem.add(_items[i]);
+    }
+    if (i != null) _extend(i);
+    for (var k = 1; i != null && k <= 2 && i + k < _items.length; k++) {
+      final art = _items[i + k].artUri?.toString();
+      prefetchArt(art);
+      prefetchArt(art, size: 52);
     }
   }
 
@@ -3131,8 +3146,9 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final dur = durMs > 0 ? Duration(milliseconds: durMs) : null;
 
     _gen++;
-    tracks = resolvedRebuilt;
-    _pending = [];
+    final loaded = math.min(idx + _chunk, resolvedRebuilt.length);
+    tracks = resolvedRebuilt.sublist(0, loaded);
+    _pending = resolvedRebuilt.sublist(loaded);
     windowStart = 0;
     _userQueuedCount = 0;
     _items = tracks.map(toItem).toList();
@@ -3152,7 +3168,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     shuffleOn.value = saved.shuffle;
     _unshuffledFull = (saved.isWave || !saved.shuffle || rebuilt.length <= 1)
         ? null
-        : List<Track>.of(rebuilt);
+        // A small list comes with several shuffled rounds of the same songs.
+        : {for (final t in rebuilt) _key(t): t}.values.toList();
     _preShuffleUpcoming = null;
 
     final LoopMode restoredLoop;
@@ -3510,6 +3527,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final window = working.sublist(start, end);
     windowStart = start;
     _trimmingPrefix = false;
+    _opening = (playGen, playIdx - start);
     _pending = working.sublist(end);
     tracks = List.of(window);
     _counted = null;
@@ -3680,14 +3698,16 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       }
       queue.add(List.of(_items));
       await _ap.removeAudioSourceRange(0, drop);
-      if (expectedGen == _gen) {
-        _indexCtrl.add(_ap.currentIndex);
-        _scheduleSavePlayback();
-      }
+      // The player first reports its old place in the shorter list; let that pass.
+      await Future<void>.delayed(Duration.zero);
     } catch (e) {
       _logDiag('trim_prefix_err: $e');
     } finally {
       _trimmingPrefix = false;
+    }
+    if (expectedGen == _gen) {
+      _onIndex(_ap.currentIndex);
+      _scheduleSavePlayback();
     }
   }
 
