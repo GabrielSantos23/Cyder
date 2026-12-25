@@ -169,12 +169,13 @@ void main() {
   });
 
   group('Pure serialization & clamping helpers', () {
-    test('encodeLastPlaybackJson slices max 51 tracks (10 before + current + 40 after) and remaps idx', () {
+    test('encodeLastPlaybackJson slices to maxBefore + current + maxAfter tracks and remaps idx', () {
       final queue = [for (var i = 0; i < 80; i++) _track(i)];
 
       // Middle of queue: idx=25 -> [15..65] (51 tracks), remapped idx=10.
       final midRaw = encodeLastPlaybackJson(
         queue: queue,
+        maxAfter: 40,
         currentIndex: 25,
         positionMs: 42300,
         isWave: true,
@@ -198,6 +199,7 @@ void main() {
       // Start of queue: idx=0 -> [0..40] (41 tracks), remapped idx=0.
       final startDecoded = decodeLastPlaybackJson(encodeLastPlaybackJson(
         queue: queue,
+        maxAfter: 40,
         currentIndex: 0,
         positionMs: 0,
         isWave: false,
@@ -212,6 +214,7 @@ void main() {
       // End of queue: idx=79 -> [69..79] (11 tracks), remapped idx=10.
       final endDecoded = decodeLastPlaybackJson(encodeLastPlaybackJson(
         queue: queue,
+        maxAfter: 40,
         currentIndex: 79,
         positionMs: 12000,
         isWave: false,
@@ -588,5 +591,25 @@ void main() {
 
       await handler.stop();
     });
+  });
+
+  test('a big shuffled playlist comes back whole, and shuffles without repeats', () async {
+    fakeCore.settings[lastPlaybackSettingKey] = encodeLastPlaybackJson(
+      queue: [for (var i = 0; i < 200; i++) _track(i), for (var i = 0; i < 200; i++) _track(i)],
+      currentIndex: 5,
+      positionMs: 0,
+      isWave: false,
+      shuffle: true,
+      loopMode: 'off',
+    )!;
+    final handler = PolyAudioHandler();
+    await handler.restoreLastPlayback();
+    expect(handler.current?.id, 'id_5');
+    expect([for (final t in handler.queueFromWindow) t.id],
+        [for (var i = 0; i < 400; i++) 'id_${i % 200}']);
+    expect(handler.tracks.length, lessThan(40), reason: 'the rest is loaded as it plays');
+    await handler.toggleShuffle();
+    expect([for (final t in handler.queueFromWindow.skip(5)) t.id],
+        [for (var i = 5; i < 200; i++) 'id_$i']);
   });
 }
