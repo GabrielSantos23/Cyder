@@ -1,5 +1,6 @@
 //! The user's Spotify account, for the screens (see `spotify_session`).
 
+use flutter_rust_bridge::frb;
 use polyhrome_provider_spotify::CatalogItem;
 
 use super::core::{to_track, Track, META, RT};
@@ -8,6 +9,7 @@ use crate::frb_generated::StreamSink;
 use crate::spotify_session as session;
 
 /// An album, playlist or artist of Spotify.
+#[frb]
 #[derive(Debug, Clone)]
 pub struct SpotifyItem {
     pub id: String,
@@ -18,6 +20,9 @@ pub struct SpotifyItem {
     pub by: String,
     pub artwork: Option<String>,
     pub year: Option<i32>,
+    /// The user may add songs to this playlist (only known in their library).
+    #[frb(default = false)]
+    pub can_edit: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,7 +67,7 @@ pub struct SpotifyPlayback {
 }
 
 fn item(c: CatalogItem) -> SpotifyItem {
-    SpotifyItem { id: c.id, kind: c.kind, name: c.name, by: c.by, artwork: c.artwork, year: c.year }
+    SpotifyItem { id: c.id, kind: c.kind, name: c.name, by: c.by, artwork: c.artwork, year: c.year, can_edit: c.can_edit }
 }
 
 fn items(l: Vec<CatalogItem>) -> Vec<SpotifyItem> {
@@ -128,6 +133,12 @@ pub async fn spotify_liked_ids() -> anyhow::Result<Vec<String>> {
 /// Likes songs on the account, or takes the likes back.
 pub async fn spotify_set_liked(ids: Vec<String>, liked: bool) -> anyhow::Result<()> {
     RT.spawn(async move { session::set_liked(&ids, liked).await }).await?
+}
+
+/// Puts songs at the end of a playlist of the account, except those already in it;
+/// returns how many went in.
+pub async fn spotify_add_to_playlist(playlist: String, ids: Vec<String>) -> anyhow::Result<u32> {
+    Ok(RT.spawn(async move { session::add_to_playlist(&playlist, &ids).await }).await?? as u32)
 }
 
 /// The Spotify track id of any song the app knows, or `None` when Spotify lacks it.

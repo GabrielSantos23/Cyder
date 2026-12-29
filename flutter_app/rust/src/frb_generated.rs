@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1890939099;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -711813707;
 
 // Section: executor
 
@@ -2063,6 +2063,45 @@ fn wire__crate__api__core__snippet_impl(
         },
     )
 }
+fn wire__crate__api__spotify__spotify_add_to_playlist_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "spotify_add_to_playlist",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_playlist = <String>::sse_decode(&mut deserializer);
+            let api_ids = <Vec<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::spotify::spotify_add_to_playlist(api_playlist, api_ids)
+                                .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__spotify__spotify_artist_albums_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4074,6 +4113,7 @@ impl SseDecode for crate::api::spotify::SpotifyItem {
         let mut var_by = <String>::sse_decode(deserializer);
         let mut var_artwork = <Option<String>>::sse_decode(deserializer);
         let mut var_year = <Option<i32>>::sse_decode(deserializer);
+        let mut var_canEdit = <bool>::sse_decode(deserializer);
         return crate::api::spotify::SpotifyItem {
             id: var_id,
             kind: var_kind,
@@ -4081,6 +4121,7 @@ impl SseDecode for crate::api::spotify::SpotifyItem {
             by: var_by,
             artwork: var_artwork,
             year: var_year,
+            can_edit: var_canEdit,
         };
     }
 }
@@ -4298,73 +4339,79 @@ fn pde_ffi_dispatcher_primary_impl(
         55 => wire__crate__api__library__set_setting_impl(port, ptr, rust_vec_len, data_len),
         56 => wire__crate__api__core__set_stream_quality_impl(port, ptr, rust_vec_len, data_len),
         57 => wire__crate__api__core__snippet_impl(port, ptr, rust_vec_len, data_len),
-        58 => {
+        58 => wire__crate__api__spotify__spotify_add_to_playlist_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        59 => {
             wire__crate__api__spotify__spotify_artist_albums_impl(port, ptr, rust_vec_len, data_len)
         }
-        59 => wire__crate__api__spotify__spotify_home_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__spotify__spotify_init_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__spotify__spotify_isrc_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__spotify__spotify_liked_ids_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__spotify__spotify_login_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__spotify__spotify_logout_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__spotify__spotify_lyrics_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__spotify__spotify_match_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__spotify__spotify_open_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__spotify__spotify_playback_default_impl(
+        60 => wire__crate__api__spotify__spotify_home_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__spotify__spotify_init_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__spotify__spotify_isrc_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__spotify__spotify_liked_ids_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__spotify__spotify_login_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__spotify__spotify_logout_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__spotify__spotify_lyrics_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__spotify__spotify_match_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__spotify__spotify_open_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__spotify__spotify_playback_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__spotify__spotify_playlists_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__spotify__spotify_search_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__spotify__spotify_set_liked_impl(port, ptr, rust_vec_len, data_len),
-        73 => {
+        70 => wire__crate__api__spotify__spotify_playlists_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__spotify__spotify_search_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__spotify__spotify_set_liked_impl(port, ptr, rust_vec_len, data_len),
+        74 => {
             wire__crate__api__spotify__spotify_track_album_impl(port, ptr, rust_vec_len, data_len)
         }
-        74 => wire__crate__api__spotify__spotify_transfer_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__spotify__spotify_watch_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__core__start_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__library__stats_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__core__suggest_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__library__toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__library__top_artists_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__core__track_from_link_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__core__trending_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__library__unfollow_artist_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__library__unlike_tracks_impl(port, ptr, rust_vec_len, data_len),
-        86 => {
+        75 => wire__crate__api__spotify__spotify_transfer_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__spotify__spotify_watch_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__core__start_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__library__stats_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__core__suggest_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__library__toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__library__top_artists_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__core__track_from_link_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__core__trending_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__library__unfollow_artist_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__library__unlike_tracks_impl(port, ptr, rust_vec_len, data_len),
+        87 => {
             wire__crate__api__win_audio__win_audio_device_id_impl(port, ptr, rust_vec_len, data_len)
         }
-        87 => wire__crate__api__win_audio__win_audio_list_devices_impl(
+        88 => wire__crate__api__win_audio__win_audio_list_devices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__win_audio__win_audio_load_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__win_audio__win_audio_pause_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__win_audio__win_audio_play_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__win_audio__win_audio_poll_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__win_audio__win_audio_seek_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__win_audio__win_audio_set_device_impl(
+        90 => wire__crate__api__win_audio__win_audio_load_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__win_audio__win_audio_pause_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__win_audio__win_audio_play_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__win_audio__win_audio_poll_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__win_audio__win_audio_seek_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__win_audio__win_audio_set_device_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        95 => wire__crate__api__win_audio__win_audio_set_eq_impl(port, ptr, rust_vec_len, data_len),
-        96 => {
+        96 => wire__crate__api__win_audio__win_audio_set_eq_impl(port, ptr, rust_vec_len, data_len),
+        97 => {
             wire__crate__api__win_audio__win_audio_set_speed_impl(port, ptr, rust_vec_len, data_len)
         }
-        97 => wire__crate__api__win_audio__win_audio_set_volume_impl(
+        98 => wire__crate__api__win_audio__win_audio_set_volume_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        98 => wire__crate__api__win_audio__win_audio_stop_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__win_audio__win_deck_state_default_impl(
+        99 => wire__crate__api__win_audio__win_audio_stop_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__win_audio__win_deck_state_default_impl(
             port,
             ptr,
             rust_vec_len,
@@ -4382,9 +4429,9 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        71 => wire__crate__api__spotify__spotify_set_active_impl(ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__win_audio__win_audio_beat_impl(ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__win_audio__win_audio_listen_to_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__spotify__spotify_set_active_impl(ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__win_audio__win_audio_beat_impl(ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__win_audio__win_audio_listen_to_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4639,6 +4686,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::spotify::SpotifyItem {
             self.by.into_into_dart().into_dart(),
             self.artwork.into_into_dart().into_dart(),
             self.year.into_into_dart().into_dart(),
+            self.can_edit.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5170,6 +5218,7 @@ impl SseEncode for crate::api::spotify::SpotifyItem {
         <String>::sse_encode(self.by, serializer);
         <Option<String>>::sse_encode(self.artwork, serializer);
         <Option<i32>>::sse_encode(self.year, serializer);
+        <bool>::sse_encode(self.can_edit, serializer);
     }
 }
 

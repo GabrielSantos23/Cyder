@@ -98,11 +98,10 @@ void main() {
     registerWindowsJustAudio(bridge: engine);
     final audio = PolyAudioHandler();
     await audio.playList(_playlist('c', 30), 0, shuffle: true);
+    final start = audio.current!.title;
     final shown = <String>[];
     final sub = audio.mediaItem.listen((m) => shown.add(m!.title));
     engine.loaded.clear();
-    await Future<void>.delayed(Duration.zero);
-    shown.clear();
     for (var i = 0; i < 150; i++) {
       await audio.skipToNext();
       await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -113,7 +112,7 @@ void main() {
       for (final (i, t) in shown.indexed)
         if (i == 0 || t != shown[i - 1]) t,
     ];
-    expect(changes, engine.loaded);
+    expect(changes, [start, ...engine.loaded]);
     expect(audio.tracks.length, lessThan(110), reason: 'the played songs are dropped');
     await sub.cancel();
     await audio.pause();

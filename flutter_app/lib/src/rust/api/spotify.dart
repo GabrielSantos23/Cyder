@@ -57,6 +57,16 @@ Future<void> spotifySetLiked({
 }) =>
     RustLib.instance.api.crateApiSpotifySpotifySetLiked(ids: ids, liked: liked);
 
+/// Puts songs at the end of a playlist of the account, except those already in it;
+/// returns how many went in.
+Future<int> spotifyAddToPlaylist({
+  required String playlist,
+  required List<String> ids,
+}) => RustLib.instance.api.crateApiSpotifySpotifyAddToPlaylist(
+  playlist: playlist,
+  ids: ids,
+);
+
 /// The Spotify track id of any song the app knows, or `None` when Spotify lacks it.
 Future<String?> spotifyMatch({required String source, required String id}) =>
     RustLib.instance.api.crateApiSpotifySpotifyMatch(source: source, id: id);
@@ -157,6 +167,9 @@ class SpotifyItem {
   final String? artwork;
   final int? year;
 
+  /// The user may add songs to this playlist (only known in their library).
+  final bool canEdit;
+
   const SpotifyItem({
     required this.id,
     required this.kind,
@@ -164,6 +177,7 @@ class SpotifyItem {
     required this.by,
     this.artwork,
     this.year,
+    this.canEdit = false,
   });
 
   @override
@@ -173,7 +187,8 @@ class SpotifyItem {
       name.hashCode ^
       by.hashCode ^
       artwork.hashCode ^
-      year.hashCode;
+      year.hashCode ^
+      canEdit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -185,7 +200,8 @@ class SpotifyItem {
           name == other.name &&
           by == other.by &&
           artwork == other.artwork &&
-          year == other.year;
+          year == other.year &&
+          canEdit == other.canEdit;
 }
 
 /// What the account plays, on any of its devices.

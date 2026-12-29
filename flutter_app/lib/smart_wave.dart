@@ -217,17 +217,23 @@ Future<bool> isTrackLiked(Track t) async =>
 Set<String> likedKeysWith(Iterable<Track> favs) =>
     {for (final t in favs) '${t.source}:${t.id}', ...spotifyLikes};
 
+/// The Spotify ids of [tracks], without the songs Spotify does not have.
+Future<Set<String>> spotifyTrackIds(List<Track> tracks) async {
+  final ids = <String>{};
+  for (final t in tracks) {
+    if (t.source == 'local') continue;
+    final id = t.source == 'spotify' ? t.id : await spotifyMatch(source: t.source, id: t.id);
+    if (id != null) ids.add(id);
+  }
+  return ids;
+}
+
 /// Likes or unlikes songs in the app and, while Spotify mode is on, on the
 /// Spotify account first: when that fails nothing changes. Songs Spotify does
 /// not have (local files too) only change in the app.
 Future<void> setTracksLiked(List<Track> tracks, bool liked) async {
   if (spotifyActive.value) {
-    final ids = <String>{};
-    for (final t in tracks) {
-      if (t.source == 'local') continue;
-      final id = t.source == 'spotify' ? t.id : await spotifyMatch(source: t.source, id: t.id);
-      if (id != null) ids.add(id);
-    }
+    final ids = await spotifyTrackIds(tracks);
     if (ids.isNotEmpty) {
       await spotifySetLiked(ids: ids.toList(), liked: liked);
       final keys = {for (final id in ids) 'spotify:$id'};

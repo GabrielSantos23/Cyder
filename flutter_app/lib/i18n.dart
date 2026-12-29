@@ -162,6 +162,8 @@ const Map<String, String> _en = {
   'Título': 'Name',
   'Criar': 'Create',
   'Adicionado a «{n}»': 'Added to "{n}"',
+  'Já está em «{n}»': 'Already in "{n}"',
+  'O Spotify não tem esta música': 'Spotify does not have this song',
   'Pausa em {n} faixa(s)': 'Pause in {n} track(s)',
   'Pausa em {n} min': 'Pause in {n} min',
   'Configurações': 'Settings',

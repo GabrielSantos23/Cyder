@@ -27,6 +27,7 @@ import '../smart_wave.dart'
         setWaveShowStreak,
         shakeSmartWave,
         smartWave,
+        spotifyTrackIds,
         unbanWaveArtist,
         waveBans,
         waveCharacter,
@@ -38,6 +39,8 @@ import '../smart_wave.dart'
 import '../wave_taste_picker.dart'
     show WaveFollowedArtistsPreview, showWaveTastePickerDialog;
 import '../src/rust/api/core.dart' show Track;
+import '../spotify_mode.dart' show spotifyActive, spotifyLibrary;
+import '../src/rust/api/spotify.dart' show SpotifyItem, spotifyAddToPlaylist;
 import '../src/rust/api/library.dart'
     show
         FollowedArtist,
@@ -2462,7 +2465,16 @@ class _DesktopAddToPlaylistDialogState
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    spotifyLibrary.addListener(_onSpotify);
+  }
+
+  void _onSpotify() => setState(() {});
+
+  @override
   void dispose() {
+    spotifyLibrary.removeListener(_onSpotify);
     _searchCtrl.dispose();
     _newNameCtrl.dispose();
     super.dispose();
@@ -2508,6 +2520,41 @@ class _DesktopAddToPlaylistDialogState
         );
       }
     }
+  }
+
+  Future<void> _addToSpotify(SpotifyItem p) async {
+    if (_busy) return;
+    tick();
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final nav = Navigator.of(context);
+    String text;
+    var done = false;
+    try {
+      final ids = await spotifyTrackIds(widget.tracks);
+      if (ids.isEmpty) {
+        text = tr('O Spotify não tem esta música');
+      } else {
+        final added = await spotifyAddToPlaylist(playlist: p.id, ids: ids.toList());
+        done = true;
+        text = (added == 0
+                ? tr('Já está em «{n}»')
+                : added == 1
+                    ? tr('Adicionado a «{n}»')
+                    : tr('{k} → «{n}»').replaceAll('{k}', tracksWord(added)))
+            .replaceAll('{n}', p.name);
+      }
+    } catch (e) {
+      debugPrint('spotify playlist: $e');
+      text = tr('Não deu certo');
+    }
+    if (!mounted) return;
+    if (done) {
+      nav.pop(true);
+    } else {
+      setState(() => _busy = false);
+    }
+    messenger?.showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _createAndAdd() async {
@@ -2619,8 +2666,17 @@ class _DesktopAddToPlaylistDialogState
       );
     }
 
-    final showSearch = _playlists.length >= 5;
     final qLower = _query.trim().toLowerCase();
+    final spotify = [
+      if (spotifyActive.value)
+        for (final p in spotifyLibrary.value ?? const <SpotifyItem>[])
+          if (p.canEdit) p,
+    ];
+    final showSearch = _playlists.length + spotify.length >= 5;
+    final shownSpotify = [
+      for (final p in spotify)
+        if (p.name.toLowerCase().contains(qLower)) p,
+    ];
     final shown = qLower.isEmpty
         ? _playlists
         : [
@@ -2740,7 +2796,7 @@ class _DesktopAddToPlaylistDialogState
                             setState(() => _creatingNew = true);
                           },
                   ),
-                  if (shown.isEmpty && qLower.isNotEmpty)
+                  if (shown.isEmpty && shownSpotify.isEmpty && qLower.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -2753,7 +2809,7 @@ class _DesktopAddToPlaylistDialogState
                         style: TextStyle(color: cs.onSurfaceVariant),
                       ),
                     )
-                  else
+                  else ...[
                     for (final p in shown)
                       ListTile(
                         shape: RoundedRectangleBorder(
@@ -2778,6 +2834,34 @@ class _DesktopAddToPlaylistDialogState
                         ),
                         onTap: _busy ? null : () => _addTo(p),
                       ),
+                    if (shownSpotify.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                        child: Text(
+                          tr('Playlists do Spotify'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    for (final p in shownSpotify)
+                      ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        tileColor: Colors.transparent,
+                        leading: _thumb(cs, p.artwork),
+                        title: Text(
+                          p.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        onTap: _busy ? null : () => _addToSpotify(p),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -2787,9 +2871,13 @@ class _DesktopAddToPlaylistDialogState
     );
   }
 
-  Widget _playlistThumb(ColorScheme cs, PlaylistInfo p) {
-    final art = TileOrder.instance.playlistCover(p.id) ??
-        (p.tracks.isNotEmpty ? p.tracks.first.artwork : null);
+  Widget _playlistThumb(ColorScheme cs, PlaylistInfo p) => _thumb(
+        cs,
+        TileOrder.instance.playlistCover(p.id) ??
+            (p.tracks.isNotEmpty ? p.tracks.first.artwork : null),
+      );
+
+  Widget _thumb(ColorScheme cs, String? art) {
     if (art != null && art.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(10),

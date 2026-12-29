@@ -1637,6 +1637,8 @@ pub struct CatalogItem {
     pub by: String,
     pub artwork: Option<String>,
     pub year: Option<i32>,
+    /// The user may add songs to this playlist (only known in their library).
+    pub can_edit: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1870,6 +1872,7 @@ fn parse_catalog_item(d: &Value) -> Option<CatalogItem> {
         by,
         artwork,
         year: d.pointer("/date/year").and_then(Value::as_i64).map(|y| y as i32),
+        can_edit: false,
     })
 }
 

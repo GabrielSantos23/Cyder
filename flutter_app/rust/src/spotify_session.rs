@@ -19,7 +19,7 @@ use proto::connect::{
 use proto::devices::DeviceType;
 use proto::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
 use proto::extension_kind::ExtensionKind;
-use proto::playlist4_external::SelectedListContent;
+use proto::playlist4_external::{op, Add, Delta, Item, ListChanges, Op, SelectedListContent};
 use protobuf::Message;
 
 use crate::api::core::{make_spotify_track, Track};
@@ -421,6 +421,7 @@ fn album_item(id: String, a: &proto::metadata::Album) -> CatalogItem {
         by: names(&a.artist),
         artwork: cover(&a.cover_group.image),
         year: a.date.as_ref().map(|d| d.year()),
+        can_edit: false,
     }
 }
 
@@ -472,6 +473,7 @@ fn playlist_item(id: &str, a: &proto::playlist4_external::ListAttributes, owner:
         by: owner.into(),
         artwork,
         year: None,
+        can_edit: false,
     }
 }
 
@@ -509,6 +511,7 @@ fn liked_item() -> CatalogItem {
         by: String::new(),
         artwork: None,
         year: None,
+        can_edit: false,
     }
 }
 
@@ -524,7 +527,10 @@ pub(crate) async fn playlists() -> anyhow::Result<Vec<CatalogItem>> {
             // Folders come as start-group/end-group markers.
             let Some(id) = item.uri().strip_prefix("spotify:playlist:") else { continue };
             if !meta.attributes.name().is_empty() {
-                out.push(playlist_item(id, &meta.attributes, meta.owner_username()));
+                out.push(CatalogItem {
+                    can_edit: meta.capabilities.can_edit_items(),
+                    ..playlist_item(id, &meta.attributes, meta.owner_username())
+                });
             }
         }
         from += count;
@@ -594,6 +600,44 @@ pub(crate) async fn set_liked(ids: &[String], liked: bool) -> anyhow::Result<()>
     }
     *lock(&LIKES) = None;
     Ok(())
+}
+
+/// Puts songs at the end of a playlist, except those already in it; returns how many went in.
+pub(crate) async fn add_to_playlist(id: &str, tracks: &[String]) -> anyhow::Result<usize> {
+    anyhow::ensure!(tracks.iter().all(|id| SpotifyId::from_base62(id).is_ok()), "Spotify: faixa inválida");
+    let s = session().await?;
+    let bytes = s.spclient().get_playlist(&SpotifyId::from_base62(id)?).await?;
+    let list = SelectedListContent::parse_from_bytes(&bytes)?;
+    let uris = missing_uris(&list, tracks);
+    if !uris.is_empty() {
+        change_playlist(&s, id, &add_request(&list, &uris)).await?;
+    }
+    Ok(uris.len())
+}
+
+async fn change_playlist(s: &Session, id: &str, changes: &ListChanges) -> anyhow::Result<()> {
+    let path = format!("/playlist/v2/playlist/{id}/changes");
+    s.spclient().request_with_protobuf(&reqwest::Method::POST, &path, None, changes).await?;
+    Ok(())
+}
+
+fn missing_uris(list: &SelectedListContent, tracks: &[String]) -> Vec<String> {
+    let mut seen: HashSet<String> = list.contents.items.iter().map(|i| i.uri().to_string()).collect();
+    tracks.iter().map(|id| format!("spotify:track:{id}")).filter(|u| seen.insert(u.clone())).collect()
+}
+
+fn add_request(list: &SelectedListContent, uris: &[String]) -> ListChanges {
+    let items = uris.iter().map(|u| Item { uri: Some(u.clone()), ..Default::default() }).collect();
+    let add = Op {
+        kind: Some(op::Kind::ADD.into()),
+        add: Some(Add { items, add_last: Some(true), ..Default::default() }).into(),
+        ..Default::default()
+    };
+    ListChanges {
+        base_revision: list.revision.clone(),
+        deltas: vec![Delta { base_version: list.revision.clone(), ops: vec![add], ..Default::default() }],
+        ..Default::default()
+    }
 }
 
 /// `collection2v2.proto`'s WriteRequest, which librespot does not compile.
@@ -777,6 +821,51 @@ mod tests {
         assert_eq!(like_request("u", &id, true, 300).unwrap(), like);
         let unlike = [&head[..], &[uri.len() as u8 + 2], uri, b"\x18\x01"].concat();
         assert_eq!(like_request("u", &id, false, 300).unwrap(), unlike);
+    }
+
+    #[test]
+    fn adds_only_the_songs_a_playlist_lacks() {
+        let mut list = SelectedListContent { revision: Some(vec![7]), ..Default::default() };
+        list.contents.mut_or_insert_default().items =
+            vec![Item { uri: Some("spotify:track:a".into()), ..Default::default() }];
+        let uris = missing_uris(&list, &["a", "b", "b"].map(String::from));
+        assert_eq!(uris, ["spotify:track:b"]);
+        let sent = ListChanges::parse_from_bytes(&add_request(&list, &uris).write_to_bytes().unwrap()).unwrap();
+        assert_eq!(sent.base_revision(), [7]);
+        let op = &sent.deltas[0].ops[0];
+        assert_eq!((op.kind(), op.add.add_last(), op.add.items[0].uri()), (op::Kind::ADD, true, "spotify:track:b"));
+    }
+
+    /// Asks Spotify to change a playlist of the account by nothing, and one of
+    /// Spotify's own, which it must refuse. No song is added.
+    #[test]
+    #[ignore = "network and login"]
+    fn live_playlist_change_is_accepted() {
+        crate::api::core::RT.block_on(async {
+            init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+            let all = playlists().await.unwrap();
+            let mine: Vec<_> = all.iter().filter(|p| p.can_edit).collect();
+            println!("editable {} of {}", mine.len(), all.len());
+            let s = session().await.unwrap();
+            let read = |id: String| {
+                let s = s.clone();
+                async move {
+                    let bytes = s.spclient().get_playlist(&SpotifyId::from_base62(&id).unwrap()).await.unwrap();
+                    SelectedListContent::parse_from_bytes(&bytes).unwrap()
+                }
+            };
+            let id = &mine[0].id;
+            let before = read(id.clone()).await;
+            let mut nothing = add_request(&before, &[]);
+            nothing.deltas[0].ops.clear();
+            println!("own, no change: {:?}", change_playlist(&s, id, &nothing).await);
+            let after = read(id.clone()).await;
+            assert_eq!(before.length(), after.length());
+            let top = read(TOP_50.into()).await;
+            let mut nothing = add_request(&top, &[]);
+            nothing.deltas[0].ops.clear();
+            println!("Spotify's: {:?}", change_playlist(&s, TOP_50, &nothing).await);
+        });
     }
 
     #[test]
