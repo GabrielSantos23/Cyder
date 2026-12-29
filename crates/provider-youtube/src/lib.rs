@@ -1,11 +1,10 @@
 //! Built-in `Provider` for YouTube.
 //!
-//! Three paths to the same data, tried in the order that fits the platform:
-//! * `innertube` — YouTube's own keyless API, straight from the device. The only path
-//!   that exists on Android, where there is no yt-dlp and no local service.
-//! * yt-music-api — the local Python service; on the desktop it is the fast path and
-//!   handles age-gated/awkward videos through yt-dlp's full extractor.
-//! * yt-dlp/ffmpeg CLI — desktop last resort.
+//! Three paths to the same data, tried in this order:
+//! * yt-music-api — the optional local Python service; handles age-gated/awkward
+//!   videos through yt-dlp's full extractor.
+//! * `innertube` — YouTube's own keyless API, straight from the device.
+//! * yt-dlp/ffmpeg CLI — last resort.
 //!
 //! Implemented against the exact same `Provider` trait a third-party plugin source will use.
 
@@ -126,17 +125,6 @@ impl YoutubeProvider {
             .unwrap_or_else(|_| format!("{}/api/v1", polyhrome_shared::api_base()))
     }
 
-    /// Does the device-native InnerTube path go first?
-    ///
-    /// On Android it is the *only* path — there is no yt-dlp binary and no local
-    /// service, and the whole point is that the phone works on its own. On the desktop
-    /// the service (backed by yt-dlp's full extractor, cookies and all) stays in front,
-    /// because it copes with age-gated and region-locked videos that plain InnerTube
-    /// refuses; native then serves as the fallback when the service is not running.
-    const fn native_first() -> bool {
-        cfg!(target_os = "android")
-    }
-
     /// InnerTube's answer, shaped like the service's `/stream` response so every
     /// existing download path can consume it unchanged.
     async fn native_stream(&self, external_id: &str) -> Result<ApiStreamResponse, ProviderError> {
@@ -233,63 +221,51 @@ impl YoutubeProvider {
 
     /// Auto-starts yt-music-api only when explicitly opted-in via `POLYHROME_AUTO_SPAWN_YT_API=1`.
     pub fn try_spawn_api_daemon(&self) {
-        #[cfg(not(target_os = "android"))]
+        let opt_in = std::env::var("POLYHROME_AUTO_SPAWN_YT_API")
+            .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+            .unwrap_or(false);
+        if !opt_in {
+            return;
+        }
+        let base = self.api_base_url();
+        let is_loopback = base.contains("127.0.0.1") || base.contains("localhost");
+        if !is_loopback {
+            return;
+        }
+
+        if std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], 8000)),
+            std::time::Duration::from_millis(150),
+        )
+        .is_ok()
         {
-            let opt_in = std::env::var("POLYHROME_AUTO_SPAWN_YT_API")
-                .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
-                .unwrap_or(false);
-            if !opt_in {
-                return;
-            }
-            let base = self.api_base_url();
-            let is_loopback = base.contains("127.0.0.1") || base.contains("localhost");
-            if !is_loopback {
-                return;
-            }
+            return;
+        }
 
-            if std::net::TcpStream::connect_timeout(
-                &std::net::SocketAddr::from(([127, 0, 0, 1], 8000)),
-                std::time::Duration::from_millis(150),
-            )
-            .is_ok()
+        let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
+        let api_dir = PathBuf::from(&user_profile)
+            .join("projects")
+            .join("yt-music-api");
+        let python_exe = api_dir.join("venv").join("Scripts").join("python.exe");
+        let run_script = api_dir.join("run.py");
+
+        if python_exe.is_file() && run_script.is_file() {
+            let mut cmd = std::process::Command::new(&python_exe);
+            cmd.args(["run.py", "--port", "8000"])
+                .current_dir(&api_dir);
+            #[cfg(windows)]
             {
-                return;
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(polyhrome_tools::CREATE_NO_WINDOW);
             }
-
-            let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
-            let api_dir = PathBuf::from(&user_profile)
-                .join("projects")
-                .join("yt-music-api");
-            let python_exe = api_dir.join("venv").join("Scripts").join("python.exe");
-            let run_script = api_dir.join("run.py");
-
-            if python_exe.is_file() && run_script.is_file() {
-                let mut cmd = std::process::Command::new(&python_exe);
-                cmd.args(["run.py", "--port", "8000"])
-                    .current_dir(&api_dir);
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(polyhrome_tools::CREATE_NO_WINDOW);
-                }
-                let _ = cmd.spawn();
-            }
+            let _ = cmd.spawn();
         }
     }
 
     /// yt-dlp is a Python program; on Windows its stdout defaults to legacy codepage.
     /// We also pass mobile client extractor arguments to bypass YouTube bot detection.
     fn command(&self) -> Result<Command, ProviderError> {
-        let yt_dlp = self.yt_dlp.as_ref().ok_or_else(|| {
-            // There is no yt-dlp on Android, so every request has to go through
-            // yt-music-api. Saying "yt-dlp indisponível" there hides the only thing the
-            // user can act on: the service address.
-            ProviderError::Network(format!(
-                "o serviço yt-music-api está indisponível ({}); inicie-o em um PC na mesma rede \
-                 ou informe o endereço nas configurações",
-                self.api_base_url().trim_end_matches("/api/v1")
-            ))
-        })?;
+        let yt_dlp = self.yt_dlp.as_ref().ok_or_else(|| ProviderError::ExternalTool("o yt-dlp não está disponível".into()))?;
         let mut cmd = Command::new(&yt_dlp.path);
         cmd.kill_on_drop(true);
         cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
@@ -507,7 +483,7 @@ impl YoutubeProvider {
         finalize_download(&temp_dir, &temp_file, &options.output_dir, audio_format).await
     }
 
-    /// Direct HTTP download path for platforms without ffmpeg/yt-dlp (e.g. Android).
+    /// Direct HTTP download path for when ffmpeg and yt-dlp are missing.
     /// Fetches a directly-decodable stream (m4a or mp3) via reqwest and writes it to disk.
     async fn download_via_http(
         &self,
@@ -544,13 +520,6 @@ impl YoutubeProvider {
     pub async fn get_radio(&self, video_id: &str) -> Result<Vec<SearchCandidate>, ProviderError> {
         if !valid_video_id(video_id) {
             return Ok(Vec::new());
-        }
-        if Self::native_first() {
-            if let Ok(candidates) = innertube::radio(&HTTP_CLIENT, video_id, 25).await {
-                if !candidates.is_empty() {
-                    return Ok(candidates);
-                }
-            }
         }
         let mut urls = vec![format!("{}/tracks/{video_id}/radio", self.api_base_url())];
         if self.api_base_url().contains(":8000") {
@@ -604,11 +573,9 @@ impl YoutubeProvider {
                 }
             }
         }
-        if !Self::native_first() {
-            if let Ok(candidates) = innertube::radio(&HTTP_CLIENT, video_id, 25).await {
-                if !candidates.is_empty() {
-                    return Ok(candidates);
-                }
+        if let Ok(candidates) = innertube::radio(&HTTP_CLIENT, video_id, 25).await {
+            if !candidates.is_empty() {
+                return Ok(candidates);
             }
         }
         Ok(Vec::new())
@@ -902,7 +869,7 @@ fn select_http_stream_format<'a>(
 }
 
 /// Creates a scratch download directory, falling back to `<output_dir>/.polyhrome-tmp/<uuid>`
-/// when `std::env::temp_dir()` is not writable (e.g. `/data/local/tmp` inside Android sandbox).
+/// when `std::env::temp_dir()` is not writable.
 async fn create_temp_download_dir(output_dir: &str) -> Result<std::path::PathBuf, ProviderError> {
     let id = uuid::Uuid::new_v4().to_string();
     let sys_temp = std::env::temp_dir().join("polyhrome-downloads").join(&id);
@@ -1155,29 +1122,20 @@ impl Provider for YoutubeProvider {
         query: &str,
         on_batch: &mut dyn FnMut(Vec<SearchCandidate>),
     ) -> Result<(), ProviderError> {
-        // Order depends on the platform — see `native_first`.
         let mut native_err: Option<ProviderError> = None;
 
-        if Self::native_first() {
-            if let Some(candidates) = native_search(query, &mut native_err).await {
-                on_batch(candidates);
-                return Ok(());
-            }
-        }
 
         if let Some(candidates) = self.service_search(query).await {
             on_batch(candidates);
             return Ok(());
         }
 
-        if !Self::native_first() {
-            if let Some(candidates) = native_search(query, &mut native_err).await {
-                on_batch(candidates);
-                return Ok(());
-            }
+        if let Some(candidates) = native_search(query, &mut native_err).await {
+            on_batch(candidates);
+            return Ok(());
         }
 
-        // Nothing left to try where there is no yt-dlp (Android): report why the
+        // Nothing left to try without yt-dlp: report why the
         // device-native attempt failed rather than the absent binary.
         if self.yt_dlp.is_none() {
             return Err(native_err.unwrap_or_else(|| {
@@ -1236,25 +1194,6 @@ impl Provider for YoutubeProvider {
         }
         // Device-native metadata first on the phone: pasting a link has to work with no
         // service and no yt-dlp around.
-        if Self::native_first() {
-            if let Ok(stream) = innertube::audio_stream(&HTTP_CLIENT, external_id).await {
-                if let Some(title) = stream.title.clone() {
-                    return Ok(SearchCandidate {
-                        external_id: external_id.to_string(),
-                        provider_id: "youtube".to_string(),
-                        title,
-                        artist: stream.artist.clone(),
-                        duration_sec: stream.duration_sec,
-                        channel_or_uploader: stream.artist,
-                        is_live: false,
-                        thumbnail_url: stream.thumbnail_url,
-                        bitrate_kbps: stream.bitrate_kbps.map(|b| b.round() as i32),
-                        codec: Some(stream.codec),
-                        description: None,
-                    });
-                }
-            }
-        }
 
         let api_url = format!("{}/tracks/{external_id}", self.api_base_url());
         if valid_video_id(external_id) {
@@ -1327,28 +1266,14 @@ impl Provider for YoutubeProvider {
             expires_at: None,
         };
 
-        let mut native_err: Option<ProviderError> = None;
-        if Self::native_first() {
-            match self.native_stream(external_id).await {
-                Ok(stream) => return Ok(as_info(stream)),
-                Err(e) => native_err = Some(e),
-            }
-        }
-
         if let Some(stream) = self.service_stream(external_id).await {
             return Ok(as_info(stream));
         }
 
-        if !Self::native_first() {
-            match self.native_stream(external_id).await {
-                Ok(stream) => return Ok(as_info(stream)),
-                Err(e) => native_err = Some(e),
-            }
-        }
-
-        if self.yt_dlp.is_none() {
-            return Err(native_err
-                .unwrap_or_else(|| ProviderError::NotFound(external_id.to_string())));
+        match self.native_stream(external_id).await {
+            Ok(stream) => return Ok(as_info(stream)),
+            Err(e) if self.yt_dlp.is_none() => return Err(e),
+            Err(_) => {}
         }
 
         // 2. Fallback to yt-dlp
@@ -1384,27 +1309,16 @@ impl Provider for YoutubeProvider {
         if !valid_video_id(external_id) {
             return Err(ProviderError::NotFound(external_id.to_string()));
         }
-        // Stream metadata: device-native InnerTube and the local service, in whichever
-        // order this platform prefers.
+        // Stream metadata: the local service, then InnerTube.
         // Why each strategy failed — reported instead of a generic "nothing worked",
-        // which on the phone hid every real cause (blocked network, unavailable video…).
+        // which hid every real cause (blocked network, unavailable video…).
         let mut stream_err: Option<ProviderError> = None;
-        let mut stream_res = if Self::native_first() {
-            match self.native_stream(external_id).await {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    stream_err = Some(e);
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let mut stream_res = self.service_stream(external_id).await;
         if stream_res.is_none() {
-            stream_res = self.service_stream(external_id).await;
-        }
-        if stream_res.is_none() && !Self::native_first() {
-            stream_res = self.native_stream(external_id).await.ok();
+            match self.native_stream(external_id).await {
+                Ok(s) => stream_res = Some(s),
+                Err(e) => stream_err = Some(e),
+            }
         }
 
         // 1. ffmpeg fast path if self.ffmpeg.is_some()

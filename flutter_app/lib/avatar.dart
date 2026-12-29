@@ -11,7 +11,7 @@ import 'spotify_mode.dart' show spotifyUser;
 /// Shared crisp Waveform starburst + almond eye mark backed by a per-size
 /// `2×` physical supersampled alpha mask in live runtime (exact 2×2 box filter
 /// 4× SSAA with zero Skia mipmap blur, `Path.combine` seams, or 0x-MSAA
-/// aliasing on Linux/Windows) and lossless vector fallback on frame 0 / tests.
+/// aliasing) and lossless vector fallback on frame 0 / tests.
 class PolyStarburstMark extends StatefulWidget {
   const PolyStarburstMark({
     super.key,

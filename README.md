@@ -2,7 +2,7 @@
 
 A modern music player for **Windows**, built with **Flutter + Rust**.
 
-Ad-free music listening with offline caching, synchronized lyrics, personalized discovery, and playlist transfers.
+Music listening with offline caching, synchronized lyrics, and playlist transfers.
 
 ![Waveform](docs/screenshots/desktop.jpg)
 

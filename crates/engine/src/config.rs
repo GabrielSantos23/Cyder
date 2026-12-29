@@ -35,56 +35,19 @@ impl Config {
 }
 
 fn default_data_dir(repo_root: &std::path::Path) -> PathBuf {
-    #[cfg(target_os = "android")]
-    {
-        let candidates = [
-            "/data/user/0/com.polyhrom.polyhrome/files",
-            "/data/data/com.polyhrom.polyhrome/files",
-        ];
-        for c in candidates {
-            let p = PathBuf::from(c);
-            if std::fs::create_dir_all(&p).is_ok() {
-                return p;
-            }
-        }
-        return PathBuf::from("/data/data/com.polyhrom.polyhrome/files");
+    if cfg!(debug_assertions) {
+        return repo_root.join("data");
     }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        if cfg!(debug_assertions) {
-            return repo_root.join("data");
-        }
-        env::var("APPDATA")
-            .map(|p| PathBuf::from(p).join("Polyhrome"))
-            .unwrap_or_else(|_| repo_root.join("data"))
-    }
+    env::var("APPDATA")
+        .map(|p| PathBuf::from(p).join("Polyhrome"))
+        .unwrap_or_else(|_| repo_root.join("data"))
 }
 
 fn default_library_dir(repo_root: &std::path::Path) -> PathBuf {
-    #[cfg(target_os = "android")]
-    {
-        let candidates = [
-            "/data/user/0/com.polyhrom.polyhrome/files/library",
-            "/data/data/com.polyhrom.polyhrome/files/library",
-            "/sdcard/Music/Polyhrome",
-        ];
-        for c in candidates {
-            let p = PathBuf::from(c);
-            if std::fs::create_dir_all(&p).is_ok() {
-                return p;
-            }
-        }
-        return PathBuf::from("/data/data/com.polyhrom.polyhrome/files/library");
+    if cfg!(debug_assertions) {
+        return repo_root.join("library");
     }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        if cfg!(debug_assertions) {
-            return repo_root.join("library");
-        }
-        env::var("USERPROFILE")
-            .map(|p| PathBuf::from(p).join("Music").join("Polyhrome"))
-            .unwrap_or_else(|_| repo_root.join("library"))
-    }
+    env::var("USERPROFILE")
+        .map(|p| PathBuf::from(p).join("Music").join("Polyhrome"))
+        .unwrap_or_else(|_| repo_root.join("library"))
 }

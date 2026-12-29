@@ -1,6 +1,6 @@
 // Client-First multi-provider lyrics engine (Variant A autonomy).
 //
-// Runs directly on native devices (Android, Windows, Linux, macOS) with zero
+// Runs directly on the user's device with zero
 // dependency on the Waveform server:
 //   - Stage 1 (parallel, until no source still running could win): Better Lyrics
 //     (with QQ Music and KuGou), Unison, BiniLyrics, Spotify (in Spotify mode),

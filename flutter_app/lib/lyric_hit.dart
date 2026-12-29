@@ -3,8 +3,7 @@
 //   `[offset:+/-ms]`, `<mm:ss.xx>` karaoke tag stripping, untimed interlude interpolation,
 //   and `<= 40ms` `\n` dual-line merging)
 // - Variant A Client-First multi-provider waterfall on native devices (`client_lyrics_resolver.dart`:
-//   the sources of `lyric_sources.dart` + local Rust FFI) with
-//   automatic fallback to `/api/music/lyrics` only when local misses or on Web (`kIsWeb`)
+//   the sources of `lyric_sources.dart` + local Rust FFI)
 // - Shared LRU cache + in-flight deduplication + `lyricsRevision` + per-track sync offsets
 // - Smart `alignLyrics` duration/speed-variant alignment without wiping MV outros
 import 'dart:async';

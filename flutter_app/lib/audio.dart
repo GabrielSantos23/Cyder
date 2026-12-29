@@ -1,7 +1,6 @@
 // Playback lives here, in the audio_service handler: it owns the queue (one source of
 // truth, survives the UI being killed), supports dual-deck equal-power crossfade,
-// loudness normalization, next-track audio prewarming, endless My Wave refill,
-// and Android Auto MediaBrowser navigation.
+// loudness normalization, next-track audio prewarming and endless My Wave refill.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -14,7 +13,7 @@ import 'package:just_audio/just_audio.dart';
 import 'album_page.dart' show prefetchTrackAlbum;
 import 'art.dart' show prefetchArt, sanitizeRemoteArtUrl;
 import 'desktop/soloist.dart';
-import 'history.dart' show listenHistory, recordHistory;
+import 'history.dart' show recordHistory;
 import 'i18n.dart' show tr;
 import 'listen_buckets.dart';
 import 'local_http.dart' show createLocalDirectHttpClient;
@@ -23,8 +22,7 @@ import 'settings_page.dart' show incognitoOn;
 import 'smart_wave.dart' show recordWaveOutcome, smartWave;
 import 'spotify_mode.dart' show spotifyActive;
 import 'src/rust/api/core.dart';
-import 'src/rust/api/core.dart' as core_api show search;
-import 'src/rust/api/library.dart' show PlaylistInfo, favorites, getSetting, importedTracks, playlists, recordListen, setSetting;
+import 'src/rust/api/library.dart' show getSetting, importedTracks, recordListen, setSetting;
 
 const String lastPlaybackSettingKey = 'last_playback_v1';
 const String universalEqSettingKey = 'eq_gains_v1';
@@ -537,7 +535,7 @@ MediaItem toItem(Track t) => MediaItem(
       extras: {'source': t.source, 'id': t.id},
     );
 
-/// Classified root cause of a playback failure across Windows, Android, Linux, and Web.
+/// Classified root cause of a playback failure.
 enum PlaybackFailureCode {
   noInternet,
   vpnBlocked,
@@ -3670,8 +3668,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   /// Trims already-played prefix entries when the active queue grows past 80 tracks
-  /// (e.g. long `fadeSec == 0` wave/radio sessions) to bound RAM and Android
-  /// MediaSession Binder IPC payloads while preserving 10 tracks of back-history.
+  /// (e.g. long `fadeSec == 0` wave/radio sessions) to bound RAM
+  /// while preserving 10 tracks of back-history.
   Future<void> _trimPlayedPrefix(int expectedGen) async {
     if (expectedGen != _gen ||
         _trimmingPrefix ||
@@ -4049,212 +4047,6 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _scheduleSavePlayback();
   }
 
-  // ───────────────────────── Android Auto (MediaBrowserService)
-
-  static const _rootId = AudioService.browsableRootId;
-  static const _waveId = 'poly:wave';
-  static const _favId = 'poly:fav';
-  static const _playFavId = 'poly:play_fav';
-  static const _playlistsId = 'poly:playlists';
-  static const _recentId = 'poly:recent';
-
-  final Map<String, (List<Track> list, int idx, bool shuffle)> _autoPlayMap = {};
-
-  MediaItem _autoTrackItem(String mediaId, Track t, List<Track> list, int idx) {
-    _autoPlayMap[mediaId] = (list, idx, false);
-    return MediaItem(
-      id: mediaId,
-      title: t.title,
-      artist: t.artist,
-      artUri: _safeMediaArtUri(t.artwork),
-      duration: t.durationSec > 0 ? Duration(milliseconds: (t.durationSec * 1000).round()) : null,
-      playable: true,
-      extras: {'source': t.source, 'id': t.id},
-    );
-  }
-
-  @override
-  Future<List<MediaItem>> getChildren(String parentMediaId, [Map<String, dynamic>? options]) async {
-    try {
-      if (parentMediaId == _rootId || parentMediaId == 'root') {
-        return [
-          MediaItem(
-            id: _waveId,
-            title: tr('Minha Onda'),
-            displaySubtitle: tr('Fluxo infinito para o seu gosto'),
-            playable: true,
-          ),
-          MediaItem(
-            id: _favId,
-            title: tr('Curtidas'),
-            playable: false,
-          ),
-          MediaItem(
-            id: _playlistsId,
-            title: tr('Playlists'),
-            playable: false,
-          ),
-          MediaItem(
-            id: _recentId,
-            title: tr('Recentes'),
-            playable: false,
-          ),
-        ];
-      }
-      if (parentMediaId == _favId) {
-        _autoPlayMap.removeWhere((k, _) => k.startsWith('poly:track:fav:'));
-        final favs = await favorites().catchError((_) => <Track>[]);
-        if (favs.isEmpty) return const [];
-        return [
-          MediaItem(
-            id: _playFavId,
-            title: tr('Embaralhar curtidas'),
-            displaySubtitle: '${favs.length}',
-            playable: true,
-          ),
-          for (var i = 0; i < favs.length; i++)
-            _autoTrackItem('poly:track:fav:$i', favs[i], favs, i),
-        ];
-      }
-      if (parentMediaId == _playlistsId) {
-        final pls = await playlists().catchError((_) => <PlaylistInfo>[]);
-        return [
-          for (final p in pls)
-            MediaItem(
-              id: 'poly:pl:${p.id}',
-              title: p.name,
-              displaySubtitle: '${p.tracks.length}',
-              artUri: p.tracks.isNotEmpty && p.tracks.first.artwork != null ? Uri.tryParse(p.tracks.first.artwork!) : null,
-              playable: false,
-            ),
-        ];
-      }
-      if (parentMediaId.startsWith('poly:pl:')) {
-        final plId = parentMediaId.substring('poly:pl:'.length);
-        _autoPlayMap.removeWhere((k, _) => k.startsWith('poly:track:pl:'));
-        final pls = await playlists().catchError((_) => <PlaylistInfo>[]);
-        final p = pls.where((x) => x.id == plId).firstOrNull;
-        if (p == null || p.tracks.isEmpty) return const [];
-        return [
-          MediaItem(
-            id: 'poly:play_pl:${p.id}',
-            title: tr('Ouvir'),
-            displaySubtitle: p.name,
-            playable: true,
-          ),
-          for (var i = 0; i < p.tracks.length; i++)
-            _autoTrackItem('poly:track:pl:${p.id}:$i', p.tracks[i], p.tracks, i),
-        ];
-      }
-      if (parentMediaId == _recentId) {
-        _autoPlayMap.removeWhere((k, _) => k.startsWith('poly:track:recent:'));
-        final hist = await listenHistory().catchError((_) => <(Track, DateTime)>[]);
-        final tracksList = [for (final e in hist.take(50)) e.$1];
-        return [
-          for (var i = 0; i < tracksList.length; i++)
-            _autoTrackItem('poly:track:recent:$i', tracksList[i], tracksList, i),
-        ];
-      }
-    } catch (_) {}
-    return const [];
-  }
-
-  @override
-  Future<MediaItem?> getMediaItem(String mediaId) async {
-    final hit = _autoPlayMap[mediaId];
-    if (hit != null && hit.$2 < hit.$1.length) {
-      return _autoTrackItem(mediaId, hit.$1[hit.$2], hit.$1, hit.$2);
-    }
-    return null;
-  }
-
-  @override
-  Future<void> playFromMediaId(String mediaId, [Map<String, dynamic>? extras]) async {
-    if (mediaId == _waveId) {
-      final list = await smartWave().catchError((_) => <Track>[]);
-      if (list.isNotEmpty) {
-        await playList(list, 0, more: smartWave, wave: true);
-      }
-      return;
-    }
-    if (mediaId == _playFavId) {
-      final favs = await favorites().catchError((_) => <Track>[]);
-      if (favs.isNotEmpty) {
-        await playList(favs, 0, shuffle: true);
-      }
-      return;
-    }
-    if (mediaId.startsWith('poly:play_pl:')) {
-      final plId = mediaId.substring('poly:play_pl:'.length);
-      final pls = await playlists().catchError((_) => <PlaylistInfo>[]);
-      final p = pls.where((x) => x.id == plId).firstOrNull;
-      if (p != null && p.tracks.isNotEmpty) {
-        await playList(p.tracks, 0, shuffle: false);
-      }
-      return;
-    }
-    final mapped = _autoPlayMap[mediaId];
-    if (mapped != null && mapped.$1.isNotEmpty) {
-      await playList(mapped.$1, mapped.$2, shuffle: mapped.$3);
-      return;
-    }
-    if (mediaId.startsWith('poly:track:fav:')) {
-      final idx = int.tryParse(mediaId.split(':').last) ?? 0;
-      final favs = await favorites().catchError((_) => <Track>[]);
-      if (favs.isNotEmpty) await playList(favs, idx.clamp(0, favs.length - 1));
-    } else if (mediaId.startsWith('poly:track:pl:')) {
-      final rest = mediaId.substring('poly:track:pl:'.length);
-      final sep = rest.lastIndexOf(':');
-      if (sep > 0) {
-        final plId = rest.substring(0, sep);
-        final idx = int.tryParse(rest.substring(sep + 1)) ?? 0;
-        final pls = await playlists().catchError((_) => <PlaylistInfo>[]);
-        final p = pls.where((x) => x.id == plId).firstOrNull;
-        if (p != null && p.tracks.isNotEmpty) {
-          await playList(p.tracks, idx.clamp(0, p.tracks.length - 1));
-        }
-      }
-    } else if (mediaId.startsWith('poly:track:recent:')) {
-      final idx = int.tryParse(mediaId.split(':').last) ?? 0;
-      final hist = await listenHistory().catchError((_) => <(Track, DateTime)>[]);
-      final list = [for (final e in hist) e.$1];
-      if (list.isNotEmpty) await playList(list, idx.clamp(0, list.length - 1));
-    }
-  }
-
-  @override
-  Future<List<MediaItem>> search(String query, [Map<String, dynamic>? extras]) async {
-    final q = query.trim();
-    if (q.isEmpty) return getChildren(_waveId);
-    try {
-      _autoPlayMap.removeWhere((k, _) => k.startsWith('poly:search:'));
-      final list = await coreSearch(q);
-      return [
-        for (var i = 0; i < list.length && i < 20; i++)
-          _autoTrackItem('poly:search:$i', list[i], list, i),
-      ];
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  static Future<List<Track>> coreSearch(String q) => core_api.search(query: q);
-
-  @override
-  Future<void> playFromSearch(String query, [Map<String, dynamic>? extras]) async {
-    final q = query.trim();
-    if (q.isEmpty) {
-      await playFromMediaId(_waveId);
-      return;
-    }
-    try {
-      final list = await coreSearch(q);
-      if (list.isNotEmpty) {
-        await playList(list, 0);
-      }
-    } catch (_) {}
-  }
-
   /// «Ouvir em loop»: the track to repeat after it finishes (null = off).
   String? loopKey;
   bool _loopAll = false;
@@ -4325,7 +4117,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (!_restoredUnloaded && idx != null) _schedulePrewarm(idx);
   }
 
-  Future<void> addToQueue(List<Track> add, {bool afterNextInRoom = false}) async {
+  Future<void> addToQueue(List<Track> add) async {
     if (add.isEmpty) return;
     final resolvedAdd = await resolveTracksWithSourceOverrides(add);
     _resetPreparedCrossfade();

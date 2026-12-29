@@ -137,14 +137,7 @@ impl SoundcloudProvider {
     }
 
     fn command(&self) -> Result<Command, ProviderError> {
-        let yt_dlp = self.yt_dlp.as_ref().ok_or_else(|| {
-            // Android has no yt-dlp: the service address is the actionable part.
-            ProviderError::Network(format!(
-                "o serviço yt-music-api está indisponível ({}); inicie-o em um PC na mesma rede \
-                 ou informe o endereço nas configurações",
-                polyhrome_shared::api_base()
-            ))
-        })?;
+        let yt_dlp = self.yt_dlp.as_ref().ok_or_else(|| ProviderError::ExternalTool("o yt-dlp não está disponível".into()))?;
         let mut cmd = Command::new(&yt_dlp.path);
         cmd.kill_on_drop(true);
         cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
@@ -152,12 +145,6 @@ impl SoundcloudProvider {
         #[cfg(windows)]
         cmd.creation_flags(polyhrome_tools::CREATE_NO_WINDOW);
         Ok(cmd)
-    }
-
-    /// On the phone there is no service or yt-dlp, so SoundCloud's own API goes
-    /// first; on the desktop the service stays in front and native is the fallback.
-    const fn native_first() -> bool {
-        cfg!(target_os = "android")
     }
 
     /// Native api-v2 download into the output dir (ADTS `.aac` for HLS AAC, `.mp3` for MPEG).
@@ -334,7 +321,7 @@ impl SoundcloudProvider {
         finalize_download(&temp_dir, &temp_file, &options.output_dir, audio_format).await
     }
 
-    /// Direct HTTP download path for platforms without ffmpeg/yt-dlp (e.g. Android).
+    /// Direct HTTP download path for when ffmpeg and yt-dlp are missing.
     /// Fetches a directly-decodable stream (m4a or mp3) via reqwest and writes it to disk.
     async fn download_via_http(
         &self,
@@ -551,7 +538,7 @@ fn select_http_stream_format<'a>(
 }
 
 /// Creates a scratch download directory, falling back to `<output_dir>/.polyhrome-tmp/<uuid>`
-/// when `std::env::temp_dir()` is not writable (e.g. `/data/local/tmp` inside Android sandbox).
+/// when `std::env::temp_dir()` is not writable.
 async fn create_temp_download_dir(output_dir: &str) -> Result<std::path::PathBuf, ProviderError> {
     let id = uuid::Uuid::new_v4().to_string();
     let sys_temp = std::env::temp_dir().join("polyhrome-downloads").join(&id);
@@ -785,18 +772,6 @@ impl Provider for SoundcloudProvider {
         query: &str,
         on_batch: &mut dyn FnMut(Vec<SearchCandidate>),
     ) -> Result<(), ProviderError> {
-        let mut native_err = None;
-        if Self::native_first() {
-            match native::search(query).await {
-                Ok(found) if !found.is_empty() => {
-                    on_batch(found);
-                    return Ok(());
-                }
-                Ok(_) => return Ok(()),
-                Err(e) => native_err = Some(e),
-            }
-        }
-
         // 1. Try fast API search
         let api_url = format!("{}/search", self.api_base_url());
         let api_res = HTTP_CLIENT
@@ -849,19 +824,14 @@ impl Provider for SoundcloudProvider {
             }
         }
 
-        if !Self::native_first() {
-            if let Ok(found) = native::search(query).await {
-                if !found.is_empty() {
-                    on_batch(found);
-                    return Ok(());
-                }
+        if let Ok(found) = native::search(query).await {
+            if !found.is_empty() {
+                on_batch(found);
+                return Ok(());
             }
         }
         if self.yt_dlp.is_none() {
-            return match native_err {
-                Some(e) => Err(e),
-                None => Ok(()),
-            };
+            return Ok(());
         }
 
         // 2. Fallback to CLI yt-dlp
@@ -915,7 +885,7 @@ impl Provider for SoundcloudProvider {
     }
 
     async fn resolve(&self, external_id: &str) -> Result<SearchCandidate, ProviderError> {
-        if Self::native_first() || self.yt_dlp.is_none() {
+        if self.yt_dlp.is_none() {
             if let Ok(c) = native::resolve(external_id).await {
                 return Ok(c);
             }
@@ -1014,14 +984,6 @@ impl Provider for SoundcloudProvider {
         external_id: &str,
         options: &DownloadOptions,
     ) -> Result<DownloadResult, ProviderError> {
-        let mut native_err = None;
-        if Self::native_first() {
-            match self.native_download(external_id, options).await {
-                Ok(dl) => return Ok(dl),
-                Err(e) => native_err = Some(e),
-            }
-        }
-
         // Fetch stream metadata from yt-music-api
         let api_url = format!("{}/stream", self.api_base_url());
         let stream_res: Option<ApiStreamResponse> = match HTTP_CLIENT.get(&api_url).query(&[("url", external_id)]).send().await {
@@ -1065,12 +1027,10 @@ impl Provider for SoundcloudProvider {
                 return Ok(dl);
             }
         }
-        if !Self::native_first() {
-            match self.native_download(external_id, options).await {
-                Ok(dl) => return Ok(dl),
-                Err(e) => native_err = Some(e),
-            }
-        }
+        let native_err = match self.native_download(external_id, options).await {
+            Ok(dl) => return Ok(dl),
+            Err(e) => e,
+        };
 
         // 3. yt-dlp CLI fallback if self.yt_dlp.is_some()
         if self.yt_dlp.is_some() {
@@ -1192,9 +1152,7 @@ impl Provider for SoundcloudProvider {
             })
         } else {
             // 4. All download strategies exhausted
-            Err(native_err.unwrap_or_else(|| {
-                ProviderError::ExternalTool("não foi possível carregar a faixa do SoundCloud".into())
-            }))
+            Err(native_err)
         }
     }
 }

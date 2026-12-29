@@ -128,9 +128,6 @@ pub struct RodioAudioEngine {
     /// this layer is a sink whose position stops advancing while it claims to play.
     last_pos: Duration,
     stalled_ticks: u8,
-    /// Set when the output went away while paused (headphones unplugged): the old
-    /// stream may be dead, so the next `play` reopens the default device first.
-    reopen_on_play: bool,
 }
 
 impl RodioAudioEngine {
@@ -160,7 +157,6 @@ impl RodioAudioEngine {
             crossfade: None,
             last_pos: Duration::ZERO,
             stalled_ticks: 0,
-            reopen_on_play: false,
         })
     }
 
@@ -488,13 +484,6 @@ impl RodioAudioEngine {
         }
     }
 
-    /// The output device is going away (Android `AUDIO_BECOMING_NOISY`): pause now
-    /// and move to whatever the default output is when playback resumes.
-    pub fn pause_for_device_loss(&mut self) {
-        self.pause();
-        self.reopen_on_play = true;
-    }
-
     /// Resolves `(byte_offset, actual_timestamp, is_mp3)` via a cached compact frame table
     /// keyed by `(path, len, mtime)`, building it once via streaming header scan on first seek.
     fn cached_seek_offset(&mut self, path_str: &str, pos_sec: f64) -> Option<(u64, Duration, bool)> {
@@ -571,16 +560,6 @@ impl AudioEngine for RodioAudioEngine {
     }
 
     fn play(&mut self) -> Result<(), AudioError> {
-        if std::mem::take(&mut self.reopen_on_play) {
-            match OutputStream::try_default() {
-                Ok((stream, handle)) => {
-                    if let Err(e) = self.adopt_stream(stream, handle) {
-                        eprintln!("audio: reopen after device loss failed: {e:?}");
-                    }
-                }
-                Err(e) => eprintln!("audio: no output device to reopen: {e}"),
-            }
-        }
         if let Some((ref mut when, _, _)) = self.pending_seek {
             *when = Instant::now();
         }
@@ -812,7 +791,6 @@ mod tests {
             crossfade: None,
             last_pos: Duration::ZERO,
             stalled_ticks: 0,
-            reopen_on_play: false,
         };
         let (sink, rx) = Sink::new_idle();
         let samples = vec![0i16; seconds * sample_rate as usize];
@@ -872,7 +850,6 @@ mod tests {
             crossfade: None,
             last_pos: Duration::ZERO,
             stalled_ticks: 0,
-            reopen_on_play: false,
         };
         let (sink, mut rx) = Sink::new_idle();
         let samples = vec![0i16; 200 * 44_100];

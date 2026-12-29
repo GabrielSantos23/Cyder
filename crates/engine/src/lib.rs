@@ -5,7 +5,6 @@ mod favorites;
 mod library;
 mod normalize;
 mod playlists;
-mod recommender;
 mod scanner;
 mod settings;
 mod stats;
@@ -26,8 +25,8 @@ use polyhrome_db::{open_database, DbError};
 use polyhrome_provider_soundcloud::SoundcloudProvider;
 use polyhrome_provider_youtube::YoutubeProvider;
 use polyhrome_shared::{
-    DownloadResult, PlayEventType, Playlist, Provider, ProviderError, Recommendation,
-    RecommendationRequest, SearchCandidate, Tag, Track,
+    DownloadResult, PlayEventType, Playlist, Provider, ProviderError,
+    SearchCandidate, Tag, Track,
 };
 
 #[derive(thiserror::Error, Debug)]
@@ -44,8 +43,6 @@ pub enum EngineError {
         "fontes de busca indisponíveis: {0}. Verifique a conexão com a API ou execute scripts/fetch-binaries.ps1"
     )]
     ProviderUnavailable(String),
-    #[error("recomendações: {0}")]
-    Recommend(String),
     #[error("nivelamento de volume: {0}")]
     Normalize(String),
     #[error("backup: {0}")]
@@ -330,7 +327,7 @@ impl Engine {
         if self.incognito {
             return Ok(());
         }
-        recommender::log_event(&self.db, &self.session_id, &self.device_id, event_type, track_id, position_sec)
+        stats::log_event(&self.db, &self.session_id, &self.device_id, event_type, track_id, position_sec)
     }
 
     pub fn set_incognito(&mut self, value: bool) {
@@ -339,14 +336,6 @@ impl Engine {
 
     pub fn is_incognito(&self) -> bool {
         self.incognito
-    }
-
-    pub fn recommend(&self, request: RecommendationRequest) -> Result<Vec<Recommendation>, EngineError> {
-        recommender::recommend(&self.db, request)
-    }
-
-    pub fn recommend_for_tracks(&self, seed_tracks: &[Track], limit: usize) -> Result<Vec<Recommendation>, EngineError> {
-        recommender::recommend_for_tracks(&self.db, seed_tracks, limit)
     }
 
     pub fn listening_stats(&self, limit: usize) -> Result<ListeningStats, EngineError> {

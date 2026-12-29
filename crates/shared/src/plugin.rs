@@ -38,7 +38,6 @@ pub enum ExtensionPointKind {
     SourceProvider,
     MetadataProvider,
     AudioEffect,
-    Recommender,
     AutoTagger,
     UiContribution,
     Importer,

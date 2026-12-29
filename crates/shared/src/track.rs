@@ -54,3 +54,13 @@ pub struct Tag {
     pub pinned: bool,
     pub is_auto: bool,
 }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum PlayEventType {
+    Play,
+    Skip,
+    Repeat,
+    Like,
+    Download,
+    Seek,
+}

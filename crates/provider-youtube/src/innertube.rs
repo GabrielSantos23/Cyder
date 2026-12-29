@@ -1,6 +1,6 @@
 //! Keyless YouTube access straight from the device — no yt-dlp, no local service.
 //!
-//! This is what makes the Android build standalone. InnerTube (the API youtube.com's
+//! InnerTube (the API youtube.com's
 //! own front-end talks to) needs no developer key, only the right client identity:
 //!
 //! * **Search** goes through `WEB_REMIX` (music.youtube.com), which returns song
@@ -64,7 +64,6 @@ pub struct AudioStream {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub thumbnail_url: Option<String>,
-    pub duration_sec: Option<f64>,
     /// Loudness relative to YouTube's target in dB (`playerConfig.audioConfig.loudnessDb`).
     pub loudness_db: Option<f64>,
 }
@@ -508,10 +507,6 @@ fn stream_from_player(json: &Value, video_id: &str, user_agent: &str) -> Result<
             .and_then(|t| t.get("url"))
             .and_then(Value::as_str)
             .map(str::to_string),
-        duration_sec: details
-            .and_then(|d| d.get("lengthSeconds"))
-            .and_then(Value::as_str)
-            .and_then(|s| s.parse().ok()),
         loudness_db: json
             .pointer("/playerConfig/audioConfig/loudnessDb")
             .and_then(Value::as_f64)
@@ -528,9 +523,9 @@ fn stream_from_player(json: &Value, video_id: &str, user_agent: &str) -> Result<
 pub static MAX_AUDIO_KBPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// True when a YouTube `audio/mp4` format uses HE-AAC / SBR (`mp4a.40.5`, `mp4a.40.29`,
-/// or a <= 24 kHz base sample rate). Symphonia 0.5 (used on Windows/Linux desktop) does
+/// or a <= 24 kHz base sample rate). Symphonia 0.5 does
 /// not implement SBR and drops all frequencies above ~8 kHz, turning playback into a
-/// tinny "barrel" sound — so desktop always avoids HE-AAC whenever AAC-LC is available.
+/// tinny "barrel" sound — so always avoid HE-AAC whenever AAC-LC is available.
 fn is_he_aac(f: &Value) -> bool {
     let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
     let codec = codec_from_mime(mime);
@@ -554,10 +549,10 @@ fn effective_bitrate(f: &Value) -> u64 {
 
 fn pick_audio_format(formats: &[Value]) -> Option<&Value> {
     let cap_kbps = MAX_AUDIO_KBPS.load(std::sync::atomic::Ordering::Relaxed);
-    pick_audio_format_with_cap(formats, cap_kbps, cfg!(target_os = "android"))
+    pick_audio_format_with_cap(formats, cap_kbps)
 }
 
-fn pick_audio_format_with_cap(formats: &[Value], cap_kbps: u32, allow_he_aac_saver: bool) -> Option<&Value> {
+fn pick_audio_format_with_cap(formats: &[Value], cap_kbps: u32) -> Option<&Value> {
     let audio = |f: &&Value| {
         f.get("mimeType")
             .and_then(Value::as_str)
@@ -592,16 +587,10 @@ fn pick_audio_format_with_cap(formats: &[Value], cap_kbps: u32, allow_he_aac_sav
             .or_else(|| all().min_by_key(|f| effective_bitrate(f)))
     };
 
-    // Desktop (Symphonia) never picks HE-AAC when AAC-LC exists. Android (ExoPlayer has
-    // native SBR) only allows HE-AAC when the user explicitly chose Data Saver (< 96 kbps).
-    let prefer_aac_lc = !allow_he_aac_saver || cap_kbps == 0 || cap_kbps >= 96;
-    if prefer_aac_lc {
-        pick(true, true)
-            .or_else(|| pick(true, false))
-            .or_else(|| pick(false, false))
-    } else {
-        pick(true, false).or_else(|| pick(false, false))
-    }
+    // HE-AAC only when the video has no AAC-LC.
+    pick(true, true)
+        .or_else(|| pick(true, false))
+        .or_else(|| pick(false, false))
 }
 
 fn ext_for_mime(mime: &str) -> &'static str {
@@ -961,7 +950,7 @@ mod tests {
             json!({"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128000, "signatureCipher": "s=..."}),
             json!({"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 60000, "url": "o"}),
         ];
-        assert_eq!(pick_audio_format_with_cap(&formats, 0, false).unwrap()["url"], "o");
+        assert_eq!(pick_audio_format_with_cap(&formats, 0).unwrap()["url"], "o");
     }
 
     #[test]
@@ -974,19 +963,16 @@ mod tests {
             json!({"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130850, "averageBitrate": 129512, "audioSampleRate": "44100", "url": "aac140"}),
             json!({"itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "bitrate": 48802, "averageBitrate": 48794, "audioSampleRate": "22050", "url": "heaac139"}),
         ];
-        // Legacy '128' cap and new '160' cap must both select itag 140 on desktop & Android.
-        assert_eq!(pick_audio_format_with_cap(&formats, 128, false).unwrap()["url"], "aac140");
-        assert_eq!(pick_audio_format_with_cap(&formats, 128, true).unwrap()["url"], "aac140");
-        assert_eq!(pick_audio_format_with_cap(&formats, 160, false).unwrap()["url"], "aac140");
-        // Desktop (allow_he_aac_saver = false) must never drop to HE-AAC even under 64k cap.
-        assert_eq!(pick_audio_format_with_cap(&formats, 64, false).unwrap()["url"], "aac140");
-        // Android (ExoPlayer has native SBR) still honors 64k data saver.
-        assert_eq!(pick_audio_format_with_cap(&formats, 64, true).unwrap()["url"], "heaac139");
+        // Legacy '128' cap and new '160' cap must both select itag 140.
+        assert_eq!(pick_audio_format_with_cap(&formats, 128).unwrap()["url"], "aac140");
+        assert_eq!(pick_audio_format_with_cap(&formats, 160).unwrap()["url"], "aac140");
+        // Must never drop to HE-AAC even under 64k cap.
+        assert_eq!(pick_audio_format_with_cap(&formats, 64).unwrap()["url"], "aac140");
         // Best quality (cap 0) picks highest AAC-LC when 256k itag 141 is present.
         let mut with_256 = formats.clone();
         with_256.push(json!({"itag": 141, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 258100, "averageBitrate": 256200, "audioSampleRate": "44100", "url": "aac141"}));
-        assert_eq!(pick_audio_format_with_cap(&with_256, 0, false).unwrap()["url"], "aac141");
-        assert_eq!(pick_audio_format_with_cap(&with_256, 160, false).unwrap()["url"], "aac140");
+        assert_eq!(pick_audio_format_with_cap(&with_256, 0).unwrap()["url"], "aac141");
+        assert_eq!(pick_audio_format_with_cap(&with_256, 160).unwrap()["url"], "aac140");
     }
 
     #[test]

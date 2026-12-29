@@ -1,8 +1,7 @@
 // Album lookup service + Mobile Material 3 Expressive album screen (`AlbumPage`).
 // Clicking a currently playing track's title resolves its album Client-First
 // on native devices (direct YTM / iTunes / Deezer + local track matching via
-// `client_album_resolver.dart`), falling back to `GET /api/music/album` only
-// when local discovery misses or on Web (`kIsWeb`).
+// `client_album_resolver.dart`).
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io'
@@ -47,7 +46,7 @@ import 'src/rust/api/library.dart'
 import 'src/rust/api/spotify.dart' show spotifyTrackAlbum;
 import 'theme.dart' show isFlowSurfacePreset;
 
-/// Resolved album / EP / single payload returned by `GET /api/music/album`.
+/// Resolved album / EP / single payload.
 class AlbumData {
   const AlbumData({
     required this.id,

@@ -1,6 +1,6 @@
 // Client-First Album Discovery & Assembly Engine (Variant A).
 //
-// Runs directly on the user's device (Android / Windows / Linux / macOS) with
+// Runs directly on the user's device with
 // ZERO dependency on Waveform's server:
 // 1. Direct YouTube Music `next` -> `MPREb_` -> `browse` (for YouTube seeds)
 // 2. Parallel YouTube Music Songs search + iTunes (US & RU) + Deezer discovery

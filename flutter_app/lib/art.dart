@@ -409,7 +409,7 @@ class SoftBlurredCover extends StatelessWidget {
 Future<Directory>? _dirFuture;
 
 Future<Directory> _cacheDir() => _dirFuture ??= () async {
-      final base = await getTemporaryDirectory(); // Android may clear it when space is low — fine
+      final base = await getTemporaryDirectory();
       final dir = Directory('${base.path}/covers');
       await dir.create(recursive: true);
       if (!_isInWidgetTest) {

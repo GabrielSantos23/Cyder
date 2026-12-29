@@ -10,7 +10,7 @@ The client communicates only with the following services:
 
 | Destination | Purpose | Required? |
 |---|---|---|
-| `music.polyhrome.online` | Optional account login, library sync, Smart Wave, shared rooms, curated album catalog, and OTA update checks | Optional (local playback & search work standalone) |
+| `api.github.com` / `github.com` | App update checks and downloads | Optional |
 | `soundcloud.com` / `api-v2.soundcloud.com` | Track search and audio streaming | Only when using SoundCloud |
 | `youtube.com` / `music.youtube.com` / `googlevideo.com` | Track search and audio streaming | Only when using YouTube Music |
 | `bandcamp.com` | Track search and audio streaming | Only when using Bandcamp |
@@ -21,12 +21,11 @@ The client communicates only with the following services:
 ### Local Storage & Data
 
 - All downloaded tracks, playlists, favorites, and settings are stored locally on your device.
-- Authentication tokens are stored using platform secure storage (`flutter_secure_storage`).
 - The local audio proxy listens exclusively on `127.0.0.1` (loopback only), protected by a per-launch random 128-bit session token (`PROXY_TOKEN`).
 
 ### Official Release Hardening
 
-Official binaries distributed through `music.polyhrome.online` and GitHub Releases are compiled from this client codebase using:
+Official binaries distributed through GitHub Releases are compiled from this client codebase using:
 
 - Flutter Dart AOT obfuscation (`--obfuscate --split-debug-info`).
 - Stripped Rust native libraries (`strip = "symbols"`, `lto = "thin"`, `--remap-path-prefix`).

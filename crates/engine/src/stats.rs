@@ -1,15 +1,50 @@
-//! Listening statistics (Stage 7) — derived entirely from `play_events`, the same
-//! table the recommender reads (see `recommender.rs`). No separate aggregate table:
+//! Listening statistics (Stage 7) — derived entirely from `play_events`.
+//! No separate aggregate table:
 //! the library is small enough that computing this on demand is cheap, and it can
 //! never drift out of sync with the real event log.
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, Utc};
 use polyhrome_db::rusqlite::Connection;
+use polyhrome_shared::PlayEventType;
 use serde::Serialize;
 
 use crate::{library, EngineError};
+
+pub fn log_event(
+    db: &Connection,
+    session_id: &str,
+    device_id: &str,
+    event_type: PlayEventType,
+    track_id: &str,
+    position_sec: Option<f64>,
+) -> Result<(), EngineError> {
+    db.execute(
+        "INSERT INTO play_events (type, track_id, position_sec, at_iso, session_id, device_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        (
+            event_type_str(event_type),
+            track_id,
+            position_sec,
+            Utc::now().to_rfc3339(),
+            session_id,
+            device_id,
+        ),
+    )?;
+    Ok(())
+}
+
+fn event_type_str(t: PlayEventType) -> &'static str {
+    match t {
+        PlayEventType::Play => "play",
+        PlayEventType::Skip => "skip",
+        PlayEventType::Repeat => "repeat",
+        PlayEventType::Like => "like",
+        PlayEventType::Download => "download",
+        PlayEventType::Seek => "seek",
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct TrackPlayCount {
