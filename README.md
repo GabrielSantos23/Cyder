@@ -4,7 +4,11 @@ A modern music player for **Windows**, built with **Flutter + Rust**.
 
 Music listening with offline caching, synchronized lyrics, and playlist transfers.
 
-![Waveform](docs/screenshots/desktop.jpg)
+![Waveform home screen with the player and the queue](docs/screenshots/desktop.jpg)
+
+| Flow Paper theme | Equalizer |
+| --- | --- |
+| ![Home screen in the light Flow Paper theme](docs/screenshots/light-theme.jpg) | ![Equalizer with six presets and three bands](docs/screenshots/equalizer.jpg) |
 
 ## Features
 
