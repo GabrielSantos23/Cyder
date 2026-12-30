@@ -8,7 +8,7 @@ import '../i18n.dart';
 
 Uri feedbackUri(String version, String system) => Uri.https(
       'github.com',
-      '/GabrielSantos23/Cyder/issues/new',
+      '/GabrielSantos23/Waveform/issues/new',
       {'body': '\n\n---\nWaveform $version · $system'},
     );
 

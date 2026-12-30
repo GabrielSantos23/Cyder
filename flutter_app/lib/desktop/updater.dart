@@ -12,8 +12,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'win_platform_service.dart';
 
-const _latest = 'https://api.github.com/repos/GabrielSantos23/Cyder/releases/latest';
-const updatePage = 'https://github.com/GabrielSantos23/Cyder/releases/latest';
+const _latest = 'https://api.github.com/repos/GabrielSantos23/Waveform/releases/latest';
+const updatePage = 'https://github.com/GabrielSantos23/Waveform/releases/latest';
 
 enum UpdateCheck { upToDate, available, failed }
 
