@@ -72,6 +72,17 @@ class AlbumData {
   final List<Track> tracks;
   final int? seedIndex;
 
+  AlbumData withTracks(List<Track> tracks) => AlbumData(
+        id: id,
+        source: source,
+        title: title,
+        artist: artist,
+        artwork: artwork,
+        year: year,
+        kind: kind,
+        tracks: tracks,
+      );
+
   String get kindLabel => switch (kind.toLowerCase()) {
         'ep' => tr('EP'),
         'single' => tr('Single'),
@@ -441,6 +452,10 @@ void prefetchTrackAlbum(Track? track) {
 
 String _catalogAlbumCacheKey(ArtistAlbumSummary summary) =>
     'catalog|${summary.source}:${summary.catalogId}|${summary.id}';
+
+/// Makes the next opening of a playlist load it again, after a change to its songs.
+void forgetSpotifyPlaylist(String id) => _albumMemCache
+    .removeWhere((key, _) => key.startsWith('catalog|spotify:$id|'));
 
 /// Synchronous cache read for direct artist-discography album opens.
 AlbumData? peekCachedCatalogAlbum(ArtistAlbumSummary summary) {

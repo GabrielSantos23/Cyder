@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <dwmapi.h>
+#include <dxgi.h>
 #include <propkey.h>
 #include <propvarutil.h>
 #include <shellapi.h>
@@ -838,6 +839,17 @@ void FlutterWindow::HandleMethodCall(
     }
     close_to_tray_ = *enabled;
     result->Success();
+    return;
+  }
+
+  // The video plugin waits on the first screen of the graphics card Flutter
+  // draws with, and crashes when that card has none (laptops with two cards).
+  if (method == "canPlayVideo") {
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Microsoft::WRL::ComPtr<IDXGIOutput> output;
+    adapter.Attach(flutter_controller_->view()->GetGraphicsAdapter());
+    result->Success(flutter::EncodableValue(
+        adapter && SUCCEEDED(adapter->EnumOutputs(0, &output))));
     return;
   }
 

@@ -67,6 +67,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpotifyCollection dco_decode_box_autoadd_spotify_collection(dynamic raw);
 
   @protected
+  SpotifyJam dco_decode_box_autoadd_spotify_jam(dynamic raw);
+
+  @protected
   Track dco_decode_box_autoadd_track(dynamic raw);
 
   @protected
@@ -118,7 +121,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, int)> dco_decode_list_record_string_u_32(dynamic raw);
 
   @protected
+  List<SpotifyCategory> dco_decode_list_spotify_category(dynamic raw);
+
+  @protected
+  List<SpotifyConcert> dco_decode_list_spotify_concert(dynamic raw);
+
+  @protected
+  List<SpotifyCredit> dco_decode_list_spotify_credit(dynamic raw);
+
+  @protected
   List<SpotifyDevice> dco_decode_list_spotify_device(dynamic raw);
+
+  @protected
+  List<SpotifyEpisode> dco_decode_list_spotify_episode(dynamic raw);
+
+  @protected
+  List<SpotifyFriend> dco_decode_list_spotify_friend(dynamic raw);
 
   @protected
   List<SpotifyItem> dco_decode_list_spotify_item(dynamic raw);
@@ -157,6 +175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpotifyCollection? dco_decode_opt_box_autoadd_spotify_collection(dynamic raw);
 
   @protected
+  SpotifyJam? dco_decode_opt_box_autoadd_spotify_jam(dynamic raw);
+
+  @protected
   Track? dco_decode_opt_box_autoadd_track(dynamic raw);
 
   @protected
@@ -178,13 +199,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SongLyrics dco_decode_song_lyrics(dynamic raw);
 
   @protected
+  SpotifyBrowsePage dco_decode_spotify_browse_page(dynamic raw);
+
+  @protected
+  SpotifyCategory dco_decode_spotify_category(dynamic raw);
+
+  @protected
   SpotifyCollection dco_decode_spotify_collection(dynamic raw);
+
+  @protected
+  SpotifyConcert dco_decode_spotify_concert(dynamic raw);
+
+  @protected
+  SpotifyCredit dco_decode_spotify_credit(dynamic raw);
+
+  @protected
+  SpotifyCredits dco_decode_spotify_credits(dynamic raw);
 
   @protected
   SpotifyDevice dco_decode_spotify_device(dynamic raw);
 
   @protected
+  SpotifyEpisode dco_decode_spotify_episode(dynamic raw);
+
+  @protected
+  SpotifyFriend dco_decode_spotify_friend(dynamic raw);
+
+  @protected
   SpotifyItem dco_decode_spotify_item(dynamic raw);
+
+  @protected
+  SpotifyJam dco_decode_spotify_jam(dynamic raw);
 
   @protected
   SpotifyPlayback dco_decode_spotify_playback(dynamic raw);
@@ -194,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SpotifyShelf dco_decode_spotify_shelf(dynamic raw);
+
+  @protected
+  SpotifyShow dco_decode_spotify_show(dynamic raw);
 
   @protected
   Stats dco_decode_stats(dynamic raw);
@@ -263,6 +311,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpotifyJam sse_decode_box_autoadd_spotify_jam(SseDeserializer deserializer);
+
+  @protected
   Track sse_decode_box_autoadd_track(SseDeserializer deserializer);
 
   @protected
@@ -320,7 +371,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SpotifyCategory> sse_decode_list_spotify_category(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SpotifyConcert> sse_decode_list_spotify_concert(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SpotifyCredit> sse_decode_list_spotify_credit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SpotifyDevice> sse_decode_list_spotify_device(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SpotifyEpisode> sse_decode_list_spotify_episode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SpotifyFriend> sse_decode_list_spotify_friend(
     SseDeserializer deserializer,
   );
 
@@ -369,6 +445,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpotifyJam? sse_decode_opt_box_autoadd_spotify_jam(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Track? sse_decode_opt_box_autoadd_track(SseDeserializer deserializer);
 
   @protected
@@ -390,13 +471,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SongLyrics sse_decode_song_lyrics(SseDeserializer deserializer);
 
   @protected
+  SpotifyBrowsePage sse_decode_spotify_browse_page(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SpotifyCategory sse_decode_spotify_category(SseDeserializer deserializer);
+
+  @protected
   SpotifyCollection sse_decode_spotify_collection(SseDeserializer deserializer);
+
+  @protected
+  SpotifyConcert sse_decode_spotify_concert(SseDeserializer deserializer);
+
+  @protected
+  SpotifyCredit sse_decode_spotify_credit(SseDeserializer deserializer);
+
+  @protected
+  SpotifyCredits sse_decode_spotify_credits(SseDeserializer deserializer);
 
   @protected
   SpotifyDevice sse_decode_spotify_device(SseDeserializer deserializer);
 
   @protected
+  SpotifyEpisode sse_decode_spotify_episode(SseDeserializer deserializer);
+
+  @protected
+  SpotifyFriend sse_decode_spotify_friend(SseDeserializer deserializer);
+
+  @protected
   SpotifyItem sse_decode_spotify_item(SseDeserializer deserializer);
+
+  @protected
+  SpotifyJam sse_decode_spotify_jam(SseDeserializer deserializer);
 
   @protected
   SpotifyPlayback sse_decode_spotify_playback(SseDeserializer deserializer);
@@ -406,6 +513,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SpotifyShelf sse_decode_spotify_shelf(SseDeserializer deserializer);
+
+  @protected
+  SpotifyShow sse_decode_spotify_show(SseDeserializer deserializer);
 
   @protected
   Stats sse_decode_stats(SseDeserializer deserializer);
@@ -492,6 +602,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_spotify_jam(
+    SpotifyJam self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_track(Track self, SseSerializer serializer);
 
   @protected
@@ -567,8 +683,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_spotify_category(
+    List<SpotifyCategory> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_spotify_concert(
+    List<SpotifyConcert> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_spotify_credit(
+    List<SpotifyCredit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_spotify_device(
     List<SpotifyDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_spotify_episode(
+    List<SpotifyEpisode> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_spotify_friend(
+    List<SpotifyFriend> self,
     SseSerializer serializer,
   );
 
@@ -630,6 +776,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_spotify_jam(
+    SpotifyJam? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_track(Track? self, SseSerializer serializer);
 
   @protected
@@ -660,8 +812,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_song_lyrics(SongLyrics self, SseSerializer serializer);
 
   @protected
+  void sse_encode_spotify_browse_page(
+    SpotifyBrowsePage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_spotify_category(
+    SpotifyCategory self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_spotify_collection(
     SpotifyCollection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_spotify_concert(
+    SpotifyConcert self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_spotify_credit(SpotifyCredit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_spotify_credits(
+    SpotifyCredits self,
     SseSerializer serializer,
   );
 
@@ -669,7 +848,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_spotify_device(SpotifyDevice self, SseSerializer serializer);
 
   @protected
+  void sse_encode_spotify_episode(
+    SpotifyEpisode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_spotify_friend(SpotifyFriend self, SseSerializer serializer);
+
+  @protected
   void sse_encode_spotify_item(SpotifyItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_spotify_jam(SpotifyJam self, SseSerializer serializer);
 
   @protected
   void sse_encode_spotify_playback(
@@ -682,6 +873,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_spotify_shelf(SpotifyShelf self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_spotify_show(SpotifyShow self, SseSerializer serializer);
 
   @protected
   void sse_encode_stats(Stats self, SseSerializer serializer);

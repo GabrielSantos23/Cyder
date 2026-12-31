@@ -30,13 +30,13 @@ import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
 import '../spotify_mode.dart';
 import '../src/rust/api/core.dart';
 import '../src/rust/api/library.dart';
-import '../src/rust/api/spotify.dart' show SpotifyItem;
 import '../tile_order.dart';
 import '../year_review_data.dart' show shouldShowPublicYearReviewBanner;
 import '../year_review_page.dart' show YearReviewBannerCard;
 import 'desktop_motion.dart'
     show DesktopCascadeItem, DesktopSmoothScrollWrapper;
-import 'desktop_search_and_detail_views.dart' show SpotifyItemsGrid;
+import 'desktop_search_and_detail_views.dart' show SpotifyLibrarySection;
+import 'track_drag.dart';
 import 'desktop_theme_tokens.dart' show DesktopNavController, DesktopNavTab;
 import 'desktop_theme_tokens.dart' show DesktopTokens;
 
@@ -210,61 +210,12 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
     _syncAudioState();
     _hookAudio();
     _loadData();
-    for (final l in _spotifyState) {
-      l.addListener(_onSpotify);
-    }
+    spotifyActive.addListener(_onSpotify);
     unawaited(loadSpotifyLibrary());
   }
 
-  static final _spotifyState = [spotifyActive, spotifyLibrary, spotifyLibraryFailed];
-
   void _onSpotify() {
     if (mounted) setState(() {});
-  }
-
-  List<Widget> _buildSpotifySlivers(double hPad, Color ink, Color ink2, String qLower) {
-    final items = [
-      for (final i in spotifyLibrary.value ?? const <SpotifyItem>[])
-        if (qLower.isEmpty || spotifySummary(i).title.toLowerCase().contains(qLower)) i,
-    ];
-    if (qLower.isNotEmpty && items.isEmpty) return const [];
-    return [
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(hPad, 28, hPad, 12),
-        sliver: SliverToBoxAdapter(
-          child: Text(
-            tr('Playlists do Spotify'),
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: ink),
-          ),
-        ),
-      ),
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 36),
-        sliver: items.isNotEmpty
-            ? SpotifyItemsGrid(items: items, nav: widget.nav)
-            : SliverToBoxAdapter(
-                child: spotifyLibraryFailed.value
-                    ? Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              tr('Não foi possível carregar as playlists do Spotify'),
-                              style: TextStyle(fontSize: 14, color: ink2),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          TextButton(
-                            onPressed: loadSpotifyLibrary,
-                            child: Text(tr('Tentar de novo')),
-                          ),
-                        ],
-                      )
-                    : const Center(
-                        child: SizedBox.square(dimension: 40, child: PolyLiquidLoader()),
-                      ),
-              ),
-      ),
-    ];
   }
 
   @override
@@ -293,9 +244,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
     _detailScrollCtrl.dispose();
     _heroWaveVisible.dispose();
     widget.nav.removeListener(_onNavChanged);
-    for (final l in _spotifyState) {
-      l.removeListener(_onSpotify);
-    }
+    spotifyActive.removeListener(_onSpotify);
     favoritesVersion.removeListener(_scheduleReload);
     playlistsVersion.removeListener(_scheduleReload);
     downloadsVersion.removeListener(_scheduleRefreshDownloads);
@@ -1051,7 +1000,8 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
                 ),
               ] else
                 const SliverToBoxAdapter(child: SizedBox(height: DesktopTokens.pageEndPadding)),
-              if (spotifyActive.value) ..._buildSpotifySlivers(hPad, ink, ink2, qLower),
+              if (spotifyActive.value)
+                SpotifyLibrarySection(nav: widget.nav, query: qLower, side: hPad),
             ],
           ],
         );
@@ -2654,7 +2604,7 @@ class _DesktopTrackTableRowState extends State<_DesktopTrackTableRow> {
     final durStr = _fmtDur(t.durationSec);
     final hasArtist = t.artist.trim().isNotEmpty;
 
-    return RepaintBoundary(
+    final row = RepaintBoundary(
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) {
@@ -2869,5 +2819,6 @@ class _DesktopTrackTableRowState extends State<_DesktopTrackTableRow> {
       ),
       ),
     );
+    return TrackDrag(track: t, child: row);
   }
 }

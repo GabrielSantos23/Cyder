@@ -13,6 +13,9 @@ SpotifyPlayback _playing({bool playing = true}) => SpotifyPlayback(
       uri: 'spotify:track:y',
       durationSec: 266,
       positionSec: 10,
+      shuffle: false,
+      repeat: false,
+      repeatOne: false,
       title: 'Yellow',
       artist: 'Coldplay',
     );

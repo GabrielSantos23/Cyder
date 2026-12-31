@@ -74,7 +74,7 @@ class DesktopMiniPlayer extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     if (art.isNotEmpty)
-                      artImage(art, size: miniPlayerSize.height)
+                      _playingCover(handler, track, art, miniPlayerSize.height)
                     else
                       ColoredBox(
                         color: cs.onSurface.withValues(alpha: 0.08),

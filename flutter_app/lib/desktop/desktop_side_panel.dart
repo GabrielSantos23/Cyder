@@ -506,7 +506,7 @@ class _SideQueuePaneState extends State<_SideQueuePane> {
                                               BorderRadius.circular(999),
                                           onTap: () {
                                             tick();
-                                            handler.toggleShuffle();
+                                            handler.cycleShuffle();
                                           },
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(
@@ -583,6 +583,7 @@ class _SideQueuePaneState extends State<_SideQueuePane> {
                             }
                             return _QueueTrackTile(
                               track: tracks[realIdx],
+                              suggested: handler.isSuggested(tracks[realIdx]),
                               active: false,
                               playing: playing,
                               onTap: () => _jumpTo(realIdx),
@@ -626,12 +627,16 @@ class _QueueTrackTile extends StatefulWidget {
     required this.active,
     required this.playing,
     required this.onTap,
+    this.suggested = false,
   });
 
   final Track track;
   final bool active;
   final bool playing;
   final VoidCallback onTap;
+
+  /// Smart Shuffle chose it.
+  final bool suggested;
 
   @override
   State<_QueueTrackTile> createState() => _QueueTrackTileState();
@@ -754,6 +759,13 @@ class _QueueTrackTileState extends State<_QueueTrackTile> {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  if (widget.suggested) ...[
+                    Tooltip(
+                      message: tr('Sugerida pelo aleatório inteligente'),
+                      child: Icon(Icons.auto_awesome_rounded, size: 14, color: subColor),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (_hovered)
                     IconButton(
                       tooltip: tr('Mais'),

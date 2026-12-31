@@ -14,7 +14,7 @@ import '../anim_settings.dart'
     show AnimationQuality, animQuality, isAnimationsOff, isReducedMotion;
 import '../art.dart' show artImage;
 import '../artist_page.dart' show shareTrack, showTrackMenu;
-import '../audio.dart' show PolyAudioHandler;
+import '../audio.dart' show PolyAudioHandler, ShuffleMode;
 import '../i18n.dart' show tr;
 import '../lyric_hit.dart'
     show
@@ -44,6 +44,7 @@ import 'desktop_motion.dart'
         DesktopTapScale;
 import 'desktop_side_panel.dart' show DesktopLyricsView;
 import 'desktop_theme_tokens.dart';
+import 'motion_cover.dart' show MotionCover;
 import 'win_platform_service.dart';
 
 PolyAudioHandler? _safeAudio() {
@@ -757,7 +758,7 @@ class _DesktopPlayerViewState extends State<DesktopPlayerView>
         children: [
           _PlayerCoverCard(
             handler: handler,
-            trackKey: '${track.source}:${track.id}',
+            track: track,
             artUrl: artUrl,
             side: side,
             decodeSize: artDecodeSize,
@@ -1058,7 +1059,7 @@ class _DesktopPlayerViewState extends State<DesktopPlayerView>
 class _PlayerCoverCard extends StatelessWidget {
   const _PlayerCoverCard({
     required this.handler,
-    required this.trackKey,
+    required this.track,
     required this.artUrl,
     required this.side,
     this.decodeSize,
@@ -1066,7 +1067,7 @@ class _PlayerCoverCard extends StatelessWidget {
   });
 
   final PolyAudioHandler handler;
-  final String trackKey;
+  final Track track;
   final String? artUrl;
   final double side;
   final double? decodeSize;
@@ -1143,16 +1144,20 @@ class _PlayerCoverCard extends StatelessWidget {
                             math.max(0.0, cornerRadius - 0.5),
                           ),
                           child: SizedBox.expand(
-                            child: artImage(
-                              artUrl!,
-                              size: decodeSize ?? math.min(side, 384),
+                            child: MotionCover.song(
+                              track,
+                              playing: playing,
+                              child: artImage(
+                                artUrl!,
+                                size: decodeSize ?? math.min(side, 384),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     )
                   : Center(
-                      key: ValueKey('noart_$trackKey'),
+                      key: ValueKey('noart_${track.source}:${track.id}'),
                       child: Icon(
                         Icons.music_note_rounded,
                         size: side * 0.30,
@@ -1252,21 +1257,21 @@ class _MinimalTransportRow extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: handler.shuffleOn,
+        ValueListenableBuilder<ShuffleMode>(
+          valueListenable: handler.shuffleShown,
           builder: (_, shuf, _) => _ghostTransportBtn(
             context,
-            tooltip: tr('Aleatório'),
-            icon: Icons.shuffle_rounded,
+            tooltip: shuf == ShuffleMode.smart ? tr('Aleatório inteligente') : tr('Aleatório'),
+            icon: shuf == ShuffleMode.smart ? Icons.auto_awesome_rounded : Icons.shuffle_rounded,
             iconSize: 19,
             boxSize: 36,
-            color: shuf
+            color: shuf != ShuffleMode.off
                 ? cs.primary
                 : cs.onSurfaceVariant.withValues(alpha: 0.72),
-            dot: shuf,
+            dot: shuf != ShuffleMode.off,
             onTap: () {
               tick();
-              handler.toggleShuffle();
+              handler.cycleShuffle();
             },
           ),
         ),

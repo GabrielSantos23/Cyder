@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode, ProcessingState;
 import 'package:waveform/app_gradient.dart' show AppGradient, appGradient;
-import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView;
+import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView, ShuffleMode;
 import 'package:waveform/desktop/desktop_home_view.dart' show DesktopHomeView;
 import 'package:waveform/desktop/desktop_player_bar.dart' show DesktopPlayerBar;
 import 'package:waveform/desktop/desktop_search_and_detail_views.dart'
@@ -94,6 +94,10 @@ class _StubPlayer implements PolyPlayerView {
 class _StubAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
+  @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
   @override
   Track? remoteTrack;
   final _StubPlayer _player = _StubPlayer();

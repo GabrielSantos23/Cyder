@@ -206,6 +206,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(snowEnabled.value, isTrue);
       expect(tester.widget<PolySettingsSwitch>(switchFinder).value, isTrue);
+
+      final covers = find.byKey(const Key('motion_covers_switch'));
+      expect(motionCovers.value, isTrue);
+      await tester.ensureVisible(covers);
+      await tester.pump();
+      await tester.tap(covers);
+      await tester.pump();
+      expect(motionCovers.value, isFalse);
+      motionCovers.value = true;
     });
   });
 }

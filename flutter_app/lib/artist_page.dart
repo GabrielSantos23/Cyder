@@ -6,7 +6,9 @@ import 'album_page.dart' show openCatalogAlbum;
 import 'art.dart';
 import 'client_album_resolver.dart' show ArtistAlbumSummary, fetchArtistAlbums;
 import 'confirm_dialog.dart';
+import 'desktop/desktop_search_and_detail_views.dart' show showSpotifyCredits;
 import 'desktop/desktop_theme_tokens.dart' show DesktopNavScope;
+import 'spotify_mode.dart' show isEpisode, spotifyActive;
 import 'flow_surface.dart'
     show FlowPlasmaTarget, FlowSurfaceCanvas, FlowSurfaceMode;
 import 'i18n.dart';
@@ -1144,6 +1146,7 @@ Future<(Artist, String)?> findArtist(String query, String source) async {
 /// The track's own page on its service (YouTube Music / SoundCloud / Bandcamp / Spotify).
 String? sourceLink(Track t) {
   if (t.source == 'youtube') return 'https://music.youtube.com/watch?v=${Uri.encodeQueryComponent(t.id)}';
+  if (isEpisode(t)) return 'https://open.spotify.com/episode/${t.id.split(':').last}';
   if (t.source == 'spotify') return 'https://open.spotify.com/track/${Uri.encodeQueryComponent(t.id)}';
   if (t.id.startsWith('https://')) return t.id; // SoundCloud / Bandcamp ids are their page URLs
   return null;
@@ -1763,6 +1766,8 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
       ));
     }
 
+    // The rest is about songs.
+    if (isEpisode(t)) return out;
     out.add(const _TrackDropdownEntry.divider());
     out.add(_TrackDropdownEntry.item(
       icon: Icons.sensors_rounded,
@@ -1810,6 +1815,17 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
           if (ctx.mounted) {
             unawaited(showTrackSourceSwitchSheet(ctx, t));
           }
+        },
+      ));
+    }
+
+    if (spotifyActive.value && t.source != 'local') {
+      out.add(_TrackDropdownEntry.item(
+        icon: Icons.info_outline_rounded,
+        label: tr('Ver créditos'),
+        onTap: () {
+          widget.onDismiss();
+          if (ctx.mounted) unawaited(showSpotifyCredits(ctx, t));
         },
       ));
     }

@@ -47,6 +47,8 @@ dependencies:
   share_plus: ^13.3.1
   crypto: ^3.0.7
   dynamic_color: ^2.1.0
+  # Moving covers, with the video decoder Windows already has.
+  video_player_win: ^3.3.2
 
 dev_dependencies:
   flutter_test:

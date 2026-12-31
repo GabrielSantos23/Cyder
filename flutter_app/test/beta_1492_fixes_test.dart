@@ -149,6 +149,10 @@ class _StubAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
   @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
+  @override
   Track? remoteTrack;
   final _player = _StubPlayerView();
   @override

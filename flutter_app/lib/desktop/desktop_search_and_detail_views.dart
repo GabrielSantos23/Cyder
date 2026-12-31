@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 import '../artist_names.dart' show ArtistNames, artistsOf, splitArtists;
 import '../library_page.dart' show tracksWord;
 import '../local_profile.dart' show profileVersion, toggleArtistFollow;
@@ -13,9 +15,11 @@ import '../album_page.dart'
         AlbumData,
         fetchCatalogAlbum,
         fetchTrackAlbum,
+        forgetSpotifyPlaylist,
         peekCachedCatalogAlbum,
         peekCachedTrackAlbum;
-import '../apple_artist_art.dart' show AppleArtistArt, appleArtistArt;
+import '../apple_artist_art.dart'
+    show AppleArtistArt, appleAlbumMotion, appleArtistArt, appleVideoFile;
 import '../art.dart' show artImage, artProvider, sanitizeRemoteArtUrl;
 import '../artist_page.dart'
     show compactCount, findArtist, showTrackMenu;
@@ -25,7 +29,7 @@ import '../client_album_resolver.dart'
 import '../confirm_dialog.dart' show showPolyConfirmDialog;
 import '../flow_surface.dart' show FlowTextVeil, FlowTrackRowHighlight;
 import '../history.dart' show historyVersion, listenHistory;
-import '../i18n.dart' show tr;
+import '../i18n.dart' show appLang, tr;
 import '../library_page.dart' show playlistsVersion;
 import '../search_source_preset.dart'
     show
@@ -52,7 +56,7 @@ import '../player_extras.dart' show favoritesVersion;
 import '../search_extras.dart' show LyricHitCard, SearchSpotlightCard;
 import '../settings_page.dart' show incognitoOn, tick;
 import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
-import '../spotify_mode.dart' show spotifyActive, spotifySummary;
+import '../spotify_mode.dart';
 import '../src/rust/api/core.dart'
     show Artist, Track;
 import '../src/rust/api/library.dart'
@@ -66,10 +70,16 @@ import '../src/rust/api/library.dart'
         rememberSearch,
         searchHistory;
 import '../src/rust/api/spotify.dart'
-    show SpotifyItem, SpotifySearch, spotifyArtistPlaylists, spotifySearch;
+    hide spotifyLibrary;
+import 'desktop_dialogs.dart' show desktopSolidDialogTheme;
+import 'desktop_library_view.dart' show showDesktopPlaylistNameDialog;
 import 'desktop_motion.dart' show DesktopCascadeItem;
 import 'desktop_theme_tokens.dart';
+import 'motion_cover.dart' show MotionCover;
 import 'library_shelf.dart' show ShelfItem, noteRecent;
+import 'track_drag.dart';
+
+part 'desktop_spotify_views.dart';
 
 PolyAudioHandler? _safeAudio() {
   try {
@@ -265,13 +275,15 @@ enum _SpotifyTab {
   tracks,
   artists,
   albums,
-  playlists;
+  playlists,
+  podcasts;
 
   String get label => switch (this) {
         tracks => tr('Faixas'),
         artists => tr('Artistas'),
         albums => tr('Álbuns'),
         playlists => tr('Playlists'),
+        podcasts => tr('Podcasts'),
       };
 }
 
@@ -602,12 +614,48 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
         }
         if (snap.hasError) return message(friendlyError(snap.error!));
         final found = snap.data;
+        final episodes =
+            _spotifyTab == _SpotifyTab.podcasts ? found!.episodes : const <SpotifyEpisode>[];
         final items = switch (_spotifyTab) {
           _SpotifyTab.artists => found?.artists,
           _SpotifyTab.albums => found?.albums,
+          _SpotifyTab.podcasts => found?.shows,
           _ => found?.playlists,
         };
-        if (items == null || items.isEmpty) return message(tr('Nada encontrado'));
+        if (items == null || (items.isEmpty && episodes.isEmpty)) {
+          return message(tr('Nada encontrado'));
+        }
+        if (episodes.isNotEmpty) {
+          return SliverPadding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, DesktopTokens.pageEndPadding),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                SpotifyItemsGrid(items: items, nav: widget.nav),
+                SliverPadding(
+                  padding: EdgeInsets.only(top: items.isEmpty ? 0 : 28, bottom: 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Text(tr('Episódios'), style: _spotifyHeading(context)),
+                  ),
+                ),
+                SliverList.builder(
+                  itemCount: episodes.length,
+                  itemBuilder: (context, i) => _EpisodeRow(
+                    episode: episodes[i],
+                    showName: true,
+                    current: _isTrackCurrent(episodes[i].track),
+                    playing: _isTrackPlaying(episodes[i].track),
+                    onTap: () => playSpotifyEpisodes(
+                      [episodes[i]],
+                      0,
+                      playing: _isPlaying,
+                      current: _isTrackCurrent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
         return SliverPadding(
           padding: const EdgeInsets.fromLTRB(22, 0, 22, DesktopTokens.pageEndPadding),
           sliver: SpotifyItemsGrid(items: items, nav: widget.nav),
@@ -625,6 +673,7 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
         _recentQueries.isEmpty;
 
     if (emptyAll) {
+      if (spotifyActive.value) return [_SpotifyBrowseStart(nav: widget.nav)];
       return [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 16),
@@ -736,6 +785,10 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
             ],
           ),
         ),
+      if (spotifyActive.value) ...[
+        const SizedBox(height: 28),
+        _SpotifyBrowseStart(nav: widget.nav),
+      ],
     ];
   }
 
@@ -1133,6 +1186,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     _source = _normalizeArtistSource(widget.source);
     _initTrackAudioAndFavs();
     profileVersion.addListener(_refreshFollowState);
+    spotifyLibrary.addListener(_refreshFollowState);
     unawaited(_loadArtist(allowFallback: true));
     unawaited(_loadAlbums(widget.artistName));
     unawaited(_loadPlaylists());
@@ -1174,6 +1228,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     _playlistsScrollCtrl.dispose();
     _tracksScrollCtrl.dispose();
     profileVersion.removeListener(_refreshFollowState);
+    spotifyLibrary.removeListener(_refreshFollowState);
     _disposeTrackAudioAndFavs();
     super.dispose();
   }
@@ -1261,7 +1316,8 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
       final list = await followed();
       final primary = (_artist?.name ?? widget.artistName).trim().toLowerCase();
       final fallback = widget.artistName.trim().toLowerCase();
-      final flw = list.any((a) {
+      final flw = followsOnSpotify(primary) ||
+          list.any((a) {
         final norm = a.name.trim().toLowerCase();
         return norm == primary || norm == fallback;
       });
@@ -1322,7 +1378,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
         }
         final primary = (info?.name ?? name).trim().toLowerCase();
         final fallback = name.trim().toLowerCase();
-        flw = list.any((a) {
+        flw = followsOnSpotify(primary) || list.any((a) {
           final norm = a.name.trim().toLowerCase();
           return norm == primary || norm == fallback;
         });
@@ -1529,6 +1585,10 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
                                 album: _albums[i],
                                 width: _albumSide,
                                 onTap: () => _openAlbum(_albums[i]),
+                                onMenu: _albums[i].source == 'spotify'
+                                    ? (at) => unawaited(_showSpotifyActions(
+                                          context, spotifyItemOf(_albums[i]), at))
+                                    : null,
                               ),
                             ),
                           ),
@@ -1549,10 +1609,18 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
                                 album: spotifySummary(_playlists[i]),
                                 width: _albumSide,
                                 onTap: () => openSpotifyItem(widget.nav, _playlists[i]),
+                                onMenu: (at) => unawaited(
+                                  _showSpotifyActions(context, _playlists[i], at),
+                                ),
                               ),
                             ),
                           ),
                         ],
+                        if (spotifyActive.value)
+                          _ArtistConcerts(
+                            key: ValueKey(widget.artistName),
+                            artist: widget.artistName,
+                          ),
                       ],
                     ),
                   ),
@@ -1597,13 +1665,14 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     final followers = info?.followers ?? '';
     final url = _heroUrl;
     const white = Colors.white;
+    // Faces are in the upper part of these pictures.
+    const framing = Alignment(0, -0.5);
 
     Widget picture = _canLoadArtUrl(url)
         ? Image(
             image: artProvider(url!, size: double.infinity),
             fit: BoxFit.cover,
-            // Faces are in the upper part of these pictures.
-            alignment: const Alignment(0, -0.5),
+            alignment: framing,
             excludeFromSemantics: true,
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
             frameBuilder: (_, child, frame, sync) => sync
@@ -1615,6 +1684,15 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
                   ),
           )
         : const SizedBox.shrink();
+    final video = _apple?.heroVideo;
+    if (video != null) {
+      picture = MotionCover(
+        key: ValueKey(video),
+        find: () => appleVideoFile(video, 1920),
+        alignment: framing,
+        child: picture,
+      );
+    }
     picture = Stack(
       fit: StackFit.expand,
       children: [
@@ -2131,10 +2209,13 @@ class _TopSongTileState extends State<_TopSongTile> {
 
 /// Spotify artists, albums and playlists as cards that open their own screens.
 class SpotifyItemsGrid extends StatelessWidget {
-  const SpotifyItemsGrid({super.key, required this.items, required this.nav});
+  const SpotifyItemsGrid({super.key, required this.items, required this.nav, this.onOpen});
 
   final List<SpotifyItem> items;
   final DesktopNavController nav;
+
+  /// Instead of opening the item's own page.
+  final ValueChanged<SpotifyItem>? onOpen;
 
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
@@ -2157,7 +2238,8 @@ class SpotifyItemsGrid extends StatelessWidget {
       itemBuilder: (context, i) {
         return DesktopArtistAlbumCard(
           album: spotifySummary(items[i]),
-          onTap: () => openSpotifyItem(nav, items[i]),
+          onTap: () => onOpen != null ? onOpen!(items[i]) : openSpotifyItem(nav, items[i]),
+          onMenu: (at) => unawaited(_showSpotifyActions(context, items[i], at)),
         );
       },
     );
@@ -2178,11 +2260,15 @@ class DesktopArtistAlbumCard extends StatefulWidget {
   const DesktopArtistAlbumCard({
     required this.album,
     required this.onTap,
+    this.onMenu,
     this.width = 146,
   });
 
   final ArtistAlbumSummary album;
   final VoidCallback onTap;
+
+  /// A right click, with where it was.
+  final ValueChanged<Offset>? onMenu;
   final double width;
 
   @override
@@ -2198,7 +2284,19 @@ class _DesktopArtistAlbumCardState extends State<DesktopArtistAlbumCard> {
         'single' => tr('Single'),
         'playlist' => tr('Playlist'),
         'artist' => tr('Artista'),
+        'show' => tr('Podcast'),
+        'audiobook' => tr('Audiolivro'),
+        'folder' => tr('Pasta'),
         _ => tr('Álbum'),
+      };
+
+  IconData get _icon => switch (widget.album.kind) {
+        'artist' => Icons.person_rounded,
+        'playlist' => Icons.queue_music_rounded,
+        'show' => Icons.podcasts_rounded,
+        'audiobook' => Icons.menu_book_rounded,
+        'folder' => Icons.folder_rounded,
+        _ => Icons.album_rounded,
       };
 
   @override
@@ -2211,7 +2309,8 @@ class _DesktopArtistAlbumCardState extends State<DesktopArtistAlbumCard> {
     final subParts = <String>[
       if (alb.year != null && alb.year! > 0) '${alb.year}',
       _kindLabel(alb.kind),
-      if (alb.kind == 'playlist' && alb.artist.isNotEmpty) alb.artist,
+      if (const {'playlist', 'show', 'audiobook'}.contains(alb.kind) && alb.artist.isNotEmpty)
+        alb.artist,
     ];
     final subtitle = subParts.join(' · ');
 
@@ -2221,6 +2320,7 @@ class _DesktopArtistAlbumCardState extends State<DesktopArtistAlbumCard> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
+        onSecondaryTapUp: widget.onMenu == null ? null : (d) => widget.onMenu!(d.globalPosition),
         child: SizedBox(
           width: widget.width,
           child: Column(
@@ -2255,7 +2355,7 @@ class _DesktopArtistAlbumCardState extends State<DesktopArtistAlbumCard> {
                                   ),
                                   child: Center(
                                     child: Icon(
-                                      Icons.album_rounded,
+                                      _icon,
                                       size: 40,
                                       color: ink.withValues(alpha: 0.34),
                                     ),
@@ -2362,7 +2462,60 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
   void initState() {
     super.initState();
     _initTrackAudioAndFavs();
+    spotifyLibrary.addListener(_onLibrary);
     _startLoad();
+  }
+
+  void _onLibrary() => setState(() {});
+
+  /// What the page shows, as the Spotify account knows it.
+  SpotifyItem? get _onSpotify {
+    final album = _album;
+    final id = album?.id.split(':') ?? const [];
+    if (!spotifyActive.value || id.length != 3 || id[0] != 'spotify') return null;
+    return savedPlaylist(id[2]) ??
+        SpotifyItem(
+          id: id[2],
+          kind: id[1],
+          name: album!.title,
+          by: album.artist,
+          artwork: album.artwork,
+          year: album.year,
+          canEdit: false,
+          own: false,
+          folder: '',
+        );
+  }
+
+  Future<void> _removeSong(SpotifyItem playlist, Track track) async {
+    await _onAccount(context, () async {
+      await spotifyRemoveFromPlaylist(playlist: playlist.id, ids: [track.id]);
+      forgetSpotifyPlaylist(playlist.id);
+      final album = _album;
+      if (!mounted || album == null) return;
+      setState(() => _album = album.withTracks([
+            for (final t in album.tracks)
+              if (t.id != track.id) t,
+          ]));
+    });
+  }
+
+  /// Puts [song] where [target] is; the order comes back when Spotify refuses it.
+  Future<void> _moveSong(SpotifyItem playlist, Track song, Track target) async {
+    final before = _album;
+    if (before == null) return;
+    final from = before.tracks.indexWhere((t) => t.id == song.id);
+    final to = before.tracks.indexWhere((t) => t.id == target.id);
+    if (from < 0 || to < 0 || from == to) return;
+    final next = [...before.tracks];
+    next.insert(to, next.removeAt(from));
+    final moved = before.withTracks(next);
+    setState(() => _album = moved);
+    final ok = await _onAccount(context, () async {
+      await spotifyMoveInPlaylist(playlist: playlist.id, id: song.id, target: target.id);
+      forgetSpotifyPlaylist(playlist.id);
+    });
+    if (!ok && mounted && _album == moved) setState(() => _album = before);
   }
 
   @override
@@ -2379,6 +2532,7 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
 
   @override
   void dispose() {
+    spotifyLibrary.removeListener(_onLibrary);
     _disposeTrackAudioAndFavs();
     super.dispose();
   }
@@ -2545,8 +2699,17 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
     required String? artUrl,
     required double coverDim,
     required BorderRadius coverRadius,
+    AlbumData? album,
   }) {
     final canArt = _canLoadArtUrl(artUrl);
+    Widget cover = canArt ? artImage(artUrl!, size: coverDim) : const SizedBox.shrink();
+    if (album != null && widget.catalogAlbum?.kind != 'playlist') {
+      cover = MotionCover(
+        key: ValueKey(album.id),
+        find: () => appleAlbumMotion(album.title, splitArtists(album.artist).firstOrNull ?? ''),
+        child: cover,
+      );
+    }
     return Container(
       width: coverDim,
       height: coverDim,
@@ -2573,7 +2736,7 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
           ? ClipRRect(
               borderRadius: coverRadius,
               child: SizedBox.expand(
-                child: artImage(artUrl!, size: coverDim),
+                child: cover,
               ),
             )
           : Center(
@@ -2798,6 +2961,8 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
     }
 
     final tracks = album.tracks;
+    final spotify = _onSpotify;
+    final editable = spotify != null && spotify.canEdit && spotify.id != 'collection';
     final durStr = _formatTotalDuration(tracks);
     final metaLine = [
       tracksWord(tracks.length),
@@ -2832,6 +2997,7 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
             final coverRadius = BorderRadius.circular(12);
             final coverWidget = _buildAlbumCover(
               cs,
+              album: album,
               artUrl: artUrl,
               coverDim: coverDim,
               coverRadius: coverRadius,
@@ -2861,7 +3027,10 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        album.title,
+                        // Renamed here, the page still has the old name.
+                        spotify != null && spotify.own && spotify.name.isNotEmpty
+                            ? spotify.name
+                            : album.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: t.textTheme.headlineLarge?.copyWith(
@@ -2930,6 +3099,7 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                         _safeAudio()?.playList(tracks, 0, shuffle: true);
                       },
                     ),
+                    if (spotify != null) _SpotifyHeroActions(item: spotify, nav: widget.nav),
                     Builder(
                       builder: (ctx) {
                         final isDark =
@@ -3029,7 +3199,9 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
             padding: const EdgeInsets.symmetric(vertical: 42),
             child: Center(
               child: Text(
-                tr('O álbum não tem faixas'),
+                spotify?.kind == 'playlist'
+                    ? tr('Esta playlist ainda não tem músicas')
+                    : tr('O álbum não tem faixas'),
                 style: TextStyle(color: cs.onSurfaceVariant),
               ),
             ),
@@ -3062,8 +3234,14 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                       },
                 onMenu: () {
                   tick();
-                  showTrackMenu(context, tracks[i]);
+                  showTrackMenu(
+                    context,
+                    tracks[i],
+                    onRemove: editable ? () => _removeSong(spotify, tracks[i]) : null,
+                  );
                 },
+                onMoveHere:
+                    editable ? (song) => unawaited(_moveSong(spotify, song, tracks[i])) : null,
               ),
             ),
         ],
@@ -3285,6 +3463,7 @@ class _DesktopTrackRow extends StatefulWidget {
     required this.onMenu,
     this.showArt = true,
     this.fallbackArt,
+    this.onMoveHere,
   });
 
   final int displayNumber;
@@ -3299,6 +3478,9 @@ class _DesktopTrackRow extends StatefulWidget {
   final VoidCallback onMenu;
   final bool showArt;
   final String? fallbackArt;
+
+  /// Another song was dropped here, to take this place.
+  final ValueChanged<Track>? onMoveHere;
 
   @override
   State<_DesktopTrackRow> createState() => _DesktopTrackRowState();
@@ -3318,7 +3500,7 @@ class _DesktopTrackRowState extends State<_DesktopTrackRow> {
         : widget.fallbackArt;
     final canArt = _canLoadArtUrl(artUrl);
 
-    return MouseRegion(
+    final row = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -3524,5 +3706,6 @@ class _DesktopTrackRowState extends State<_DesktopTrackRow> {
       ),
       ),
     );
+    return TrackDrag(track: t, onMoveHere: widget.onMoveHere, child: row);
   }
 }

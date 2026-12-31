@@ -41,12 +41,12 @@ import '../search_source_preset.dart'
 import '../settings_page.dart' show tick;
 import '../silk_wave.dart'
     show DesktopCrossPaneSilkWaveOverlay, DesktopWaveBridge;
-import '../smart_wave.dart' show likedKeysWith, toggleTrackFavoriteWithWave;
+import '../smart_wave.dart' show likedKeysWith, setTracksLiked, toggleTrackFavoriteWithWave;
 import '../snow_overlay.dart';
 import '../spotify_mode.dart';
 import '../src/rust/api/core.dart';
 import '../src/rust/api/library.dart';
-import '../src/rust/api/spotify.dart' show SpotifyItem, spotifyOpen;
+import '../src/rust/api/spotify.dart' show SpotifyCategory, SpotifyItem, spotifyOpen;
 import '../poly_minimal_icons.dart' show PolyIconKind, PolyMinimalIcon;
 import '../theme.dart' show isFlowSurfacePreset, isLavaGlassPreset, themePreset;
 import '../tile_order.dart' show TileOrder;
@@ -54,7 +54,7 @@ import '../wave_collection_page.dart' show DesktopWaveCollectionView;
 import '../auto_playlists.dart' show buildAutoPlaylists;
 import '../wave_collections.dart' show WaveCollection, playWaveCollection;
 import 'desktop_account_view.dart';
-import 'desktop_dialogs.dart' show desktopSolidDialogTheme;
+import 'desktop_dialogs.dart' show addToSpotifyPlaylist, desktopSolidDialogTheme;
 import 'desktop_fullscreen_player.dart';
 import 'desktop_history_view.dart';
 import 'desktop_home_view.dart';
@@ -1815,12 +1815,43 @@ class _DesktopShellState extends State<DesktopShell> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: tr('Nova playlist'),
-                      onPressed: _showCreatePlaylistDialog,
-                      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-                      padding: EdgeInsets.zero,
-                      icon: PolyMinimalIcon(PolyIconKind.plus, size: 18, color: cs.onSurface),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: spotifyActive,
+                      builder: (context, spotify, _) => spotify
+                          ? PopupMenuButton<VoidCallback>(
+                              tooltip: tr('Criar'),
+                              constraints: const BoxConstraints(minWidth: 220),
+                              padding: EdgeInsets.zero,
+                              shape: DesktopTokens.menuShape(context, radius: 16),
+                              color: DesktopTokens.menuSurface(context),
+                              surfaceTintColor: Colors.transparent,
+                              icon: PolyMinimalIcon(PolyIconKind.plus,
+                                  size: 18, color: cs.onSurface),
+                              onSelected: (create) => create(),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: () => unawaited(createOnSpotify(this.context)),
+                                  child: Text(tr('Nova playlist no Spotify')),
+                                ),
+                                PopupMenuItem(
+                                  value: () =>
+                                      unawaited(createOnSpotify(this.context, folder: true)),
+                                  child: Text(tr('Nova pasta no Spotify')),
+                                ),
+                                PopupMenuItem(
+                                  value: _showCreatePlaylistDialog,
+                                  child: Text(tr('Nova playlist neste computador')),
+                                ),
+                              ],
+                            )
+                          : IconButton(
+                              tooltip: tr('Nova playlist'),
+                              onPressed: _showCreatePlaylistDialog,
+                              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                              padding: EdgeInsets.zero,
+                              icon: PolyMinimalIcon(PolyIconKind.plus,
+                                  size: 18, color: cs.onSurface),
+                            ),
                     ),
                   ],
                 ),
@@ -1899,7 +1930,7 @@ class _DesktopShellState extends State<DesktopShell> {
     final spotify = [
       if (spotifyActive.value)
         for (final i in spotifyLibrary.value ?? const <SpotifyItem>[])
-          ShelfItem.catalog(spotifySummary(i)),
+          if (i.kind == 'playlist') ShelfItem.catalog(spotifySummary(i)),
     ];
     final own = [for (final p in _playlists) ShelfItem.playlist(p.id, p.name)];
     final pinned = pinnedShelf.value;
@@ -1971,9 +2002,9 @@ class _DesktopShellState extends State<DesktopShell> {
       ...section('Fixadas', pinned),
       ...section('Recentes', recentShelf.value.where((i) => !pinned.contains(i)), limit: 5),
       ...rowSection('Automáticas', [for (final c in _autoPlaylists.value) _autoRow(c)]),
-      ...section(
+      ...rowSection(
         'Playlists do Spotify',
-        spotify,
+        spotifyActive.value ? _spotifyRows('') : const [],
         extra: spotifyActive.value && spotifyLibraryFailed.value
             ? Align(
                 alignment: Alignment.centerLeft,
@@ -1993,6 +2024,81 @@ class _DesktopShellState extends State<DesktopShell> {
     ];
   }
 
+  /// The account's playlists in [folder], and its folders with their own under them.
+  List<Widget> _spotifyRows(String folder) => [
+        for (final i in spotifyLibrary.value ?? const <SpotifyItem>[])
+          if (i.folder == folder)
+            if (i.kind == 'playlist')
+              ?_shelfRow(ShelfItem.catalog(spotifySummary(i)))
+            else if (i.kind == 'folder') ...[
+              // Folders start closed, so the saved set names the open ones.
+              _folderRow(i, open: closedShelves.value.contains('open:${i.id}')),
+              if (closedShelves.value.contains('open:${i.id}'))
+                Padding(
+                  padding: const EdgeInsets.only(left: 14),
+                  child: Column(children: _spotifyRows(i.id)),
+                ),
+            ],
+      ];
+
+  Widget _folderRow(SpotifyItem folder, {required bool open}) => _ShelfRow(
+        name: folder.name,
+        subtitle: tr('Pasta'),
+        artwork: null,
+        icon: open ? Icons.folder_open_rounded : Icons.folder_rounded,
+        round: false,
+        active: false,
+        playing: false,
+        pinned: false,
+        onTap: () {
+          tick();
+          toggleShelfClosed('open:${folder.id}');
+        },
+        actions: spotifyActions(context, folder),
+      );
+
+  Future<void> _dropOn(String text, Future<(bool, String)> Function() add) async {
+    tick();
+    final messenger = ScaffoldMessenger.of(context);
+    String said;
+    try {
+      said = (await add()).$2;
+    } catch (e) {
+      debugPrint('drop: $e');
+      said = tr('Não deu certo');
+    }
+    messenger.showSnackBar(SnackBar(content: Text(said.isEmpty ? text : said)));
+  }
+
+  /// What a song dropped on the row does; null when it can't take songs.
+  ValueChanged<Track>? _dropAction(PlaylistInfo? own, SpotifyItem? spotify) {
+    if (own != null) {
+      return (t) => unawaited(_dropOn(
+            tr('Adicionado a «{n}»').replaceAll('{n}', own.name),
+            () async {
+              await addTracksToPlaylist(id: own.id, tracks: [t]);
+              playlistsVersion.value++;
+              unawaited(OfflineManager.instance.onTracksAddedToPlaylist(
+                [t],
+                playlistId: own.id,
+                playlistName: own.name,
+              ));
+              return (true, '');
+            },
+          ));
+    }
+    if (spotify == null) return null;
+    if (spotify.id == 'collection') {
+      return (t) => unawaited(_dropOn(tr('Adicionada às curtidas'), () async {
+            await setTracksLiked([t], true);
+            favoritesVersion.value++;
+            return (true, '');
+          }));
+    }
+    if (!spotify.canEdit) return null;
+    return (t) => unawaited(_dropOn('', () => addToSpotifyPlaylist(spotify, [t])));
+  }
+
   Widget _autoRow(WaveCollection c) => _ShelfRow(
         name: c.title,
         subtitle: c.subtitle,
@@ -2000,7 +2106,10 @@ class _DesktopShellState extends State<DesktopShell> {
         icon: c.icon,
         round: false,
         active: _nav.tab == DesktopNavTab.collection &&
-            (_nav.activeCollection as WaveCollection?)?.id == c.id,
+            switch (_nav.activeCollection) {
+              WaveCollection(:final id) => id == c.id,
+              _ => false,
+            },
         playing: _isQueue(c.seedTracks),
         pinned: false,
         onTap: () {
@@ -2019,13 +2128,20 @@ class _DesktopShellState extends State<DesktopShell> {
     if (item.kind == ShelfKind.playlist && own == null) return null;
     if (item.source == 'spotify' && !spotifyActive.value) return null;
     final catalog = item.catalog;
+    final spotify =
+        catalog != null && catalog.source == 'spotify' ? spotifyItemOf(catalog) : null;
+    final show = catalog?.kind == 'show' || catalog?.kind == 'audiobook';
     final kind = switch (item.kind) {
       ShelfKind.artist => tr('Artista'),
       _ when item.isPlaylist => tr('Playlist'),
+      _ when catalog?.kind == 'audiobook' => tr('Audiolivro'),
+      _ when show => tr('Podcast'),
       _ => tr('Álbum'),
     };
     return _ShelfRow(
-      name: own?.name ?? item.title,
+      // Pinned and recent ones keep the name they had when they were opened.
+      name: own?.name ??
+          (spotify != null && spotify.own && spotify.name.isNotEmpty ? spotify.name : item.title),
       subtitle: item.by.isEmpty ? kind : '$kind · ${item.by}',
       artwork: own == null
           ? item.artwork
@@ -2036,6 +2152,7 @@ class _DesktopShellState extends State<DesktopShell> {
           : switch (item.kind) {
               ShelfKind.artist => Icons.person_rounded,
               _ when item.isPlaylist => Icons.queue_music_rounded,
+              _ when show => Icons.podcasts_rounded,
               _ => Icons.album_rounded,
             },
       round: item.kind == ShelfKind.artist,
@@ -2060,12 +2177,14 @@ class _DesktopShellState extends State<DesktopShell> {
       },
       onPlay: own != null
           ? () => unawaited(_playPlaylist(own))
-          : (catalog != null && catalog.source == 'spotify'
+          : (catalog != null && spotify != null && !show
               ? () => unawaited(_playSpotify(catalog))
               : null),
       onRename: own == null ? null : () => unawaited(_renamePlaylist(own)),
       onShare: own == null ? null : () => unawaited(sharePlaylist(context, own)),
       onDelete: own == null ? null : () => unawaited(_deletePlaylist(own)),
+      actions: spotify == null ? const [] : spotifyActions(context, spotify),
+      onDropTrack: _dropAction(own, spotify),
     );
   }
 
@@ -2794,6 +2913,19 @@ class _DesktopShellState extends State<DesktopShell> {
                             ),
                           ),
                           const AudioDevicesButton(),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: spotifyActive,
+                            builder: (context, on, _) => on
+                                ? _TopBarIconButton(
+                                    tooltip: tr('Ouvir com amigos'),
+                                    icon: (fg) => Icon(Icons.group_outlined, size: 18, color: fg),
+                                    onPressed: () {
+                                      tick();
+                                      unawaited(showSpotifyFriends(context));
+                                    },
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
                         ],
                       ),
                       if (_nav.rightSideEnabled) ...[
@@ -3035,6 +3167,12 @@ class _DesktopShellState extends State<DesktopShell> {
           artistName: _nav.activeArtistName ?? '',
           source: _nav.activeArtistSource,
         ),
+      DesktopNavTab.album when const {'show', 'audiobook'}.contains(_nav.activeCatalogAlbum?.kind) =>
+        DesktopSpotifyShowView(
+          key: ValueKey(_nav.activeCatalogAlbum!.id),
+          nav: _nav,
+          show: _nav.activeCatalogAlbum!,
+        ),
       DesktopNavTab.album => (_nav.activeAlbumSeed != null ||
               _nav.activeCatalogAlbum != null)
           ? DesktopAlbumView(
@@ -3049,7 +3187,12 @@ class _DesktopShellState extends State<DesktopShell> {
               nav: _nav,
               collection: _nav.activeCollection! as WaveCollection,
             )
-          : DesktopHomeView(nav: _nav),
+          : _nav.activeCollection is SpotifyCategory
+              ? DesktopSpotifyCategoryView(
+                  nav: _nav,
+                  category: _nav.activeCollection! as SpotifyCategory,
+                )
+              : DesktopHomeView(nav: _nav),
     };
   }
 }
@@ -3160,6 +3303,8 @@ class _ShelfRow extends StatefulWidget {
     this.onRename,
     this.onShare,
     this.onDelete,
+    this.actions = const [],
+    this.onDropTrack,
   });
 
   final String name;
@@ -3178,6 +3323,12 @@ class _ShelfRow extends StatefulWidget {
   final VoidCallback? onRename;
   final VoidCallback? onShare;
   final VoidCallback? onDelete;
+
+  /// What can be done with it on the Spotify account.
+  final List<SpotifyAction> actions;
+
+  /// A song was dragged here.
+  final ValueChanged<Track>? onDropTrack;
 
   @override
   State<_ShelfRow> createState() => _ShelfRowState();
@@ -3206,12 +3357,15 @@ class _ShelfRowState extends State<_ShelfRow> {
             children: [
               Icon(icon, size: 18, color: color),
               const SizedBox(width: 10),
-              Text(label, style: TextStyle(color: color)),
+              Flexible(
+                child: Text(label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color)),
+              ),
             ],
           ),
         );
 
-    return MouseRegion(
+    final row = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: Material(
@@ -3301,6 +3455,9 @@ class _ShelfRowState extends State<_ShelfRow> {
                           item(rename, Icons.edit_outlined, tr('Renomear')),
                         if (widget.onShare case final share?)
                           item(share, Icons.share_rounded, tr('Compartilhar')),
+                        for (final a in widget.actions)
+                          item(() => unawaited(a.run()), a.icon, a.label,
+                              color: a.danger ? cs.error : null),
                         if (widget.onDelete case final delete?) ...[
                           const PopupMenuDivider(),
                           item(delete, Icons.delete_outline_rounded, tr('Excluir'),
@@ -3313,6 +3470,19 @@ class _ShelfRowState extends State<_ShelfRow> {
             ),
           ),
         ),
+      ),
+    );
+    final drop = widget.onDropTrack;
+    if (drop == null) return row;
+    return DragTarget<Track>(
+      onAcceptWithDetails: (d) => drop(d.data),
+      builder: (context, over, _) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(9),
+          border: over.isEmpty ? null : Border.all(color: cs.primary, width: 2),
+        ),
+        child: row,
       ),
     );
   }

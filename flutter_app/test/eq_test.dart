@@ -61,6 +61,10 @@ class _FakeEqAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
   @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
+  @override
   Track? remoteTrack;
   _FakeEqAudioHandler(this._currentTrack) {
     if (_currentTrack != null) {

@@ -9,8 +9,8 @@ import 'library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `item`, `items`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `episode`, `item`, `items`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the login is kept; returns the user already signed in.
 Future<String?> spotifyInit({required String dir}) =>
@@ -44,8 +44,120 @@ Future<SpotifyCollection> spotifyOpen({
   required String id,
 }) => RustLib.instance.api.crateApiSpotifySpotifyOpen(kind: kind, id: id);
 
-Future<List<SpotifyItem>> spotifyPlaylists() =>
-    RustLib.instance.api.crateApiSpotifySpotifyPlaylists();
+/// The liked songs, then every playlist, folder, album, artist and show the user saved.
+Future<List<SpotifyItem>> spotifyLibrary() =>
+    RustLib.instance.api.crateApiSpotifySpotifyLibrary();
+
+/// Saves albums, artists, shows or playlists (`spotify:album:…`) in the library, or takes
+/// them out. Taking out a playlist of the user's own deletes it.
+Future<void> spotifySetSaved({
+  required List<String> uris,
+  required bool saved,
+}) => RustLib.instance.api.crateApiSpotifySpotifySetSaved(
+  uris: uris,
+  saved: saved,
+);
+
+/// Returns the id of the new playlist.
+Future<String> spotifyCreatePlaylist({required String name}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyCreatePlaylist(name: name);
+
+Future<void> spotifyRenamePlaylist({
+  required String playlist,
+  required String name,
+}) => RustLib.instance.api.crateApiSpotifySpotifyRenamePlaylist(
+  playlist: playlist,
+  name: name,
+);
+
+Future<void> spotifyRemoveFromPlaylist({
+  required String playlist,
+  required List<String> ids,
+}) => RustLib.instance.api.crateApiSpotifySpotifyRemoveFromPlaylist(
+  playlist: playlist,
+  ids: ids,
+);
+
+/// Puts the song `id` where the song `target` is.
+Future<void> spotifyMoveInPlaylist({
+  required String playlist,
+  required String id,
+  required String target,
+}) => RustLib.instance.api.crateApiSpotifySpotifyMoveInPlaylist(
+  playlist: playlist,
+  id: id,
+  target: target,
+);
+
+Future<void> spotifyCreateFolder({required String name}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyCreateFolder(name: name);
+
+/// The playlists inside stay in the library.
+Future<void> spotifyDeleteFolder({required String folder}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyDeleteFolder(folder: folder);
+
+/// An empty `folder` takes the playlist out of the one it is in.
+Future<void> spotifyMoveToFolder({
+  required String playlist,
+  required String folder,
+}) => RustLib.instance.api.crateApiSpotifySpotifyMoveToFolder(
+  playlist: playlist,
+  folder: folder,
+);
+
+/// A link that lets who opens it change the playlist; it works for a week.
+Future<String> spotifyCollaborateLink({required String playlist}) => RustLib
+    .instance
+    .api
+    .crateApiSpotifySpotifyCollaborateLink(playlist: playlist);
+
+/// The start of the browse area without `uri`, or one of its categories.
+Future<SpotifyBrowsePage> spotifyBrowse({String? uri}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyBrowse(uri: uri);
+
+/// A podcast or audiobook with its first episodes.
+Future<SpotifyShow> spotifyShow({required String id}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyShow(id: id);
+
+/// The next episodes of a show, from the one at `offset`.
+Future<List<SpotifyEpisode>> spotifyEpisodes({
+  required String show_,
+  required bool audiobook,
+  required int offset,
+}) => RustLib.instance.api.crateApiSpotifySpotifyEpisodes(
+  show_: show_,
+  audiobook: audiobook,
+  offset: offset,
+);
+
+Future<SpotifyCredits> spotifyCredits({required String id}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyCredits(id: id);
+
+/// The artist's next concerts, soonest first.
+Future<List<SpotifyConcert>> spotifyConcerts({required String name}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyConcerts(name: name);
+
+/// What the user's friends heard last, newest first.
+Future<List<SpotifyFriend>> spotifyFriends() =>
+    RustLib.instance.api.crateApiSpotifySpotifyFriends();
+
+/// The link that starts a Blend with who opens it.
+Future<String> spotifyBlendLink() =>
+    RustLib.instance.api.crateApiSpotifySpotifyBlendLink();
+
+/// The Jam the user is in.
+Future<SpotifyJam?> spotifyJam() =>
+    RustLib.instance.api.crateApiSpotifySpotifyJam();
+
+Future<SpotifyJam> spotifyJamStart() =>
+    RustLib.instance.api.crateApiSpotifySpotifyJamStart();
+
+Future<SpotifyJam> spotifyJamJoin({required String link}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyJamJoin(link: link);
+
+/// Ends the Jam when the user is its `host`.
+Future<void> spotifyJamLeave({required String id, required bool host}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyJamLeave(id: id, host: host);
 
 Future<List<SpotifyItem>> spotifyArtistAlbums({required String name}) =>
     RustLib.instance.api.crateApiSpotifySpotifyArtistAlbums(name: name);
@@ -111,7 +223,8 @@ Stream<SpotifyPlayback> spotifyWatch() =>
 Future<void> spotifyTransfer({required String deviceId}) =>
     RustLib.instance.api.crateApiSpotifySpotifyTransfer(deviceId: deviceId);
 
-/// Sends `pause`, `resume`, `skip_next`, `skip_prev` or `seek_to` (`value` in milliseconds)
+/// Sends `pause`, `resume`, `skip_next`, `skip_prev`, `seek_to` (`value` in milliseconds),
+/// `set_shuffling_context`, `set_repeating_context` or `set_repeating_track` (`value` 0 or 1)
 /// to another device of the account.
 Future<void> spotifyControl({
   required String deviceId,
@@ -132,6 +245,61 @@ Future<void> spotifySetVolume({
   volume: volume,
 );
 
+class SpotifyBrowsePage {
+  final String title;
+  final List<SpotifyShelf> shelves;
+  final List<SpotifyCategory> categories;
+
+  const SpotifyBrowsePage({
+    required this.title,
+    required this.shelves,
+    required this.categories,
+  });
+
+  @override
+  int get hashCode => title.hashCode ^ shelves.hashCode ^ categories.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyBrowsePage &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          shelves == other.shelves &&
+          categories == other.categories;
+}
+
+/// A genre, mood or chart to browse.
+class SpotifyCategory {
+  final String uri;
+  final String title;
+  final String? artwork;
+
+  /// `#rrggbb`
+  final String color;
+
+  const SpotifyCategory({
+    required this.uri,
+    required this.title,
+    this.artwork,
+    required this.color,
+  });
+
+  @override
+  int get hashCode =>
+      uri.hashCode ^ title.hashCode ^ artwork.hashCode ^ color.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyCategory &&
+          runtimeType == other.runtimeType &&
+          uri == other.uri &&
+          title == other.title &&
+          artwork == other.artwork &&
+          color == other.color;
+}
+
 class SpotifyCollection {
   final SpotifyItem item;
   final List<Track> tracks;
@@ -148,6 +316,90 @@ class SpotifyCollection {
           runtimeType == other.runtimeType &&
           item == other.item &&
           tracks == other.tracks;
+}
+
+class SpotifyConcert {
+  /// Its page on Spotify's site.
+  final String url;
+  final String title;
+  final String city;
+
+  /// ISO time at the venue.
+  final String date;
+
+  const SpotifyConcert({
+    required this.url,
+    required this.title,
+    required this.city,
+    required this.date,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^ title.hashCode ^ city.hashCode ^ date.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyConcert &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          title == other.title &&
+          city == other.city &&
+          date == other.date;
+}
+
+/// Someone who took part in a song.
+class SpotifyCredit {
+  final String name;
+  final String role;
+
+  /// The heading they go under.
+  final String group;
+
+  /// They have an artist page.
+  final bool artist;
+
+  const SpotifyCredit({
+    required this.name,
+    required this.role,
+    required this.group,
+    required this.artist,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ role.hashCode ^ group.hashCode ^ artist.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyCredit &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          role == other.role &&
+          group == other.group &&
+          artist == other.artist;
+}
+
+class SpotifyCredits {
+  final List<SpotifyCredit> people;
+
+  /// The labels that released it.
+  final List<String> sources;
+
+  const SpotifyCredits({required this.people, required this.sources});
+
+  @override
+  int get hashCode => people.hashCode ^ sources.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyCredits &&
+          runtimeType == other.runtimeType &&
+          people == other.people &&
+          sources == other.sources;
 }
 
 /// A Spotify app or speaker of the account that is online now.
@@ -192,11 +444,88 @@ class SpotifyDevice {
           volume == other.volume;
 }
 
-/// An album, playlist or artist of Spotify.
+/// An episode of a podcast, or a chapter of an audiobook.
+class SpotifyEpisode {
+  /// Plays like any song; its id starts with `episode:`.
+  final Track track;
+  final String description;
+
+  /// `yyyy-mm-dd`; empty for a chapter.
+  final String date;
+
+  /// Where the user stopped.
+  final double resumeSec;
+  final bool finished;
+
+  /// False for what the account must pay for.
+  final bool playable;
+
+  const SpotifyEpisode({
+    required this.track,
+    required this.description,
+    required this.date,
+    required this.resumeSec,
+    required this.finished,
+    required this.playable,
+  });
+
+  @override
+  int get hashCode =>
+      track.hashCode ^
+      description.hashCode ^
+      date.hashCode ^
+      resumeSec.hashCode ^
+      finished.hashCode ^
+      playable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyEpisode &&
+          runtimeType == other.runtimeType &&
+          track == other.track &&
+          description == other.description &&
+          date == other.date &&
+          resumeSec == other.resumeSec &&
+          finished == other.finished &&
+          playable == other.playable;
+}
+
+/// What a friend heard last.
+class SpotifyFriend {
+  final String name;
+  final String? image;
+  final Track track;
+  final PlatformInt64 atMs;
+
+  const SpotifyFriend({
+    required this.name,
+    this.image,
+    required this.track,
+    required this.atMs,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ image.hashCode ^ track.hashCode ^ atMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyFriend &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          image == other.image &&
+          track == other.track &&
+          atMs == other.atMs;
+}
+
+/// An album, playlist, artist, podcast or audiobook of Spotify.
 class SpotifyItem {
   final String id;
 
-  /// `album` | `single` | `ep` | `playlist` | `artist`
+  /// `album` | `single` | `ep` | `playlist` | `artist` | `show` | `audiobook`, and `folder`
+  /// in the library.
   final String kind;
 
   /// Empty for the liked songs (id `collection`).
@@ -208,6 +537,12 @@ class SpotifyItem {
   /// The user may add songs to this playlist (only known in their library).
   final bool canEdit;
 
+  /// The user made this playlist (only known in their library).
+  final bool own;
+
+  /// Id of the folder it is in; empty at the top of the library.
+  final String folder;
+
   const SpotifyItem({
     required this.id,
     required this.kind,
@@ -216,6 +551,8 @@ class SpotifyItem {
     this.artwork,
     this.year,
     this.canEdit = false,
+    this.own = false,
+    this.folder = r"",
   });
 
   @override
@@ -226,7 +563,9 @@ class SpotifyItem {
       by.hashCode ^
       artwork.hashCode ^
       year.hashCode ^
-      canEdit.hashCode;
+      canEdit.hashCode ^
+      own.hashCode ^
+      folder.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -239,7 +578,40 @@ class SpotifyItem {
           by == other.by &&
           artwork == other.artwork &&
           year == other.year &&
-          canEdit == other.canEdit;
+          canEdit == other.canEdit &&
+          own == other.own &&
+          folder == other.folder;
+}
+
+/// A session where friends hear and choose the music together.
+class SpotifyJam {
+  final String id;
+  final String link;
+  final List<String> members;
+
+  /// The user started it.
+  final bool host;
+
+  const SpotifyJam({
+    required this.id,
+    required this.link,
+    required this.members,
+    required this.host,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ link.hashCode ^ members.hashCode ^ host.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyJam &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          link == other.link &&
+          members == other.members &&
+          host == other.host;
 }
 
 /// What the account plays, on any of its devices.
@@ -254,6 +626,9 @@ class SpotifyPlayback {
 
   /// Where the song was when this was reported.
   final double positionSec;
+  final bool shuffle;
+  final bool repeat;
+  final bool repeatOne;
 
   const SpotifyPlayback({
     required this.devices,
@@ -264,6 +639,9 @@ class SpotifyPlayback {
     this.artwork,
     required this.durationSec,
     required this.positionSec,
+    required this.shuffle,
+    required this.repeat,
+    required this.repeatOne,
   });
 
   static Future<SpotifyPlayback> default_() =>
@@ -278,7 +656,10 @@ class SpotifyPlayback {
       artist.hashCode ^
       artwork.hashCode ^
       durationSec.hashCode ^
-      positionSec.hashCode;
+      positionSec.hashCode ^
+      shuffle.hashCode ^
+      repeat.hashCode ^
+      repeatOne.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -292,7 +673,10 @@ class SpotifyPlayback {
           artist == other.artist &&
           artwork == other.artwork &&
           durationSec == other.durationSec &&
-          positionSec == other.positionSec;
+          positionSec == other.positionSec &&
+          shuffle == other.shuffle &&
+          repeat == other.repeat &&
+          repeatOne == other.repeatOne;
 }
 
 class SpotifySearch {
@@ -300,17 +684,26 @@ class SpotifySearch {
   final List<SpotifyItem> artists;
   final List<SpotifyItem> albums;
   final List<SpotifyItem> playlists;
+  final List<SpotifyItem> shows;
+  final List<SpotifyEpisode> episodes;
 
   const SpotifySearch({
     required this.tracks,
     required this.artists,
     required this.albums,
     required this.playlists,
+    required this.shows,
+    required this.episodes,
   });
 
   @override
   int get hashCode =>
-      tracks.hashCode ^ artists.hashCode ^ albums.hashCode ^ playlists.hashCode;
+      tracks.hashCode ^
+      artists.hashCode ^
+      albums.hashCode ^
+      playlists.hashCode ^
+      shows.hashCode ^
+      episodes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -320,7 +713,9 @@ class SpotifySearch {
           tracks == other.tracks &&
           artists == other.artists &&
           albums == other.albums &&
-          playlists == other.playlists;
+          playlists == other.playlists &&
+          shows == other.shows &&
+          episodes == other.episodes;
 }
 
 /// A titled row of the user's Spotify home.
@@ -340,4 +735,42 @@ class SpotifyShelf {
           runtimeType == other.runtimeType &&
           title == other.title &&
           items == other.items;
+}
+
+/// A podcast or an audiobook.
+class SpotifyShow {
+  final SpotifyItem item;
+  final String description;
+  final bool saved;
+  final List<SpotifyEpisode> episodes;
+
+  /// How many there are, loaded or not.
+  final int total;
+
+  const SpotifyShow({
+    required this.item,
+    required this.description,
+    required this.saved,
+    required this.episodes,
+    required this.total,
+  });
+
+  @override
+  int get hashCode =>
+      item.hashCode ^
+      description.hashCode ^
+      saved.hashCode ^
+      episodes.hashCode ^
+      total.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SpotifyShow &&
+          runtimeType == other.runtimeType &&
+          item == other.item &&
+          description == other.description &&
+          saved == other.saved &&
+          episodes == other.episodes &&
+          total == other.total;
 }

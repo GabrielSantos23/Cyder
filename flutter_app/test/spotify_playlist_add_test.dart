@@ -5,7 +5,7 @@ import 'package:waveform/i18n.dart' show tr;
 import 'package:waveform/spotify_mode.dart';
 import 'package:waveform/src/rust/api/core.dart' show Track;
 import 'package:waveform/src/rust/api/library.dart' show PlaylistInfo;
-import 'package:waveform/src/rust/api/spotify.dart';
+import 'package:waveform/src/rust/api/spotify.dart' hide spotifyLibrary;
 import 'package:waveform/src/rust/frb_generated.dart';
 
 class _Core implements RustLibApi {

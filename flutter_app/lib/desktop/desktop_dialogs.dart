@@ -39,6 +39,7 @@ import '../smart_wave.dart'
 import '../wave_taste_picker.dart'
     show WaveFollowedArtistsPreview, showWaveTastePickerDialog;
 import '../src/rust/api/core.dart' show Track;
+import '../album_page.dart' show forgetSpotifyPlaylist;
 import '../spotify_mode.dart' show spotifyActive, spotifyLibrary;
 import '../src/rust/api/spotify.dart' show SpotifyItem, spotifyAddToPlaylist;
 import '../src/rust/api/library.dart'
@@ -52,6 +53,7 @@ import '../src/rust/api/library.dart'
 import '../theme.dart' show isFlowSurfacePreset;
 import '../tile_order.dart' show TileOrder;
 import '../wave_sheet.dart' show StreakFireIcon, waveCharLabel, waveMoodLabel;
+import 'desktop_search_and_detail_views.dart' show createOnSpotify;
 import 'desktop_theme_tokens.dart' show DesktopTokens;
 
 PolyAudioHandler? _safeAudio() {
@@ -2440,6 +2442,25 @@ Future<bool> showDesktopAddToPlaylistDialog(
   return added == true;
 }
 
+/// Adds [tracks] to a playlist of the account; says whether it worked, and what to tell.
+Future<(bool, String)> addToSpotifyPlaylist(SpotifyItem p, List<Track> tracks) async {
+  try {
+    final ids = await spotifyTrackIds(tracks);
+    if (ids.isEmpty) return (false, tr('O Spotify não tem esta música'));
+    final added = await spotifyAddToPlaylist(playlist: p.id, ids: ids.toList());
+    forgetSpotifyPlaylist(p.id);
+    final text = added == 0
+        ? tr('Já está em «{n}»')
+        : added == 1
+            ? tr('Adicionado a «{n}»')
+            : tr('{k} → «{n}»').replaceAll('{k}', tracksWord(added));
+    return (true, text.replaceAll('{n}', p.name));
+  } catch (e) {
+    debugPrint('spotify playlist: $e');
+    return (false, tr('Não deu certo'));
+  }
+}
+
 class _DesktopAddToPlaylistDialog extends StatefulWidget {
   const _DesktopAddToPlaylistDialog({
     required this.initialPlaylists,
@@ -2528,26 +2549,7 @@ class _DesktopAddToPlaylistDialogState
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final nav = Navigator.of(context);
-    String text;
-    var done = false;
-    try {
-      final ids = await spotifyTrackIds(widget.tracks);
-      if (ids.isEmpty) {
-        text = tr('O Spotify não tem esta música');
-      } else {
-        final added = await spotifyAddToPlaylist(playlist: p.id, ids: ids.toList());
-        done = true;
-        text = (added == 0
-                ? tr('Já está em «{n}»')
-                : added == 1
-                    ? tr('Adicionado a «{n}»')
-                    : tr('{k} → «{n}»').replaceAll('{k}', tracksWord(added)))
-            .replaceAll('{n}', p.name);
-      }
-    } catch (e) {
-      debugPrint('spotify playlist: $e');
-      text = tr('Não deu certo');
-    }
+    final (done, text) = await addToSpotifyPlaylist(p, widget.tracks);
     if (!mounted) return;
     if (done) {
       nav.pop(true);
@@ -2796,6 +2798,25 @@ class _DesktopAddToPlaylistDialogState
                             setState(() => _creatingNew = true);
                           },
                   ),
+                  if (spotifyActive.value)
+                    ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      tileColor: Colors.transparent,
+                      leading: _dialogIconBadge(cs, Icons.add_rounded),
+                      title: Text(
+                        tr('Nova playlist no Spotify'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      onTap: _busy
+                          ? null
+                          : () async {
+                              tick();
+                              final made = await createOnSpotify(context);
+                              if (made != null && mounted) await _addToSpotify(made);
+                            },
+                    ),
                   if (shown.isEmpty && shownSpotify.isEmpty && qLower.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(

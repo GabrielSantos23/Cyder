@@ -28,6 +28,10 @@ import 'package:waveform/main.dart' show audio;
 import 'package:waveform/src/rust/api/core.dart';
 import 'package:waveform/src/rust/api/library.dart';
 import 'package:waveform/src/rust/frb_generated.dart';
+import 'package:waveform/src/rust/api/spotify.dart' show SpotifyItem;
+import 'package:waveform/spotify_mode.dart' show spotifyActive, spotifyLibrary;
+import 'package:waveform/desktop/library_shelf.dart' show closedShelves;
+import 'package:waveform/desktop/track_drag.dart';
 import 'package:waveform/theme.dart';
 import 'package:waveform/tile_order.dart';
 import 'support/web_core.dart';
@@ -111,6 +115,10 @@ class _FakeResizePlayer implements AudioPlayer, PolyPlayerView {
 class _FakeResizeAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
+  @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
   @override
   Track? remoteTrack;
   _FakeResizeAudioHandler(List<Track> list) : tracks = List<Track>.of(list) {
@@ -199,6 +207,28 @@ class _FakeResizeAudioHandler extends BaseAudioHandler
 class _FakeSidebarCore extends WebRustCore {
   final Map<String, String> settings = {};
   final List<(String key, String value)> settingWrites = [];
+
+  final List<String> dropped = [];
+  @override
+  Future<int> crateApiLibraryAddTracksToPlaylist({required String id, required List<Track> tracks}) async {
+    dropped.add('app $id');
+    return tracks.length;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    final a = invocation.namedArguments;
+    switch (invocation.memberName) {
+      case #crateApiSpotifySpotifyMatch:
+        return Future<String?>.value('sp');
+      case #crateApiSpotifySpotifyAddToPlaylist:
+        dropped.add('spotify ${a[#playlist]} ${a[#ids]}');
+        return Future<int>.value(1);
+      case #crateApiSpotifySpotifySetActive:
+        return null;
+    }
+    return super.noSuchMethod(invocation);
+  }
 
   static const Track sampleTrackA = Track(
     source: 'soundcloud',
@@ -475,6 +505,69 @@ void main() {
       outerSetState(() => tickersEnabled = true);
       await tester.pump();
       expect(find.byKey(const ValueKey('pane_body')), findsOneWidget);
+    });
+
+    testWidgets('a song dragged onto a playlist of the sidebar is added to it', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      SpotifyItem item(String id, String kind, String name, {bool own = true, String folder = ''}) =>
+          SpotifyItem(id: id, kind: kind, name: name, by: 'eu', canEdit: own, own: own, folder: folder);
+      spotifyActive.value = true;
+      spotifyLibrary.value = [
+        item('o', 'playlist', 'Dos outros', own: false),
+        item('f', 'folder', 'Treino'),
+        item('q', 'playlist', 'Corrida', folder: 'f'),
+        item('al', 'album', 'Um disco', own: false),
+      ];
+      addTearDown(() {
+        spotifyActive.value = false;
+        spotifyLibrary.value = null;
+        closedShelves.value = const {};
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: polyTheme(resolveAccentColor('violet')),
+          home: const Stack(
+            children: [
+              DesktopShell(),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: TrackDrag(
+                  track: _FakeSidebarCore.sampleTrackA,
+                  child: Material(child: SizedBox.square(dimension: 60, child: Text('SONG'))),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final list = find.byKey(const ValueKey('desktop_library_list'));
+      Finder row(String name) => find.descendant(of: list, matching: find.text(name));
+      expect(row('Um disco'), findsNothing, reason: 'the sidebar has only playlists');
+      expect(row('Corrida'), findsNothing);
+      await tester.tap(row('Treino'));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      Future<void> dropOn(String name) async {
+        final g = await tester.startGesture(tester.getCenter(find.text('SONG')), kind: PointerDeviceKind.mouse);
+        await g.moveBy(const Offset(-40, 0));
+        await g.moveTo(tester.getCenter(row(name)));
+        await tester.pump();
+        await g.up();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      await dropOn('Corrida');
+      await dropOn('Dos outros');
+      await dropOn('Very Long Playlist Name For Narrow Sidebar Testing');
+      expect(fakeCore.dropped, ['spotify q [sp]', 'app pl_resize_1']);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('Left & right sidebar hide/show buttons recover and work after hiddenToTray / TickerMode(enabled: false)', (tester) async {

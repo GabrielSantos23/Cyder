@@ -32,7 +32,7 @@ import 'lyric_hit.dart'
         mergeNearbyLyricsLines,
         parseLrcContent;
 import 'lyric_sources.dart';
-import 'spotify_mode.dart' show spotifyActive;
+import 'spotify_mode.dart' show isEpisode, spotifyActive;
 import 'src/rust/api/core.dart' show Track;
 import 'src/rust/api/spotify.dart' show spotifyIsrc, spotifyLyrics, spotifyMatch;
 import 'word_lyrics.dart';
@@ -1962,7 +1962,7 @@ Future<(LyricsData, String?)?> resolveLyricsLocally(
   (LyricsData, String?)? anchorInitial,
   bool forceNetworkReload = false,
 }) async {
-  if (t.title.trim().isEmpty && t.artist.trim().isEmpty) return null;
+  if (isEpisode(t) || (t.title.trim().isEmpty && t.artist.trim().isEmpty)) return null;
   await loadLyricSources();
 
   final generation = _sourcesGeneration;

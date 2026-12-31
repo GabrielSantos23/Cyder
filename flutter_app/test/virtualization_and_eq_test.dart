@@ -99,6 +99,10 @@ class _FakeAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
   @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
+  @override
   Track? remoteTrack;
   _FakeAudioHandler(List<Track> initial) : tracks = List<Track>.of(initial) {
     final items = tracks.map(toItem).toList();

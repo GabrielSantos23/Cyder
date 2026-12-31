@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.11.1';
 
   @override
-  int get rustContentHash => 104917966;
+  int get rustContentHash => -1724203109;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -284,11 +284,39 @@ abstract class RustLibApi extends BaseApi {
     required String name,
   });
 
+  Future<String> crateApiSpotifySpotifyBlendLink();
+
+  Future<SpotifyBrowsePage> crateApiSpotifySpotifyBrowse({String? uri});
+
+  Future<String> crateApiSpotifySpotifyCollaborateLink({
+    required String playlist,
+  });
+
+  Future<List<SpotifyConcert>> crateApiSpotifySpotifyConcerts({
+    required String name,
+  });
+
   Future<void> crateApiSpotifySpotifyControl({
     required String deviceId,
     required String command,
     PlatformInt64? value,
   });
+
+  Future<void> crateApiSpotifySpotifyCreateFolder({required String name});
+
+  Future<String> crateApiSpotifySpotifyCreatePlaylist({required String name});
+
+  Future<SpotifyCredits> crateApiSpotifySpotifyCredits({required String id});
+
+  Future<void> crateApiSpotifySpotifyDeleteFolder({required String folder});
+
+  Future<List<SpotifyEpisode>> crateApiSpotifySpotifyEpisodes({
+    required String show_,
+    required bool audiobook,
+    required int offset,
+  });
+
+  Future<List<SpotifyFriend>> crateApiSpotifySpotifyFriends();
 
   Future<List<SpotifyShelf>> crateApiSpotifySpotifyHome({
     required String timeZone,
@@ -297,6 +325,19 @@ abstract class RustLibApi extends BaseApi {
   Future<String?> crateApiSpotifySpotifyInit({required String dir});
 
   Future<String?> crateApiSpotifySpotifyIsrc({required String id});
+
+  Future<SpotifyJam?> crateApiSpotifySpotifyJam();
+
+  Future<SpotifyJam> crateApiSpotifySpotifyJamJoin({required String link});
+
+  Future<void> crateApiSpotifySpotifyJamLeave({
+    required String id,
+    required bool host,
+  });
+
+  Future<SpotifyJam> crateApiSpotifySpotifyJamStart();
+
+  Future<List<SpotifyItem>> crateApiSpotifySpotifyLibrary();
 
   Future<List<String>> crateApiSpotifySpotifyLikedIds();
 
@@ -311,6 +352,17 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
+  Future<void> crateApiSpotifySpotifyMoveInPlaylist({
+    required String playlist,
+    required String id,
+    required String target,
+  });
+
+  Future<void> crateApiSpotifySpotifyMoveToFolder({
+    required String playlist,
+    required String folder,
+  });
+
   Future<SpotifyCollection> crateApiSpotifySpotifyOpen({
     required String kind,
     required String id,
@@ -318,7 +370,15 @@ abstract class RustLibApi extends BaseApi {
 
   Future<SpotifyPlayback> crateApiSpotifySpotifyPlaybackDefault();
 
-  Future<List<SpotifyItem>> crateApiSpotifySpotifyPlaylists();
+  Future<void> crateApiSpotifySpotifyRemoveFromPlaylist({
+    required String playlist,
+    required List<String> ids,
+  });
+
+  Future<void> crateApiSpotifySpotifyRenamePlaylist({
+    required String playlist,
+    required String name,
+  });
 
   Future<SpotifySearch> crateApiSpotifySpotifySearch({required String query});
 
@@ -331,10 +391,17 @@ abstract class RustLibApi extends BaseApi {
     required bool liked,
   });
 
+  Future<void> crateApiSpotifySpotifySetSaved({
+    required List<String> uris,
+    required bool saved,
+  });
+
   Future<void> crateApiSpotifySpotifySetVolume({
     required String deviceId,
     required double volume,
   });
+
+  Future<SpotifyShow> crateApiSpotifySpotifyShow({required String id});
 
   Future<SpotifyCollection?> crateApiSpotifySpotifyTrackAlbum({
     required String source,
@@ -2265,6 +2332,124 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<String> crateApiSpotifySpotifyBlendLink() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 61,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyBlendLinkConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyBlendLinkConstMeta =>
+      const TaskConstMeta(debugName: "spotify_blend_link", argNames: []);
+
+  @override
+  Future<SpotifyBrowsePage> crateApiSpotifySpotifyBrowse({String? uri}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_opt_String(uri, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 62,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_spotify_browse_page,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyBrowseConstMeta,
+        argValues: [uri],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyBrowseConstMeta =>
+      const TaskConstMeta(debugName: "spotify_browse", argNames: ["uri"]);
+
+  @override
+  Future<String> crateApiSpotifySpotifyCollaborateLink({
+    required String playlist,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(playlist, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 63,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyCollaborateLinkConstMeta,
+        argValues: [playlist],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyCollaborateLinkConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_collaborate_link",
+        argNames: ["playlist"],
+      );
+
+  @override
+  Future<List<SpotifyConcert>> crateApiSpotifySpotifyConcerts({
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 64,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_spotify_concert,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyConcertsConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyConcertsConstMeta =>
+      const TaskConstMeta(debugName: "spotify_concerts", argNames: ["name"]);
+
+  @override
   Future<void> crateApiSpotifySpotifyControl({
     required String deviceId,
     required String command,
@@ -2280,7 +2465,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 65,
             port: port_,
           );
         },
@@ -2302,6 +2487,191 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiSpotifySpotifyCreateFolder({required String name}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 66,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyCreateFolderConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyCreateFolderConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_create_folder",
+        argNames: ["name"],
+      );
+
+  @override
+  Future<String> crateApiSpotifySpotifyCreatePlaylist({required String name}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 67,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyCreatePlaylistConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyCreatePlaylistConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_create_playlist",
+        argNames: ["name"],
+      );
+
+  @override
+  Future<SpotifyCredits> crateApiSpotifySpotifyCredits({required String id}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 68,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_spotify_credits,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyCreditsConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyCreditsConstMeta =>
+      const TaskConstMeta(debugName: "spotify_credits", argNames: ["id"]);
+
+  @override
+  Future<void> crateApiSpotifySpotifyDeleteFolder({required String folder}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(folder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 69,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyDeleteFolderConstMeta,
+        argValues: [folder],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyDeleteFolderConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_delete_folder",
+        argNames: ["folder"],
+      );
+
+  @override
+  Future<List<SpotifyEpisode>> crateApiSpotifySpotifyEpisodes({
+    required String show_,
+    required bool audiobook,
+    required int offset,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(show_, serializer);
+          sse_encode_bool(audiobook, serializer);
+          sse_encode_u_32(offset, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 70,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_spotify_episode,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyEpisodesConstMeta,
+        argValues: [show_, audiobook, offset],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyEpisodesConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_episodes",
+        argNames: ["show_", "audiobook", "offset"],
+      );
+
+  @override
+  Future<List<SpotifyFriend>> crateApiSpotifySpotifyFriends() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 71,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_spotify_friend,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyFriendsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyFriendsConstMeta =>
+      const TaskConstMeta(debugName: "spotify_friends", argNames: []);
+
+  @override
   Future<List<SpotifyShelf>> crateApiSpotifySpotifyHome({
     required String timeZone,
   }) {
@@ -2313,7 +2683,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 72,
             port: port_,
           );
         },
@@ -2341,7 +2711,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 73,
             port: port_,
           );
         },
@@ -2369,7 +2739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 74,
             port: port_,
           );
         },
@@ -2388,6 +2758,150 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "spotify_isrc", argNames: ["id"]);
 
   @override
+  Future<SpotifyJam?> crateApiSpotifySpotifyJam() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 75,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_spotify_jam,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyJamConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyJamConstMeta =>
+      const TaskConstMeta(debugName: "spotify_jam", argNames: []);
+
+  @override
+  Future<SpotifyJam> crateApiSpotifySpotifyJamJoin({required String link}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(link, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 76,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_spotify_jam,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyJamJoinConstMeta,
+        argValues: [link],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyJamJoinConstMeta =>
+      const TaskConstMeta(debugName: "spotify_jam_join", argNames: ["link"]);
+
+  @override
+  Future<void> crateApiSpotifySpotifyJamLeave({
+    required String id,
+    required bool host,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          sse_encode_bool(host, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 77,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyJamLeaveConstMeta,
+        argValues: [id, host],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyJamLeaveConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_jam_leave",
+        argNames: ["id", "host"],
+      );
+
+  @override
+  Future<SpotifyJam> crateApiSpotifySpotifyJamStart() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 78,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_spotify_jam,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyJamStartConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyJamStartConstMeta =>
+      const TaskConstMeta(debugName: "spotify_jam_start", argNames: []);
+
+  @override
+  Future<List<SpotifyItem>> crateApiSpotifySpotifyLibrary() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 79,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_spotify_item,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyLibraryConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyLibraryConstMeta =>
+      const TaskConstMeta(debugName: "spotify_library", argNames: []);
+
+  @override
   Future<List<String>> crateApiSpotifySpotifyLikedIds() {
     return handler.executeNormal(
       NormalTask(
@@ -2396,7 +2910,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 65,
+            funcId: 80,
             port: port_,
           );
         },
@@ -2423,7 +2937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 66,
+            funcId: 81,
             port: port_,
           );
         },
@@ -2450,7 +2964,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 67,
+            funcId: 82,
             port: port_,
           );
         },
@@ -2478,7 +2992,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 83,
             port: port_,
           );
         },
@@ -2510,7 +3024,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 69,
+            funcId: 84,
             port: port_,
           );
         },
@@ -2532,6 +3046,78 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiSpotifySpotifyMoveInPlaylist({
+    required String playlist,
+    required String id,
+    required String target,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(playlist, serializer);
+          sse_encode_String(id, serializer);
+          sse_encode_String(target, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 85,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyMoveInPlaylistConstMeta,
+        argValues: [playlist, id, target],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyMoveInPlaylistConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_move_in_playlist",
+        argNames: ["playlist", "id", "target"],
+      );
+
+  @override
+  Future<void> crateApiSpotifySpotifyMoveToFolder({
+    required String playlist,
+    required String folder,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(playlist, serializer);
+          sse_encode_String(folder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 86,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyMoveToFolderConstMeta,
+        argValues: [playlist, folder],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyMoveToFolderConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_move_to_folder",
+        argNames: ["playlist", "folder"],
+      );
+
+  @override
   Future<SpotifyCollection> crateApiSpotifySpotifyOpen({
     required String kind,
     required String id,
@@ -2545,7 +3131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 70,
+            funcId: 87,
             port: port_,
           );
         },
@@ -2572,7 +3158,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 88,
             port: port_,
           );
         },
@@ -2591,31 +3177,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "spotify_playback_default", argNames: []);
 
   @override
-  Future<List<SpotifyItem>> crateApiSpotifySpotifyPlaylists() {
+  Future<void> crateApiSpotifySpotifyRemoveFromPlaylist({
+    required String playlist,
+    required List<String> ids,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(playlist, serializer);
+          sse_encode_list_String(ids, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 89,
             port: port_,
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_list_spotify_item,
+          decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_AnyhowException,
         ),
-        constMeta: kCrateApiSpotifySpotifyPlaylistsConstMeta,
-        argValues: [],
+        constMeta: kCrateApiSpotifySpotifyRemoveFromPlaylistConstMeta,
+        argValues: [playlist, ids],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiSpotifySpotifyPlaylistsConstMeta =>
-      const TaskConstMeta(debugName: "spotify_playlists", argNames: []);
+  TaskConstMeta get kCrateApiSpotifySpotifyRemoveFromPlaylistConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_remove_from_playlist",
+        argNames: ["playlist", "ids"],
+      );
+
+  @override
+  Future<void> crateApiSpotifySpotifyRenamePlaylist({
+    required String playlist,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(playlist, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 90,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyRenamePlaylistConstMeta,
+        argValues: [playlist, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyRenamePlaylistConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_rename_playlist",
+        argNames: ["playlist", "name"],
+      );
 
   @override
   Future<SpotifySearch> crateApiSpotifySpotifySearch({required String query}) {
@@ -2627,7 +3256,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 91,
             port: port_,
           );
         },
@@ -2652,7 +3281,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(active, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 74)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 92)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2678,7 +3307,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(english, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 75)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 93)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2711,7 +3340,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 76,
+            funcId: 94,
             port: port_,
           );
         },
@@ -2733,6 +3362,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiSpotifySpotifySetSaved({
+    required List<String> uris,
+    required bool saved,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_String(uris, serializer);
+          sse_encode_bool(saved, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 95,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifySetSavedConstMeta,
+        argValues: [uris, saved],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifySetSavedConstMeta =>
+      const TaskConstMeta(
+        debugName: "spotify_set_saved",
+        argNames: ["uris", "saved"],
+      );
+
+  @override
   Future<void> crateApiSpotifySpotifySetVolume({
     required String deviceId,
     required double volume,
@@ -2746,7 +3410,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 77,
+            funcId: 96,
             port: port_,
           );
         },
@@ -2768,6 +3432,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<SpotifyShow> crateApiSpotifySpotifyShow({required String id}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 97,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_spotify_show,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSpotifySpotifyShowConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSpotifySpotifyShowConstMeta =>
+      const TaskConstMeta(debugName: "spotify_show", argNames: ["id"]);
+
+  @override
   Future<SpotifyCollection?> crateApiSpotifySpotifyTrackAlbum({
     required String source,
     required String id,
@@ -2787,7 +3479,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 98,
             port: port_,
           );
         },
@@ -2818,7 +3510,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 99,
             port: port_,
           );
         },
@@ -2851,7 +3543,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 80,
+              funcId: 100,
               port: port_,
             );
           },
@@ -2880,7 +3572,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 101,
             port: port_,
           );
         },
@@ -2907,7 +3599,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 102,
             port: port_,
           );
         },
@@ -2935,7 +3627,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 103,
             port: port_,
           );
         },
@@ -2963,7 +3655,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 104,
             port: port_,
           );
         },
@@ -2991,7 +3683,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 105,
             port: port_,
           );
         },
@@ -3029,7 +3721,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 106,
             port: port_,
           );
         },
@@ -3058,7 +3750,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 107,
             port: port_,
           );
         },
@@ -3090,7 +3782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 108,
             port: port_,
           );
         },
@@ -3121,7 +3813,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 89,
+            funcId: 109,
             port: port_,
           );
         },
@@ -3145,7 +3837,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 90)!;
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 110,
+          )!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_record_f_64_u_32,
@@ -3171,7 +3867,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 111,
             port: port_,
           );
         },
@@ -3198,7 +3894,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 112,
             port: port_,
           );
         },
@@ -3223,7 +3919,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(pid, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 93)!;
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 113,
+          )!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -3255,7 +3955,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 114,
             port: port_,
           );
         },
@@ -3286,7 +3986,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 115,
             port: port_,
           );
         },
@@ -3314,7 +4014,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 116,
             port: port_,
           );
         },
@@ -3342,7 +4042,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 117,
             port: port_,
           );
         },
@@ -3374,7 +4074,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 98,
+            funcId: 118,
             port: port_,
           );
         },
@@ -3405,7 +4105,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 119,
             port: port_,
           );
         },
@@ -3444,7 +4144,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 120,
             port: port_,
           );
         },
@@ -3479,7 +4179,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 101,
+            funcId: 121,
             port: port_,
           );
         },
@@ -3514,7 +4214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 122,
             port: port_,
           );
         },
@@ -3545,7 +4245,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 103,
+            funcId: 123,
             port: port_,
           );
         },
@@ -3572,7 +4272,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 124,
             port: port_,
           );
         },
@@ -3676,6 +4376,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SpotifyCollection dco_decode_box_autoadd_spotify_collection(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_spotify_collection(raw);
+  }
+
+  @protected
+  SpotifyJam dco_decode_box_autoadd_spotify_jam(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_spotify_jam(raw);
   }
 
   @protected
@@ -3817,9 +4523,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SpotifyCategory> dco_decode_list_spotify_category(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spotify_category).toList();
+  }
+
+  @protected
+  List<SpotifyConcert> dco_decode_list_spotify_concert(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spotify_concert).toList();
+  }
+
+  @protected
+  List<SpotifyCredit> dco_decode_list_spotify_credit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spotify_credit).toList();
+  }
+
+  @protected
   List<SpotifyDevice> dco_decode_list_spotify_device(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_spotify_device).toList();
+  }
+
+  @protected
+  List<SpotifyEpisode> dco_decode_list_spotify_episode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spotify_episode).toList();
+  }
+
+  @protected
+  List<SpotifyFriend> dco_decode_list_spotify_friend(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_spotify_friend).toList();
   }
 
   @protected
@@ -3903,6 +4639,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpotifyJam? dco_decode_opt_box_autoadd_spotify_jam(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_spotify_jam(raw);
+  }
+
+  @protected
   Track? dco_decode_opt_box_autoadd_track(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_track(raw);
@@ -3979,6 +4721,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpotifyBrowsePage dco_decode_spotify_browse_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SpotifyBrowsePage(
+      title: dco_decode_String(arr[0]),
+      shelves: dco_decode_list_spotify_shelf(arr[1]),
+      categories: dco_decode_list_spotify_category(arr[2]),
+    );
+  }
+
+  @protected
+  SpotifyCategory dco_decode_spotify_category(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SpotifyCategory(
+      uri: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      artwork: dco_decode_opt_String(arr[2]),
+      color: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
   SpotifyCollection dco_decode_spotify_collection(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3987,6 +4756,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return SpotifyCollection(
       item: dco_decode_spotify_item(arr[0]),
       tracks: dco_decode_list_track(arr[1]),
+    );
+  }
+
+  @protected
+  SpotifyConcert dco_decode_spotify_concert(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SpotifyConcert(
+      url: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      city: dco_decode_String(arr[2]),
+      date: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  SpotifyCredit dco_decode_spotify_credit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SpotifyCredit(
+      name: dco_decode_String(arr[0]),
+      role: dco_decode_String(arr[1]),
+      group: dco_decode_String(arr[2]),
+      artist: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  SpotifyCredits dco_decode_spotify_credits(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SpotifyCredits(
+      people: dco_decode_list_spotify_credit(arr[0]),
+      sources: dco_decode_list_String(arr[1]),
     );
   }
 
@@ -4006,11 +4815,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpotifyEpisode dco_decode_spotify_episode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return SpotifyEpisode(
+      track: dco_decode_track(arr[0]),
+      description: dco_decode_String(arr[1]),
+      date: dco_decode_String(arr[2]),
+      resumeSec: dco_decode_f_64(arr[3]),
+      finished: dco_decode_bool(arr[4]),
+      playable: dco_decode_bool(arr[5]),
+    );
+  }
+
+  @protected
+  SpotifyFriend dco_decode_spotify_friend(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SpotifyFriend(
+      name: dco_decode_String(arr[0]),
+      image: dco_decode_opt_String(arr[1]),
+      track: dco_decode_track(arr[2]),
+      atMs: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
   SpotifyItem dco_decode_spotify_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return SpotifyItem(
       id: dco_decode_String(arr[0]),
       kind: dco_decode_String(arr[1]),
@@ -4019,6 +4858,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       artwork: dco_decode_opt_String(arr[4]),
       year: dco_decode_opt_box_autoadd_i_32(arr[5]),
       canEdit: dco_decode_bool(arr[6]),
+      own: dco_decode_bool(arr[7]),
+      folder: dco_decode_String(arr[8]),
+    );
+  }
+
+  @protected
+  SpotifyJam dco_decode_spotify_jam(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SpotifyJam(
+      id: dco_decode_String(arr[0]),
+      link: dco_decode_String(arr[1]),
+      members: dco_decode_list_String(arr[2]),
+      host: dco_decode_bool(arr[3]),
     );
   }
 
@@ -4026,8 +4881,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SpotifyPlayback dco_decode_spotify_playback(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SpotifyPlayback(
       devices: dco_decode_list_spotify_device(arr[0]),
       playing: dco_decode_bool(arr[1]),
@@ -4037,6 +4892,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       artwork: dco_decode_opt_String(arr[5]),
       durationSec: dco_decode_f_64(arr[6]),
       positionSec: dco_decode_f_64(arr[7]),
+      shuffle: dco_decode_bool(arr[8]),
+      repeat: dco_decode_bool(arr[9]),
+      repeatOne: dco_decode_bool(arr[10]),
     );
   }
 
@@ -4044,13 +4902,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SpotifySearch dco_decode_spotify_search(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return SpotifySearch(
       tracks: dco_decode_list_track(arr[0]),
       artists: dco_decode_list_spotify_item(arr[1]),
       albums: dco_decode_list_spotify_item(arr[2]),
       playlists: dco_decode_list_spotify_item(arr[3]),
+      shows: dco_decode_list_spotify_item(arr[4]),
+      episodes: dco_decode_list_spotify_episode(arr[5]),
     );
   }
 
@@ -4063,6 +4923,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return SpotifyShelf(
       title: dco_decode_String(arr[0]),
       items: dco_decode_list_spotify_item(arr[1]),
+    );
+  }
+
+  @protected
+  SpotifyShow dco_decode_spotify_show(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return SpotifyShow(
+      item: dco_decode_spotify_item(arr[0]),
+      description: dco_decode_String(arr[1]),
+      saved: dco_decode_bool(arr[2]),
+      episodes: dco_decode_list_spotify_episode(arr[3]),
+      total: dco_decode_u_32(arr[4]),
     );
   }
 
@@ -4233,6 +5108,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_spotify_collection(deserializer));
+  }
+
+  @protected
+  SpotifyJam sse_decode_box_autoadd_spotify_jam(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_spotify_jam(deserializer));
   }
 
   @protected
@@ -4422,6 +5303,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SpotifyCategory> sse_decode_list_spotify_category(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpotifyCategory>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spotify_category(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SpotifyConcert> sse_decode_list_spotify_concert(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpotifyConcert>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spotify_concert(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SpotifyCredit> sse_decode_list_spotify_credit(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpotifyCredit>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spotify_credit(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<SpotifyDevice> sse_decode_list_spotify_device(
     SseDeserializer deserializer,
   ) {
@@ -4431,6 +5354,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <SpotifyDevice>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_spotify_device(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SpotifyEpisode> sse_decode_list_spotify_episode(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpotifyEpisode>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spotify_episode(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SpotifyFriend> sse_decode_list_spotify_friend(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SpotifyFriend>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_spotify_friend(deserializer));
     }
     return ans_;
   }
@@ -4576,6 +5527,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpotifyJam? sse_decode_opt_box_autoadd_spotify_jam(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_spotify_jam(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Track? sse_decode_opt_box_autoadd_track(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -4648,6 +5612,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpotifyBrowsePage sse_decode_spotify_browse_page(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_shelves = sse_decode_list_spotify_shelf(deserializer);
+    var var_categories = sse_decode_list_spotify_category(deserializer);
+    return SpotifyBrowsePage(
+      title: var_title,
+      shelves: var_shelves,
+      categories: var_categories,
+    );
+  }
+
+  @protected
+  SpotifyCategory sse_decode_spotify_category(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_uri = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_artwork = sse_decode_opt_String(deserializer);
+    var var_color = sse_decode_String(deserializer);
+    return SpotifyCategory(
+      uri: var_uri,
+      title: var_title,
+      artwork: var_artwork,
+      color: var_color,
+    );
+  }
+
+  @protected
   SpotifyCollection sse_decode_spotify_collection(
     SseDeserializer deserializer,
   ) {
@@ -4655,6 +5649,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_item = sse_decode_spotify_item(deserializer);
     var var_tracks = sse_decode_list_track(deserializer);
     return SpotifyCollection(item: var_item, tracks: var_tracks);
+  }
+
+  @protected
+  SpotifyConcert sse_decode_spotify_concert(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_url = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_city = sse_decode_String(deserializer);
+    var var_date = sse_decode_String(deserializer);
+    return SpotifyConcert(
+      url: var_url,
+      title: var_title,
+      city: var_city,
+      date: var_date,
+    );
+  }
+
+  @protected
+  SpotifyCredit sse_decode_spotify_credit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_role = sse_decode_String(deserializer);
+    var var_group = sse_decode_String(deserializer);
+    var var_artist = sse_decode_bool(deserializer);
+    return SpotifyCredit(
+      name: var_name,
+      role: var_role,
+      group: var_group,
+      artist: var_artist,
+    );
+  }
+
+  @protected
+  SpotifyCredits sse_decode_spotify_credits(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_people = sse_decode_list_spotify_credit(deserializer);
+    var var_sources = sse_decode_list_String(deserializer);
+    return SpotifyCredits(people: var_people, sources: var_sources);
   }
 
   @protected
@@ -4675,6 +5707,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SpotifyEpisode sse_decode_spotify_episode(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_track = sse_decode_track(deserializer);
+    var var_description = sse_decode_String(deserializer);
+    var var_date = sse_decode_String(deserializer);
+    var var_resumeSec = sse_decode_f_64(deserializer);
+    var var_finished = sse_decode_bool(deserializer);
+    var var_playable = sse_decode_bool(deserializer);
+    return SpotifyEpisode(
+      track: var_track,
+      description: var_description,
+      date: var_date,
+      resumeSec: var_resumeSec,
+      finished: var_finished,
+      playable: var_playable,
+    );
+  }
+
+  @protected
+  SpotifyFriend sse_decode_spotify_friend(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_image = sse_decode_opt_String(deserializer);
+    var var_track = sse_decode_track(deserializer);
+    var var_atMs = sse_decode_i_64(deserializer);
+    return SpotifyFriend(
+      name: var_name,
+      image: var_image,
+      track: var_track,
+      atMs: var_atMs,
+    );
+  }
+
+  @protected
   SpotifyItem sse_decode_spotify_item(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -4684,6 +5750,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_artwork = sse_decode_opt_String(deserializer);
     var var_year = sse_decode_opt_box_autoadd_i_32(deserializer);
     var var_canEdit = sse_decode_bool(deserializer);
+    var var_own = sse_decode_bool(deserializer);
+    var var_folder = sse_decode_String(deserializer);
     return SpotifyItem(
       id: var_id,
       kind: var_kind,
@@ -4692,6 +5760,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       artwork: var_artwork,
       year: var_year,
       canEdit: var_canEdit,
+      own: var_own,
+      folder: var_folder,
+    );
+  }
+
+  @protected
+  SpotifyJam sse_decode_spotify_jam(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_link = sse_decode_String(deserializer);
+    var var_members = sse_decode_list_String(deserializer);
+    var var_host = sse_decode_bool(deserializer);
+    return SpotifyJam(
+      id: var_id,
+      link: var_link,
+      members: var_members,
+      host: var_host,
     );
   }
 
@@ -4706,6 +5791,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_artwork = sse_decode_opt_String(deserializer);
     var var_durationSec = sse_decode_f_64(deserializer);
     var var_positionSec = sse_decode_f_64(deserializer);
+    var var_shuffle = sse_decode_bool(deserializer);
+    var var_repeat = sse_decode_bool(deserializer);
+    var var_repeatOne = sse_decode_bool(deserializer);
     return SpotifyPlayback(
       devices: var_devices,
       playing: var_playing,
@@ -4715,6 +5803,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       artwork: var_artwork,
       durationSec: var_durationSec,
       positionSec: var_positionSec,
+      shuffle: var_shuffle,
+      repeat: var_repeat,
+      repeatOne: var_repeatOne,
     );
   }
 
@@ -4725,11 +5816,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_artists = sse_decode_list_spotify_item(deserializer);
     var var_albums = sse_decode_list_spotify_item(deserializer);
     var var_playlists = sse_decode_list_spotify_item(deserializer);
+    var var_shows = sse_decode_list_spotify_item(deserializer);
+    var var_episodes = sse_decode_list_spotify_episode(deserializer);
     return SpotifySearch(
       tracks: var_tracks,
       artists: var_artists,
       albums: var_albums,
       playlists: var_playlists,
+      shows: var_shows,
+      episodes: var_episodes,
     );
   }
 
@@ -4739,6 +5834,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_items = sse_decode_list_spotify_item(deserializer);
     return SpotifyShelf(title: var_title, items: var_items);
+  }
+
+  @protected
+  SpotifyShow sse_decode_spotify_show(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_item = sse_decode_spotify_item(deserializer);
+    var var_description = sse_decode_String(deserializer);
+    var var_saved = sse_decode_bool(deserializer);
+    var var_episodes = sse_decode_list_spotify_episode(deserializer);
+    var var_total = sse_decode_u_32(deserializer);
+    return SpotifyShow(
+      item: var_item,
+      description: var_description,
+      saved: var_saved,
+      episodes: var_episodes,
+      total: var_total,
+    );
   }
 
   @protected
@@ -4930,6 +6042,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_spotify_jam(
+    SpotifyJam self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_spotify_jam(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_track(Track self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_track(self, serializer);
@@ -5092,6 +6213,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_spotify_category(
+    List<SpotifyCategory> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spotify_category(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_spotify_concert(
+    List<SpotifyConcert> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spotify_concert(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_spotify_credit(
+    List<SpotifyCredit> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spotify_credit(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_spotify_device(
     List<SpotifyDevice> self,
     SseSerializer serializer,
@@ -5100,6 +6257,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_spotify_device(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_spotify_episode(
+    List<SpotifyEpisode> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spotify_episode(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_spotify_friend(
+    List<SpotifyFriend> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_spotify_friend(item, serializer);
     }
   }
 
@@ -5239,6 +6420,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_spotify_jam(
+    SpotifyJam? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_spotify_jam(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_track(Track? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -5304,6 +6498,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_spotify_browse_page(
+    SpotifyBrowsePage self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_list_spotify_shelf(self.shelves, serializer);
+    sse_encode_list_spotify_category(self.categories, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_category(
+    SpotifyCategory self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.uri, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_opt_String(self.artwork, serializer);
+    sse_encode_String(self.color, serializer);
+  }
+
+  @protected
   void sse_encode_spotify_collection(
     SpotifyCollection self,
     SseSerializer serializer,
@@ -5311,6 +6528,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_spotify_item(self.item, serializer);
     sse_encode_list_track(self.tracks, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_concert(
+    SpotifyConcert self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.url, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.city, serializer);
+    sse_encode_String(self.date, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_credit(SpotifyCredit self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.role, serializer);
+    sse_encode_String(self.group, serializer);
+    sse_encode_bool(self.artist, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_credits(
+    SpotifyCredits self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_spotify_credit(self.people, serializer);
+    sse_encode_list_String(self.sources, serializer);
   }
 
   @protected
@@ -5324,6 +6572,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_spotify_episode(
+    SpotifyEpisode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_track(self.track, serializer);
+    sse_encode_String(self.description, serializer);
+    sse_encode_String(self.date, serializer);
+    sse_encode_f_64(self.resumeSec, serializer);
+    sse_encode_bool(self.finished, serializer);
+    sse_encode_bool(self.playable, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_friend(SpotifyFriend self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.image, serializer);
+    sse_encode_track(self.track, serializer);
+    sse_encode_i_64(self.atMs, serializer);
+  }
+
+  @protected
   void sse_encode_spotify_item(SpotifyItem self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -5333,6 +6604,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.artwork, serializer);
     sse_encode_opt_box_autoadd_i_32(self.year, serializer);
     sse_encode_bool(self.canEdit, serializer);
+    sse_encode_bool(self.own, serializer);
+    sse_encode_String(self.folder, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_jam(SpotifyJam self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.link, serializer);
+    sse_encode_list_String(self.members, serializer);
+    sse_encode_bool(self.host, serializer);
   }
 
   @protected
@@ -5349,6 +6631,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.artwork, serializer);
     sse_encode_f_64(self.durationSec, serializer);
     sse_encode_f_64(self.positionSec, serializer);
+    sse_encode_bool(self.shuffle, serializer);
+    sse_encode_bool(self.repeat, serializer);
+    sse_encode_bool(self.repeatOne, serializer);
   }
 
   @protected
@@ -5358,6 +6643,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_spotify_item(self.artists, serializer);
     sse_encode_list_spotify_item(self.albums, serializer);
     sse_encode_list_spotify_item(self.playlists, serializer);
+    sse_encode_list_spotify_item(self.shows, serializer);
+    sse_encode_list_spotify_episode(self.episodes, serializer);
   }
 
   @protected
@@ -5365,6 +6652,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.title, serializer);
     sse_encode_list_spotify_item(self.items, serializer);
+  }
+
+  @protected
+  void sse_encode_spotify_show(SpotifyShow self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_spotify_item(self.item, serializer);
+    sse_encode_String(self.description, serializer);
+    sse_encode_bool(self.saved, serializer);
+    sse_encode_list_spotify_episode(self.episodes, serializer);
+    sse_encode_u_32(self.total, serializer);
   }
 
   @protected

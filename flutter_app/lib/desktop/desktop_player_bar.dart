@@ -23,7 +23,7 @@ import '../anim_settings.dart'
 import '../app_gradient.dart' show appGradient;
 import '../art.dart' show artImage;
 import '../artist_page.dart' show shareTrack, showTrackMenu;
-import '../audio.dart' show PolyAudioHandler;
+import '../audio.dart' show PolyAudioHandler, ShuffleMode;
 import '../i18n.dart' show tr;
 import '../lava_glass.dart';
 import '../main.dart' show audio;
@@ -50,9 +50,24 @@ import 'desktop_motion.dart'
 import 'desktop_progress_bar.dart';
 import 'desktop_theme_tokens.dart';
 import 'desktop_window_chrome.dart' show DesktopWindowDragArea;
+import 'motion_cover.dart' show MotionCover;
 import 'win_platform_service.dart';
 
 part 'desktop_mini_player.dart';
+
+/// The cover of what plays, moving when Apple Music has it so.
+Widget _playingCover(PolyAudioHandler? handler, Track? track, String art, double size) {
+  final cover = artImage(art, size: size);
+  if (handler == null || track == null) return cover;
+  return StreamBuilder<bool>(
+    stream: handler.player.playingStream,
+    builder: (_, playing) => MotionCover.song(
+      track,
+      playing: playing.data ?? handler.player.playing,
+      child: cover,
+    ),
+  );
+}
 
 PolyAudioHandler? _safeAudio() {
   try {
@@ -1296,7 +1311,7 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: artUrl != null && artUrl.isNotEmpty
-                    ? artImage(artUrl, size: _coverSize)
+                    ? _playingCover(handler, track, artUrl, _coverSize)
                     : Center(
                         child: _startingWave
                             ? const SizedBox.square(
@@ -1422,17 +1437,17 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
       mainAxisSize: MainAxisSize.min,
       children: [
         if (handler != null)
-          ValueListenableBuilder<bool>(
-            valueListenable: handler.shuffleOn,
+          ValueListenableBuilder<ShuffleMode>(
+            valueListenable: handler.shuffleShown,
             builder: (context, shuf, _) => _BarIconButton(
-              tooltip: tr('Aleatório'),
-              icon: Icons.shuffle_rounded,
-              minimalIcon: PolyIconKind.shuffle,
+              tooltip: shuf == ShuffleMode.smart ? tr('Aleatório inteligente') : tr('Aleatório'),
+              icon: shuf == ShuffleMode.smart ? Icons.auto_awesome_rounded : Icons.shuffle_rounded,
+              minimalIcon: shuf == ShuffleMode.smart ? null : PolyIconKind.shuffle,
               iconSize: 17.5,
-              active: shuf,
+              active: shuf != ShuffleMode.off,
               onPressed: () {
                 tick();
-                handler.toggleShuffle();
+                handler.cycleShuffle();
               },
             ),
           )

@@ -259,6 +259,15 @@ void main() {
     });
   });
 
+  test('an episode plays on Soloist, and never as something else', () async {
+    final url = 'http://127.0.0.1:1/t/token/spotify/'
+        '${'episode:$_id'.codeUnits.map((c) => c.toRadixString(16)).join()}';
+    expect(spotifyUriFromProxy(url), 'spotify:episode:$_id');
+    final off = SoloistBridge(inner, SoloistService());
+    await expectLater(off.load(0, url, 0), throwsException);
+    expect(inner.calls, isEmpty);
+  });
+
   test('uses the app engine when Soloist does not start the track', () async {
     await bridge.load(0, _url, 12);
     await bridge.play(0);

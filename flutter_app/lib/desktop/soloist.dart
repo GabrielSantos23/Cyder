@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../src/rust/api/library.dart' show getSetting, setSetting;
 import '../src/rust/api/win_audio.dart' show winAudioListenTo;
+import '../i18n.dart' show tr;
 import 'win_just_audio.dart';
 import 'win_platform_service.dart';
 
@@ -587,8 +588,11 @@ class SoloistService extends ChangeNotifier implements RemotePlayback {
   return (s[2], id);
 }
 
-String? _trackUri(String? id) =>
-    id != null && RegExp(r'^[A-Za-z0-9]{22}$').hasMatch(id) ? 'spotify:track:$id' : null;
+/// An episode's id comes as `episode:<id>`.
+String? _trackUri(String? id) {
+  if (id == null || !RegExp(r'^(episode:)?[A-Za-z0-9]{22}$').hasMatch(id)) return null;
+  return id.startsWith('episode:') ? 'spotify:$id' : 'spotify:track:$id';
+}
 
 /// `spotify:track:<id>` for the proxy URL of a Spotify track, else null.
 String? spotifyUriFromProxy(String url) {
@@ -712,6 +716,10 @@ class SoloistBridge implements WinAudioBridge {
     _svc.reportFallback();
     _decks[deck] = null;
     _release(deck);
+    // The other sources only have songs.
+    if (d.uri.startsWith('spotify:episode:')) {
+      throw Exception(tr('O Spotify não conseguiu tocar este episódio'));
+    }
     await _inner.load(deck, d.url, d.pos);
     if (gen == _gen[deck] && _wantPlay[deck]) await _inner.play(deck);
   }
@@ -747,6 +755,9 @@ class SoloistBridge implements WinAudioBridge {
     }
     if (uri == null) {
       _decks[deck] = null;
+      if (spotifyUriFromProxy(urlOrPath)?.startsWith('spotify:episode:') ?? false) {
+        throw Exception(tr('O Spotify não conseguiu tocar este episódio'));
+      }
       return _inner.load(deck, urlOrPath, initialPosSec);
     }
     _decks[deck] = _SpotifyDeck(uri, urlOrPath, initialPosSec);

@@ -192,6 +192,8 @@ class WinPlatformService {
     }
   }
 
+  Future<bool> canPlayVideo() async => await _invoke<bool>('canPlayVideo') ?? false;
+
   Future<void> init() async {
     if (_inited) return;
     _inited = true;

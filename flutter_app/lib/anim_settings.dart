@@ -54,6 +54,7 @@ const String animQualitySettingKey = 'ui_anim_quality';
 const String animPausePolicySettingKey = 'ui_anim_pause_policy';
 const String progressBarCompanionSettingKey = 'ui_desktop_progress_companion';
 const String snowEnabledSettingKey = 'ui_ny_snow_v1';
+const String motionCoversSettingKey = 'ui_motion_covers';
 
 /// Active global animation quality tier (defaults to smooth «Fluido»).
 final ValueNotifier<AnimationQuality> animQuality =
@@ -69,6 +70,9 @@ final ValueNotifier<ProgressBarCompanion> progressBarCompanion =
 
 /// Festive New Year snowfall UI overlay toggle (enabled by default).
 final ValueNotifier<bool> snowEnabled = ValueNotifier<bool>(true);
+
+/// Apple Music's moving covers in place of the still ones (enabled by default).
+final ValueNotifier<bool> motionCovers = ValueNotifier<bool>(true);
 
 AnimationQuality parseAnimQuality(String? raw) => switch (raw?.trim()) {
   'reduced' => AnimationQuality.reduced,
@@ -127,6 +131,9 @@ Future<void> loadAnimQuality() async {
       await getSetting(key: snowEnabledSettingKey),
     );
   } catch (_) {}
+  try {
+    motionCovers.value = await getSetting(key: motionCoversSettingKey) != '0';
+  } catch (_) {}
   animQuality.value = loaded;
   animPausePolicy.value = loadedPause;
   progressBarCompanion.value = loadedCompanion;
@@ -161,6 +168,13 @@ Future<void> setProgressBarCompanion(ProgressBarCompanion next) async {
   }
   try {
     await setSetting(key: progressBarCompanionSettingKey, value: next.name);
+  } catch (_) {}
+}
+
+Future<void> setMotionCovers(bool next) async {
+  motionCovers.value = next;
+  try {
+    await setSetting(key: motionCoversSettingKey, value: next ? '1' : '0');
   } catch (_) {}
 }
 

@@ -20,7 +20,7 @@ import 'local_http.dart' show createLocalDirectHttpClient;
 import 'music_folder.dart' show isPlaceholderOfflineTrack;
 import 'settings_page.dart' show incognitoOn;
 import 'smart_wave.dart' show recordWaveOutcome, smartWave;
-import 'spotify_mode.dart' show SpotifyElsewhere, spotifyActive;
+import 'spotify_mode.dart' show SpotifyElsewhere, isEpisode, spotifyActive;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart' show getSetting, importedTracks, recordListen, setSetting;
 
@@ -1008,7 +1008,7 @@ class PolyPlayerView {
   Stream<Duration?> get durationStream => _h._durationCtrl.stream;
   int? get currentIndex => _h._currentIdx;
   Stream<int?> get currentIndexStream => _h._indexCtrl.stream;
-  LoopMode get loopMode => _h._effectiveLoopMode;
+  LoopMode get loopMode => _h._onDevice ? _h._elsewhere.loopMode : _h._effectiveLoopMode;
   Stream<LoopMode> get loopModeStream => _h._loopModeCtrl.stream;
   double get speed => _h._ap.speed;
   ProcessingState get processingState => _h.remoteTrack != null
@@ -1106,11 +1106,27 @@ class PolyPlayerView {
 
 }
 
+enum ShuffleMode { off, on, smart }
+
+/// Puts a song of [more] after every third one of [queue].
+List<Track> mixSuggestions(List<Track> queue, List<Track> more, {int every = 3}) {
+  final out = <Track>[];
+  final next = more.iterator;
+  for (final (i, t) in queue.indexed) {
+    out.add(t);
+    if ((i + 1) % every == 0 && next.moveNext()) out.add(next.current);
+  }
+  return out;
+}
+
 class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   final SoloistService _soloist = SoloistService.instance;
   late final SpotifyElsewhere _elsewhere = SpotifyElsewhere(appPlaying: () => !_restoredUnloaded && _ap.playing);
   RemotePlayback get _remote => _soloist.remote ? _soloist : _elsewhere;
+
+  /// The player controls a phone or another device now.
+  bool get _onDevice => remoteTrack != null && !_soloist.remote;
 
   void _endRemote() {
     _soloist.endRemote();
@@ -1165,7 +1181,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     try {
       t = await trackFromLink(
         source: 'spotify',
-        id: uri.split(':').last,
+        id: uri.contains(':episode:') ? 'episode:${uri.split(':').last}' : uri.split(':').last,
         title: _remote.title,
         artist: _remote.artist,
         artwork: _remote.artwork,
@@ -1215,6 +1231,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _posCtrl.add(player.position);
     _durationCtrl.add(player.duration);
     _indexCtrl.add(player.currentIndex);
+    _loopModeCtrl.add(player.loopMode);
+    _showShuffle();
   }
 
   void _broadcastRemote() {
@@ -2580,6 +2598,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
     _activeDeck = incomingDeckIdx;
     _fadingDeck = outgoingDeck;
+    // A song that ends just before the fade does must not start the next one again.
+    unawaited(outgoingDeck.removeAudioSourceRange(curIdx + 1, tracks.length).catchError((_) {}));
 
     windowStart += keepBack;
     tracks = subTracks;
@@ -2736,6 +2756,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   DateTime? _lastFetchRetry;
 
   PolyAudioHandler() {
+    shuffleOn.addListener(_showShuffle);
     _soloist.addListener(_onRemote);
     _elsewhere.addListener(_onRemote);
     SoloistBridge.onRemoteControl = (playing) {
@@ -2979,6 +3000,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       ((durationSec > 0 && durationSec < 60 ? durationSec / 2.0 : 30.0) * 1000).round();
 
   void _recordListen(Track t, double durationSec) {
+    // The history and the statistics are about music.
+    if (isEpisode(t)) return;
     if (incognitoOn.value || isPlaceholderOfflineTrack(t.title, t.artist)) return;
     final seconds = durationSec > 0 ? durationSec : 30.0;
     recordListen(artist: t.artist, seconds: seconds)
@@ -3011,8 +3034,10 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<List<Track>> Function()? _more;
   bool _loadingMore = false;
 
-  Future<List<Track>> _radio() {
+  Future<List<Track>> _radio() async {
     final last = tracks.last;
+    // Nothing follows the last episode chosen.
+    if (isEpisode(last)) return const [];
     return related(source: last.source, id: last.id);
   }
 
@@ -3487,8 +3512,10 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     bool wave = false,
     bool? shuffle,
     bool applySourceOverrides = true,
+    Duration startAt = Duration.zero,
   }) async {
     _endRemote();
+    _suggested = null;
     final playGen = ++_gen;
     _markTrackSwitch();
     _cancelPendingErrorRecovery();
@@ -3568,7 +3595,11 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _registerTracksMeta(window);
     _loadingGen = playGen;
     try {
-      await _ap.setAudioSources(window.map(_source).toList(), initialIndex: playIdx - start);
+      await _ap.setAudioSources(
+        window.map(_source).toList(),
+        initialIndex: playIdx - start,
+        initialPosition: startAt,
+      );
     } catch (e) {
       if (playGen != _gen || isBenignPlaybackError(e)) {
         _logDiag('set_sources_interrupted [$firstKey]: $e');
@@ -3623,14 +3654,64 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _extend(playIdx - start);
   }
 
+  /// What the shuffle button shows: the queue's state, or the other device's.
+  late final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(_shuffleNow);
+  ShuffleMode get _shuffleNow => _onDevice
+      ? (_elsewhere.shuffle ? ShuffleMode.on : ShuffleMode.off)
+      : _suggested != null
+          ? ShuffleMode.smart
+          : shuffleOn.value
+              ? ShuffleMode.on
+              : ShuffleMode.off;
+  void _showShuffle() => shuffleShown.value = _shuffleNow;
+
+  /// Keys of the songs Smart Shuffle put in the queue; null while it is off.
+  Set<String>? _suggested;
+  bool isSuggested(Track t) => _suggested?.contains(_key(t)) ?? false;
+
+  /// Turns the shuffle on, then mixes in songs that go with the list, then off.
+  Future<void> cycleShuffle() async {
+    if (_onDevice) return _elsewhere.toggleShuffle();
+    final list = _unshuffledFull;
+    final smart = shuffleOn.value && _suggested == null && spotifyActive.value && !isWave;
+    if (smart && list != null && list.length > 1 && !list.any(isEpisode)) {
+      if (await _addSuggestions(list)) return;
+    }
+    return toggleShuffle();
+  }
+
+  /// Returns false when nothing was found.
+  Future<bool> _addSuggestions(List<Track> list) async {
+    final gen = _gen;
+    _suggested = {};
+    _showShuffle();
+    final known = {for (final t in list) _key(t)};
+    final seeds = ([...list]..shuffle()).take(4);
+    final found = await Future.wait([
+      for (final t in seeds) related(source: t.source, id: t.id).catchError((_) => <Track>[]),
+    ]);
+    if (gen != _gen || _suggested == null) return true;
+    final more = [
+      for (final l in found)
+        for (final t in l.take(10))
+          if (known.add(_key(t))) t,
+    ]..shuffle();
+    if (more.isEmpty) {
+      _suggested = null;
+      return false;
+    }
+    _suggested = {for (final t in more) _key(t)};
+    final idx = (_currentIdx ?? 0).clamp(0, tracks.length - 1);
+    await _replaceUpcoming(idx, mixSuggestions([...tracks.sublist(idx + 1), ..._pending], more));
+    return true;
+  }
+
   Future<void> toggleShuffle() async {
-    _resetPreparedCrossfade();
+    _suggested = null;
     final want = !shuffleOn.value;
     shuffleOn.value = want;
-    if (tracks.isEmpty) return;
+    if (tracks.isEmpty) return _resetPreparedCrossfade();
 
-    final gen = ++_gen;
-    _userQueuedCount = 0;
     final safeIdx = (_currentIdx ?? 0).clamp(0, tracks.length - 1);
     final cur = tracks[safeIdx];
     final rng = math.Random();
@@ -3656,9 +3737,11 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     } else {
       if (_unshuffledFull != null && _unshuffledFull!.isNotEmpty) {
         final origIdx = _unshuffledFull!.indexWhere((t) => t.source == cur.source && t.id == cur.id);
-        nextTracks = origIdx >= 0 && origIdx + 1 < _unshuffledFull!.length
-            ? List<Track>.of(_unshuffledFull!.sublist(origIdx + 1))
-            : const <Track>[];
+        final played = {for (final t in tracks.take(safeIdx + 1)) _key(t)};
+        nextTracks = origIdx >= 0
+            ? _unshuffledFull!.sublist(origIdx + 1)
+            // A suggested song has no place in the list: what was not heard yet follows it.
+            : _unshuffledFull!.where((t) => !played.contains(_key(t))).toList();
       } else if (_preShuffleUpcoming != null) {
         final playedKeys = {
           for (var k = 0; k <= safeIdx; k++) '${tracks[k].source}:${tracks[k].id}',
@@ -3671,7 +3754,13 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         nextTracks = <Track>[...tracks.sublist(safeIdx + 1), ..._pending];
       }
     }
+    await _replaceUpcoming(safeIdx, nextTracks);
+  }
 
+  Future<void> _replaceUpcoming(int safeIdx, List<Track> nextTracks) async {
+    _resetPreparedCrossfade();
+    final gen = ++_gen;
+    _userQueuedCount = 0;
     for (var idx = tracks.length - 1; idx > safeIdx; idx--) {
       if (gen != _gen || idx >= tracks.length) return;
       tracks.removeAt(idx);
@@ -4092,6 +4181,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> cycleRepeat() async {
+    if (_onDevice) return _elsewhere.cycleRepeat();
     final cur = _effectiveLoopMode;
     if (cur == LoopMode.off) {
       _loopAll = true;

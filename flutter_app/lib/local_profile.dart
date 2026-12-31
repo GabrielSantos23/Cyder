@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path_provider/path_provider.dart' show getApplicationSupportDirectory;
 
 import 'search_source_preset.dart' show normalizeArtistSource;
-import 'spotify_mode.dart' show spotifyUser;
+import 'spotify_mode.dart' show followOnSpotify, spotifyActive, spotifyUser;
 import 'src/rust/api/library.dart' show followArtist, followed, getSetting, setSetting, unfollowArtist;
 
 /// Bumped when something shown on the profile changed, so screens reload.
@@ -83,6 +83,9 @@ Future<void> toggleArtistFollow({
 }) async {
   final clean = name.trim();
   if (clean.isEmpty) return;
+  if (spotifyActive.value && normalizeArtistSource(source) == 'spotify') {
+    await followOnSpotify(clean, follow);
+  }
   if (follow) {
     await followArtist(source: normalizeArtistSource(source), name: clean, avatar: avatar);
   } else {

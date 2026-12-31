@@ -211,6 +211,10 @@ class _RecordingDesktopAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
   @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
+  @override
   Track? remoteTrack;
   final _player = _FakePlayerView();
   final List<(List<Track>, int)> playListCalls = [];
@@ -267,7 +271,7 @@ class _RecordingDesktopAudioHandler extends BaseAudioHandler
     List<Track> list,
     int index, {
     Future<List<Track>> Function()? more,
-    bool remote = false,
+    Duration startAt = Duration.zero,
     bool wave = false,
     bool? shuffle,
     bool applySourceOverrides = true,

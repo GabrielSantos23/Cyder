@@ -4360,7 +4360,7 @@ pub(crate) fn is_valid_track_id(source: &str, id: &str) -> bool {
                 || (!id.is_empty() && id.len() <= 20 && id.chars().all(|c| c.is_ascii_digit()))
         }
         "bandcamp" => https_host(id).is_some_and(|h| host_is(&h, "bandcamp.com")),
-        "spotify" => is_valid_spotify_id(id),
+        "spotify" => is_valid_spotify_id(id.strip_prefix("episode:").unwrap_or(id)),
         "external" => polyhrome_provider_external::id_ok(id),
         _ => false,
     }

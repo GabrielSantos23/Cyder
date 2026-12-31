@@ -14,7 +14,7 @@ import 'i18n.dart' show tr;
 import 'main.dart' show audio;
 import 'new_releases.dart' show isRecentRelease;
 import 'search_source_preset.dart' show loadArtist;
-import 'spotify_mode.dart' show spotifyActive, spotifyLikes;
+import 'spotify_mode.dart' show isEpisode, spotifyActive, spotifyLikes;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart'
     show
@@ -221,7 +221,7 @@ Set<String> likedKeysWith(Iterable<Track> favs) =>
 Future<Set<String>> spotifyTrackIds(List<Track> tracks) async {
   final ids = <String>{};
   for (final t in tracks) {
-    if (t.source == 'local') continue;
+    if (t.source == 'local' || isEpisode(t)) continue;
     final id = t.source == 'spotify' ? t.id : await spotifyMatch(source: t.source, id: t.id);
     if (id != null) ids.add(id);
   }
@@ -258,6 +258,10 @@ Future<bool> _toggleWithSpotify(Track t) {
 
 /// Toggles the like in the app and on Spotify; returns whether it is liked now.
 Future<bool> toggleTrackFavoriteWithWave(Track t) async {
+  if (isEpisode(t)) {
+    audio.messenger?.showSnackBar(SnackBar(content: Text(tr('Só músicas podem ser curtidas'))));
+    return false;
+  }
   if (!spotifyActive.value) return toggleFavorite(track: t);
   try {
     return await _toggleWithSpotify(t);

@@ -2,7 +2,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' show AudioPlayer;
-import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView;
+import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView, ShuffleMode;
 import 'package:waveform/desktop/desktop_library_view.dart'
     show DesktopLibraryView;
 import 'package:waveform/desktop/desktop_theme_tokens.dart'
@@ -141,6 +141,10 @@ class _StubPlayer implements AudioPlayer, PolyPlayerView {
 class _StubAutoDownloadAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PolyAudioHandler {
+  @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
   @override
   Track? remoteTrack;
   final _StubPlayer _player = _StubPlayer();

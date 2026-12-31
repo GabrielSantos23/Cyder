@@ -12,7 +12,7 @@ use librespot_core::{
     authentication::Credentials, cache::Cache, config::SessionConfig, Session, SpotifyId, SpotifyUri,
 };
 use librespot_protocol as proto;
-use polyhrome_provider_spotify::{accept_language, artist_playlists as playlists_of, normalize_cover_url, home as home_shelves, search_all, CatalogItem, SearchAll, Shelf};
+use polyhrome_provider_spotify::{self as catalog, accept_language, artist_playlists as playlists_of, normalize_cover_url, home as home_shelves, search_all, CatalogItem, LibraryEntry, SearchAll, Shelf};
 use proto::connect::{
     Capabilities, Cluster, ClusterUpdate, Device, DeviceInfo, MemberType, PutStateReason, PutStateRequest,
 };
@@ -90,7 +90,7 @@ async fn connect(creds: Credentials) -> anyhow::Result<Session> {
     Ok(session)
 }
 
-async fn session() -> anyhow::Result<Session> {
+pub(crate) async fn session() -> anyhow::Result<Session> {
     let mut slot = SESSION.lock().await;
     if let Some(s) = slot.as_ref().filter(|s| !s.is_invalid()) {
         return Ok(s.clone());
@@ -193,6 +193,9 @@ fn playback(c: &Cluster, own: &str) -> SpotifyPlayback {
         artist: meta("artist_name"),
         artwork: None,
         duration_sec: p.duration as f64 / 1000.0,
+        shuffle: p.options.shuffling_context,
+        repeat: p.options.repeating_context,
+        repeat_one: p.options.repeating_track,
         position_sec: (if p.duration > 0 { position.min(p.duration) } else { position }) as f64 / 1000.0,
     }
 }
@@ -301,11 +304,13 @@ pub(crate) async fn transfer(to: &str) -> anyhow::Result<()> {
 }
 
 /// Sends a playback command (`pause`, `resume`, `skip_next`, `skip_prev`, `seek_to` with
-/// milliseconds) to another device of the account.
+/// milliseconds, `set_shuffling_context`, `set_repeating_context` and `set_repeating_track`
+/// with 0 or 1) to another device of the account.
 pub(crate) async fn control(to: &str, command: &str, value: Option<i64>) -> anyhow::Result<()> {
     let mut c = serde_json::json!({"endpoint": command});
     if let Some(v) = value {
-        c["value"] = v.into();
+        // `set_shuffling_context` and the like are switches.
+        c["value"] = if command.starts_with("set_") { (v != 0).into() } else { v.into() };
     }
     let body = serde_json::json!({"command": c});
     send_to(to, reqwest::Method::POST, "player/command", body).await
@@ -530,7 +535,7 @@ async fn list_content(s: &Session, path: &str) -> anyhow::Result<SelectedListCon
 }
 
 /// Part of the user's own list of playlists, starting at `from`.
-async fn rootlist(s: &Session, from: usize) -> anyhow::Result<SelectedListContent> {
+pub(crate) async fn rootlist(s: &Session, from: usize) -> anyhow::Result<SelectedListContent> {
     let user = s.username();
     let decorate = "revision,attributes,length,owner,capabilities,status_code";
     list_content(s, &format!("user/{user}/rootlist?decorate={decorate}&from={from}&length=120")).await
@@ -573,39 +578,67 @@ fn liked_item() -> CatalogItem {
     }
 }
 
-/// The user's liked songs and playlists, in the order Spotify shows them.
-pub(crate) async fn playlists() -> anyhow::Result<Vec<CatalogItem>> {
+/// The user's liked songs, then all they saved, in the order Spotify shows it.
+pub(crate) async fn library() -> anyhow::Result<Vec<LibraryEntry>> {
     let s = session().await?;
-    let mut out = vec![liked_item()];
-    let mut from = 0;
-    loop {
-        let list = rootlist(&s, from).await?;
-        let count = list.contents.items.len();
-        for (item, meta) in list.contents.items.iter().zip(&list.contents.meta_items) {
-            // Folders come as start-group/end-group markers.
-            let Some(id) = item.uri().strip_prefix("spotify:playlist:") else { continue };
-            if !meta.attributes.name().is_empty() {
-                out.push(CatalogItem {
-                    can_edit: meta.capabilities.can_edit_items(),
-                    ..playlist_item(id, &meta.attributes, meta.owner_username())
-                });
-            }
-        }
-        from += count;
-        if count == 0 || from >= list.length() as usize {
-            break;
-        }
-    }
+    let (token, client_token) = web_tokens(&s).await?;
+    let mut out = vec![LibraryEntry { item: liked_item(), folder: String::new(), own: false }];
+    out.extend(catalog::library(Some((&token, &client_token)), &s.username()).await?);
     add_covers(&s, &mut out).await;
     Ok(out)
 }
 
+/// Saves albums, artists, shows or playlists (by address) in the library, or takes them out.
+/// Taking out a playlist of the user's own deletes it.
+pub(crate) async fn set_saved(uris: &[String], saved: bool) -> anyhow::Result<()> {
+    let (playlists, others): (Vec<_>, Vec<_>) =
+        uris.iter().cloned().partition(|u| u.starts_with("spotify:playlist:"));
+    if !playlists.is_empty() {
+        crate::spotify_account::save_playlists(&playlists, saved).await?;
+    }
+    if !others.is_empty() {
+        let (token, client_token) = web_tokens(&session().await?).await?;
+        catalog::set_saved(Some((&token, &client_token)), &others, saved).await?;
+    }
+    Ok(())
+}
+
+/// Runs one of the catalogue's signed-in calls.
+macro_rules! signed_in {
+    ($call:ident $(, $arg:expr)*) => {{
+        let (token, client_token) = web_tokens(&session().await?).await?;
+        Ok(catalog::$call(Some((&token, &client_token)) $(, $arg)*).await?)
+    }};
+}
+
+pub(crate) async fn browse(uri: Option<&str>) -> anyhow::Result<catalog::BrowsePage> {
+    signed_in!(browse, uri)
+}
+
+pub(crate) async fn show(id: &str) -> anyhow::Result<catalog::Show> {
+    signed_in!(show, id)
+}
+
+pub(crate) async fn episodes(show: &str, audiobook: bool, offset: usize) -> anyhow::Result<(Vec<catalog::Episode>, usize)> {
+    signed_in!(episodes, show, audiobook, offset)
+}
+
+pub(crate) async fn credits(track: &str) -> anyhow::Result<(Vec<catalog::Credit>, Vec<String>)> {
+    signed_in!(credits, track)
+}
+
+pub(crate) async fn concerts(artist: &str) -> anyhow::Result<Vec<catalog::Concert>> {
+    let id = artist_id(artist).await?.id;
+    signed_in!(concerts, &id)
+}
+
 /// Playlists without a picture of their own get the cover of their first song.
-async fn add_covers(s: &Session, list: &mut [CatalogItem]) {
+async fn add_covers(s: &Session, list: &mut [LibraryEntry]) {
     let known = lock(&COVERS).clone();
     let missing: Vec<String> = list
         .iter()
-        .filter(|p| p.artwork.is_none() && p.id != LIKED && !known.contains_key(&p.id))
+        .map(|e| &e.item)
+        .filter(|p| p.kind == "playlist" && p.artwork.is_none() && p.id != LIKED && !known.contains_key(&p.id))
         .map(|p| p.id.clone())
         .collect();
     let first_song = |id: String| async move {
@@ -622,7 +655,7 @@ async fn add_covers(s: &Session, list: &mut [CatalogItem]) {
         songs.into_iter().filter_map(|t| Some((format!("spotify:track:{}", t.id), t.artwork?))).collect();
     let mut covers = lock(&COVERS);
     covers.extend(firsts.into_iter().filter_map(|(id, uri)| Some((id, art.get(&uri)?.clone()))));
-    for p in list.iter_mut().filter(|p| p.artwork.is_none()) {
+    for p in list.iter_mut().map(|e| &mut e.item).filter(|p| p.artwork.is_none()) {
         p.artwork = covers.get(&p.id).cloned();
     }
 }
@@ -917,8 +950,8 @@ mod tests {
     fn live_playlist_change_is_accepted() {
         crate::api::core::RT.block_on(async {
             init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
-            let all = playlists().await.unwrap();
-            let mine: Vec<_> = all.iter().filter(|p| p.can_edit).collect();
+            let all = library().await.unwrap();
+            let mine: Vec<_> = all.iter().map(|e| &e.item).filter(|p| p.can_edit).collect();
             println!("editable {} of {}", mine.len(), all.len());
             let s = session().await.unwrap();
             let read = |id: String| {
@@ -1036,7 +1069,7 @@ mod tests {
                 println!("{:?}", home.iter().flat_map(|s| &s.items).map(|i| &i.name).take(16).collect::<Vec<_>>());
                 let artist = artist_playlists("Djavan").await.unwrap();
                 println!("{:?}", artist.iter().map(|i| &i.name).take(3).collect::<Vec<_>>());
-                seen.push((home, playlists().await.unwrap()));
+                seen.push((home, library().await.unwrap().into_iter().map(|e| e.item).collect::<Vec<_>>()));
             }
             let changed: Vec<_> = seen[0].1.iter().zip(&seen[1].1).filter(|(a, b)| a.name != b.name).collect();
             println!("in the library: {:?}", changed.iter().map(|(a, b)| (&a.name, &b.name)).collect::<Vec<_>>());
@@ -1126,7 +1159,7 @@ mod tests {
                 println!("download {:?} (files, MB) {:?} in {:?}", d.map_err(|e| e.to_string()), downloads_size(), at.elapsed());
                 clear_downloads();
             }
-            let all = spotify_playlists().await.unwrap();
+            let all: Vec<_> = spotify_library().await.unwrap().into_iter().filter(|p| p.kind == "playlist").collect();
             println!("playlists without a cover {} of {}", all.iter().filter(|p| p.artwork.is_none()).count(), all.len());
             let s = session().await.unwrap();
             for p in all.iter().skip(1).take(25) {
@@ -1158,7 +1191,7 @@ mod tests {
             println!("radio {}", radio(&t[0].id).await.unwrap().len());
             println!("album of track {}", track_album(&t[0].id).await.unwrap().0.name);
             println!("top 50 {}", trending().await.unwrap().len());
-            println!("library {}", playlists().await.unwrap().len());
+            println!("library {}", library().await.unwrap().len());
             println!("liked {}", open("playlist", LIKED).await.unwrap().1.len());
             for shelf in home("Etc/GMT+3").await.unwrap() {
                 println!("home row with {}", shelf.items.len());

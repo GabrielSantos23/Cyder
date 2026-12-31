@@ -1,4 +1,5 @@
 pub mod api;
+mod spotify_account;
 mod spotify_session;
 mod frb_generated;
 mod local_tags;

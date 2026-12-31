@@ -692,6 +692,14 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
         keywords: 'animações fluidez desempenho fps travamentos simplificadas',
       ),
       _SettingsSearchItem(
+        title: tr('Capas animadas'),
+        subtitle: tr('Vídeo do Apple Music no lugar da capa, quando houver'),
+        tab: 0,
+        tabLabel: tr('Aparência'),
+        icon: PolyIconKind.flame,
+        keywords: 'capa vídeo canvas animada álbum artista apple music',
+      ),
+      _SettingsSearchItem(
         title: tr('Pausar animações'),
         subtitle: tr('Quando parar os gráficos de fundo'),
         tab: 0,
@@ -2320,6 +2328,23 @@ class _DesktopSettingsViewState extends State<DesktopSettingsView> {
                   onChanged: (v) {
                     tick();
                     unawaited(setAnimPausePolicy(v));
+                  },
+                ),
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: motionCovers,
+              builder: (_, on, _) => _SettingsRow(
+                icon: Icons.play_circle_outline_rounded,
+                iconColor: ink2,
+                title: tr('Capas animadas'),
+                subtitle: tr('Vídeo do Apple Music no lugar da capa, quando houver'),
+                trailing: PolySettingsSwitch(
+                  key: const Key('motion_covers_switch'),
+                  value: on,
+                  onChanged: (v) {
+                    tick();
+                    unawaited(setMotionCovers(v));
                   },
                 ),
               ),

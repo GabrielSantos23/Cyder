@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode, ProcessingState;
 import 'package:waveform/anim_settings.dart';
 import 'package:waveform/app_gradient.dart' show AppGradient, appGradient;
-import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView;
+import 'package:waveform/audio.dart' show PolyAudioHandler, PolyPlayerView, ShuffleMode;
 import 'package:waveform/desktop/desktop_player_bar.dart';
 import 'package:waveform/desktop/desktop_progress_bar.dart';
 import 'package:waveform/desktop/desktop_theme_tokens.dart';
@@ -102,6 +102,10 @@ class _FakePlayerView implements PolyPlayerView {
 }
 
 class _FakeAudioHandler extends BaseAudioHandler implements PolyAudioHandler {
+  @override
+  final ValueNotifier<ShuffleMode> shuffleShown = ValueNotifier(ShuffleMode.off);
+  @override
+  bool isSuggested(Track t) => false;
   @override
   Track? remoteTrack;
   _FakeAudioHandler({Track? initialTrack, Duration? pos, Duration? dur})

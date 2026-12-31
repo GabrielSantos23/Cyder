@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as AtomicOrdering};
 use std::sync::{LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod pages;
+pub use pages::*;
+
 use polyhrome_shared::{ArtistProfile, ProviderError, SearchCandidate};
 use serde_json::Value;
 
@@ -960,7 +963,7 @@ async fn search_gql_page(
             "limit": limit,
             "includePreReleases": true,
             "numberOfTopResults": 20,
-            "includeAudiobooks": false,
+            "includeAudiobooks": true,
             "includeAuthors": false
         },
         "operationName": "searchTracks",
@@ -1630,7 +1633,7 @@ const SEARCH_ALL_HASH: &str =
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogItem {
     pub id: String,
-    /// `album` | `single` | `ep` | `playlist` | `artist`
+    /// `album` | `single` | `ep` | `playlist` | `artist` | `show` | `audiobook`
     pub kind: String,
     pub name: String,
     /// The artists of an album, the owner of a playlist.
@@ -1647,6 +1650,8 @@ pub struct SearchAll {
     pub artists: Vec<CatalogItem>,
     pub albums: Vec<CatalogItem>,
     pub playlists: Vec<CatalogItem>,
+    pub shows: Vec<CatalogItem>,
+    pub episodes: Vec<Episode>,
 }
 
 /// Tracks, artists, albums and playlists in one request. `auth` is a signed-in
@@ -1715,7 +1720,10 @@ async fn web_query(
     Ok(v)
 }
 
-/// The current hash of a query, from the script of open.spotify.com.
+/// The scripts of the web player that hold the queries its main one does not.
+const LAZY_SCRIPTS: [&str; 4] = ["browse-v2", "xpui-routes-search", "xpui-routes-artist", "xpui-root-dialogs"];
+
+/// The current hash of a query, from the scripts of open.spotify.com.
 async fn web_player_hash(operation: &str) -> Result<String, ProviderError> {
     let missing = || ProviderError::Network(format!("Spotify: consulta {operation} indisponível"));
     let get = |url: String| async move {
@@ -1723,18 +1731,41 @@ async fn web_player_hash(operation: &str) -> Result<String, ProviderError> {
         r.text().await.map_err(net)
     };
     let html = get("https://open.spotify.com/".to_string()).await?;
-    const SCRIPT: &str = "https://open.spotifycdn.com/cdn/build/web-player/web-player.";
-    let url = html
-        .split('"')
-        .find(|s| s.starts_with(SCRIPT) && s.ends_with(".js"))
-        .ok_or_else(missing)?;
+    const SCRIPTS: &str = "https://open.spotifycdn.com/cdn/build/web-player/";
+    let main = format!("{SCRIPTS}web-player.");
+    let url = html.split('"').find(|s| s.starts_with(&main) && s.ends_with(".js")).ok_or_else(missing)?;
     let js = get(url.to_string()).await?;
-    js.split(&format!("\"{operation}\",\"query\",\""))
-        .nth(1)
-        .and_then(|s| s.get(..64))
+    if let Some(hash) = hash_in(&js, operation) {
+        return Ok(hash);
+    }
+    for name in LAZY_SCRIPTS {
+        let Some(file) = lazy_script(&js, name) else { continue };
+        if let Some(hash) = hash_in(&get(format!("{SCRIPTS}{file}")).await?, operation) {
+            return Ok(hash);
+        }
+    }
+    Err(missing())
+}
+
+fn hash_in(js: &str, operation: &str) -> Option<String> {
+    ["query", "mutation"]
+        .iter()
+        .find_map(|kind| js.split(&format!("\"{operation}\",\"{kind}\",\"")).nth(1)?.get(..64))
         .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(str::to_string)
-        .ok_or_else(missing)
+}
+
+/// `name.<hash>.js`: the main script maps numbers to names, then the same numbers to hashes.
+fn lazy_script(js: &str, name: &str) -> Option<String> {
+    let (before, after) = js.split_once(&format!(":\"{name}\""))?;
+    let digits = before.bytes().rev().take_while(u8::is_ascii_digit).count();
+    let id = &before[before.len() - digits..];
+    let hash = after.match_indices(&format!("{id}:\"")).find_map(|(i, m)| {
+        let own = !after[..i].ends_with(|c: char| c.is_ascii_digit());
+        let value = after[i + m.len()..].split('"').next()?;
+        (own && value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit())).then_some(value)
+    })?;
+    Some(format!("{name}.{hash}.js"))
 }
 
 async fn post_query(
@@ -1807,23 +1838,24 @@ pub async fn home(auth: Option<(&str, &str)>, time_zone: &str) -> Result<Vec<She
 
 fn parse_home(v: &Value) -> Option<Vec<Shelf>> {
     let sections = v.pointer("/data/home/sectionContainer/sections/items")?.as_array()?;
-    Some(
-        sections
-            .iter()
-            .filter(|s| s.pointer("/data/__typename").and_then(Value::as_str) == Some("HomeGenericSectionData"))
-            .filter_map(|s| {
-                let title = s.pointer("/data/title/transformedLabel")?.as_str()?.trim().to_string();
-                let items: Vec<_> = s
-                    .pointer("/sectionItems/items")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|i| parse_catalog_item(i.pointer("/content/data")?))
-                    .filter(|i| i.id != DJ)
-                    .collect();
-                (!title.is_empty() && !items.is_empty()).then_some(Shelf { title, items })
-            })
-            .collect(),
-    )
+    Some(sections.iter().filter_map(parse_shelf).collect())
+}
+
+/// A titled row of the home or of a browse page.
+fn parse_shelf(s: &Value) -> Option<Shelf> {
+    let kind = s.pointer("/data/__typename")?.as_str()?;
+    if !matches!(kind, "HomeGenericSectionData" | "BrowseGenericSectionData") {
+        return None;
+    }
+    let title = s.pointer("/data/title/transformedLabel")?.as_str()?.trim().to_string();
+    let items: Vec<_> = s
+        .pointer("/sectionItems/items")?
+        .as_array()?
+        .iter()
+        .filter_map(|i| parse_catalog_item(i.pointer("/content/data")?))
+        .filter(|i| i.id != DJ)
+        .collect();
+    (!title.is_empty() && !items.is_empty()).then_some(Shelf { title, items })
 }
 
 const ARTIST_HASH: &str = "eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7";
@@ -1869,6 +1901,12 @@ fn parse_search_all(v: &Value) -> Option<SearchAll> {
         artists: items("artists"),
         albums: items("albumsV2"),
         playlists: items("playlists"),
+        shows: [items("podcasts"), items("audiobooks")].concat(),
+        episodes: root
+            .pointer("/episodes/items")
+            .and_then(Value::as_array)
+            .map(|l| l.iter().filter_map(|i| parse_episode(i.get("data")?)).collect())
+            .unwrap_or_default(),
     })
 }
 
@@ -1908,6 +1946,11 @@ fn parse_catalog_item(d: &Value) -> Option<CatalogItem> {
             text("/ownerV2/data/name"),
             art("/images/items/0/sources"),
         ),
+        "show" => {
+            let book = d.get("__typename").and_then(Value::as_str) == Some("Audiobook");
+            let by = if book { text("/authorsV2/0/name") } else { text("/publisher/name") };
+            (if book { "audiobook" } else { "show" }.to_string(), text("/name"), by, art("/coverArt/sources"))
+        }
         _ => return None,
     };
     (!name.is_empty()).then(|| CatalogItem {
@@ -1972,6 +2015,25 @@ mod search_all_tests {
         assert_eq!(shelves[0].title, "Feito para você");
         assert_eq!(shelves[0].items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Daily Mix 1"]);
         assert!(parse_home(&serde_json::json!({"data": {"home": null}})).is_none());
+    }
+
+    #[test]
+    fn finds_a_lazy_script_and_its_hashes() {
+        let js = r#"{12:"other",512:"browse-v2",7:"x"}[e]+"."+{12:"aaaaaaaa",1512:"bbbbbbbb",512:"da402321"}[e]"#;
+        assert_eq!(lazy_script(js, "browse-v2").as_deref(), Some("browse-v2.da402321.js"));
+        assert_eq!(lazy_script(js, "none"), None);
+        let h = "a".repeat(64);
+        assert_eq!(hash_in(&format!(r#"l("addX","mutation","{h}")"#), "addX"), Some(h));
+    }
+
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn live_lazy_hash() {
+        let v = web_query(None, "browseAll", &"0".repeat(64), serde_json::json!({
+            "pagePagination": {"offset": 0, "limit": 10}, "sectionPagination": {"offset": 0, "limit": 99},
+            "browseEndUserIntegration": "INTEGRATION_WEB_PLAYER"})).await.unwrap();
+        assert!(v.pointer("/data/browseStart").is_some());
+        assert!(!browse(None, None).await.unwrap().categories.is_empty());
     }
 
     #[tokio::test]

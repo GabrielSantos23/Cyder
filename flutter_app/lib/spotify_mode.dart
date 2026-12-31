@@ -5,12 +5,15 @@ import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart' show LoopMode;
 
 import 'client_album_resolver.dart' show ArtistAlbumSummary;
 import 'desktop/soloist.dart' show RemotePlayback, SoloistService, soloistDeviceName;
 import 'i18n.dart' show appLang, tr;
 import 'player_extras.dart' show favoritesVersion;
-import 'src/rust/api/spotify.dart';
+import 'src/rust/api/core.dart' show Track;
+import 'src/rust/api/spotify.dart' hide spotifyLibrary;
+import 'src/rust/api/spotify.dart' as api show spotifyLibrary;
 
 /// The signed-in Spotify user.
 final ValueNotifier<String?> spotifyUser = ValueNotifier<String?>(null);
@@ -21,7 +24,12 @@ int _loginRun = 0;
 
 final ValueNotifier<bool> spotifyActive = ValueNotifier<bool>(false);
 
-/// The account's liked songs and playlists; null until they arrive.
+/// A podcast episode or audiobook chapter; it plays like a song, but has no likes,
+/// radio, lyrics or credits.
+bool isEpisode(Track t) => t.source == 'spotify' && t.id.startsWith('episode:');
+
+/// All the account saved: liked songs, playlists and their folders, albums, artists and
+/// shows; null until they arrive.
 final ValueNotifier<List<SpotifyItem>?> spotifyLibrary = ValueNotifier<List<SpotifyItem>?>(null);
 final ValueNotifier<bool> spotifyLibraryFailed = ValueNotifier<bool>(false);
 
@@ -34,7 +42,7 @@ Future<void> loadSpotifyLibrary() async {
   bool current() => spotifyActive.value && spotifyUser.value == user;
   spotifyLibraryFailed.value = false;
   try {
-    final list = await spotifyPlaylists();
+    final list = await api.spotifyLibrary();
     if (current()) spotifyLibrary.value = list;
   } catch (e) {
     debugPrint('spotify library: $e');
@@ -48,6 +56,90 @@ Future<void> loadSpotifyLibrary() async {
   } catch (e) {
     debugPrint('spotify likes: $e');
   }
+}
+
+List<SpotifyItem> get _saved => spotifyLibrary.value ?? const [];
+
+String _shelfKind(String kind) => switch (kind) {
+      'single' || 'ep' => 'album',
+      'audiobook' => 'show',
+      _ => kind,
+    };
+
+bool isSavedOnSpotify(String kind, String id) =>
+    _saved.any((i) => i.id == id && _shelfKind(i.kind) == _shelfKind(kind));
+
+/// The playlist as the library knows it: whose it is, and whether it can be changed.
+SpotifyItem? savedPlaylist(String id) =>
+    _saved.where((i) => i.kind == 'playlist' && i.id == id).firstOrNull;
+
+/// Shows [next] at once and sends the change; the old library comes back when that fails.
+Future<void> _change(List<SpotifyItem> next, Future<void> Function() send) async {
+  final before = spotifyLibrary.value;
+  if (before != null) spotifyLibrary.value = next;
+  try {
+    await send();
+  } catch (_) {
+    if (before != null) spotifyLibrary.value = before;
+    rethrow;
+  }
+}
+
+/// Saves an album, artist, show or playlist on the account, or takes it out.
+/// Taking out a playlist of the user's own deletes it.
+Future<void> saveOnSpotify(SpotifyItem item, bool saved) {
+  final kind = _shelfKind(item.kind);
+  final rest = [
+    for (final i in _saved)
+      if (i.id != item.id || _shelfKind(i.kind) != kind) i,
+  ];
+  return _change(
+    // After the liked songs.
+    saved ? [...rest.take(1), item, ...rest.skip(1)] : rest,
+    () => spotifySetSaved(uris: ['spotify:$kind:${item.id}'], saved: saved),
+  );
+}
+
+Future<void> renameOnSpotify(SpotifyItem playlist, String name) => _change(
+      [for (final i in _saved) i == playlist ? _with(i, name: name) : i],
+      () => spotifyRenamePlaylist(playlist: playlist.id, name: name),
+    );
+
+/// An empty [folder] is the top of the library.
+Future<void> moveToFolderOnSpotify(SpotifyItem playlist, String folder) => _change(
+      [for (final i in _saved) i == playlist ? _with(i, folder: folder) : i],
+      () => spotifyMoveToFolder(playlist: playlist.id, folder: folder),
+    );
+
+Future<void> deleteFolderOnSpotify(SpotifyItem folder) => _change(
+      [
+        for (final i in _saved)
+          if (i != folder) i.folder == folder.id ? _with(i, folder: '') : i,
+      ],
+      () => spotifyDeleteFolder(folder: folder.id),
+    );
+
+SpotifyItem _with(SpotifyItem i, {String? name, String? folder}) => SpotifyItem(
+      id: i.id,
+      kind: i.kind,
+      name: name ?? i.name,
+      by: i.by,
+      artwork: i.artwork,
+      year: i.year,
+      canEdit: i.canEdit,
+      own: i.own,
+      folder: folder ?? i.folder,
+    );
+
+/// Follows or leaves the artist called [name] on the account.
+Future<void> followOnSpotify(String name, bool follow) async {
+  final clean = name.trim().toLowerCase();
+  bool same(SpotifyItem i) => i.kind == 'artist' && i.name.trim().toLowerCase() == clean;
+  final saved = _saved.where(same).firstOrNull;
+  if (follow == (saved != null)) return;
+  final artist = saved ?? (await spotifySearch(query: name)).artists.where(same).firstOrNull;
+  if (artist == null) return;
+  await saveOnSpotify(artist, follow);
 }
 
 /// What the account plays and on which devices; null while unknown.
@@ -180,6 +272,28 @@ class SpotifyElsewhere extends ChangeNotifier implements RemotePlayback {
     unawaited(_send('seek_to', (sec * 1000).round()));
   }
 
+  bool get shuffle => _report?.shuffle ?? false;
+  bool get repeat => _report?.repeat ?? false;
+  bool get repeatOne => _report?.repeatOne ?? false;
+  LoopMode get loopMode => repeatOne
+      ? LoopMode.one
+      : repeat
+          ? LoopMode.all
+          : LoopMode.off;
+
+  /// The device reports the new state back, and only then the buttons change.
+  void toggleShuffle() => unawaited(_send('set_shuffling_context', shuffle ? 0 : 1));
+
+  /// Off, then the whole list, then one song.
+  Future<void> cycleRepeat() async {
+    if (repeatOne) {
+      await _send('set_repeating_track', 0);
+      await _send('set_repeating_context', 0);
+    } else {
+      await _send(repeat ? 'set_repeating_track' : 'set_repeating_context', 1);
+    }
+  }
+
   @override
   void skipNext() => unawaited(_send('skip_next'));
   @override
@@ -277,6 +391,26 @@ String etcTimeZone(Duration offset) {
 Future<void> signOutOfSpotify() async {
   await spotifyLogout();
   spotifyUser.value = null;
+}
+
+/// The other way around, for what the library may not hold.
+SpotifyItem spotifyItemOf(ArtistAlbumSummary a) =>
+    savedPlaylist(a.catalogId) ??
+    SpotifyItem(
+      id: a.catalogId,
+      kind: a.kind,
+      name: a.title,
+      by: a.artist,
+      artwork: a.artwork,
+      year: a.year,
+      canEdit: false,
+      own: false,
+      folder: '',
+    );
+
+bool followsOnSpotify(String name) {
+  final clean = name.trim().toLowerCase();
+  return _saved.any((i) => i.kind == 'artist' && i.name.trim().toLowerCase() == clean);
 }
 
 /// A Spotify album or playlist as the app's album screens know it.

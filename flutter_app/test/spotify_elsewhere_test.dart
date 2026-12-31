@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'package:waveform/audio.dart';
 import 'package:waveform/desktop/win_just_audio.dart';
 import 'package:waveform/spotify_mode.dart';
@@ -51,7 +52,7 @@ class _Engine implements WinAudioBridge {
   dynamic noSuchMethod(Invocation invocation) => Future<void>.value();
 }
 
-Future<void> _report({bool playing = true, String title = 'Telegrama', double position = 128, bool active = true}) {
+Future<void> _report({bool shuffle = false, bool repeat = false, bool repeatOne = false, bool playing = true, String title = 'Telegrama', double position = 128, bool active = true}) {
   spotifyPlayback.value = SpotifyPlayback(
     devices: [SpotifyDevice(id: 'phone', name: 'iPhone', kind: 'phone', active: active, volume: 0.25)],
     playing: playing,
@@ -60,12 +61,27 @@ Future<void> _report({bool playing = true, String title = 'Telegrama', double po
     artist: 'Zeca Baleiro',
     durationSec: 266,
     positionSec: position,
+    shuffle: shuffle,
+    repeat: repeat,
+    repeatOne: repeatOne,
   );
   return Future<void>.delayed(const Duration(milliseconds: 60));
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('smart shuffle puts a suggestion after every third song', () {
+    Track t(String id) => Track(source: 's', id: id, title: id, artist: 'A', durationSec: 1, url: '');
+    List<String> mix(int songs, int more) => [
+          for (final x in mixSuggestions(
+              [for (var i = 0; i < songs; i++) t('$i')], [for (var i = 0; i < more; i++) t('+$i')]))
+            x.id,
+        ];
+    expect(mix(7, 9), ['0', '1', '2', '+0', '3', '4', '5', '+1', '6']);
+    expect(mix(7, 1), ['0', '1', '2', '+0', '3', '4', '5', '6']);
+    expect(mix(0, 3), isEmpty);
+  });
 
   test('the player shows and controls what the phone plays', () async {
     RustLib.initMock(api: _Core());
@@ -106,6 +122,27 @@ void main() {
     ]);
     await _report(title: 'Samurai', position: 0);
     expect(audio.current?.title, 'Samurai');
+
+    // Shuffle and repeat are the phone's own.
+    _sent.clear();
+    await audio.cycleShuffle();
+    await audio.cycleRepeat();
+    await _report(title: 'Samurai', shuffle: true, repeat: true);
+    expect(audio.shuffleShown.value, ShuffleMode.on);
+    expect(audio.player.loopMode, LoopMode.all);
+    await audio.cycleShuffle();
+    await audio.cycleRepeat();
+    await _report(title: 'Samurai', repeatOne: true);
+    expect(audio.player.loopMode, LoopMode.one);
+    await audio.cycleRepeat();
+    expect(_sent, [
+      'phone set_shuffling_context 1',
+      'phone set_repeating_context 1',
+      'phone set_shuffling_context 0',
+      'phone set_repeating_track 1',
+      'phone set_repeating_track 0',
+      'phone set_repeating_context 0',
+    ]);
 
     // The app's own music silences the phone and comes back with its own volume.
     _sent.clear();
