@@ -12,7 +12,7 @@ use librespot_core::{
     authentication::Credentials, cache::Cache, config::SessionConfig, Session, SpotifyId, SpotifyUri,
 };
 use librespot_protocol as proto;
-use polyhrome_provider_spotify::{normalize_cover_url, home as home_shelves, search_all, CatalogItem, SearchAll, Shelf};
+use polyhrome_provider_spotify::{accept_language, artist_playlists as playlists_of, normalize_cover_url, home as home_shelves, search_all, CatalogItem, SearchAll, Shelf};
 use proto::connect::{
     Capabilities, Cluster, ClusterUpdate, Device, DeviceInfo, MemberType, PutStateReason, PutStateRequest,
 };
@@ -32,6 +32,8 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const CACHE_TTL: Duration = Duration::from_secs(180);
 /// "Top 50 – Global", kept by Spotify.
 const TOP_50: &str = "37i9dQZEVXbMDoHDwVN2tF";
+/// A device's volume at 100%.
+const MAX_VOLUME: f64 = 65535.0;
 /// Id of the pseudo-playlist with the songs the user liked.
 pub(crate) const LIKED: &str = "collection";
 
@@ -61,6 +63,12 @@ pub(crate) fn active() -> bool {
 
 pub(crate) fn set_active(on: bool) {
     ACTIVE.store(on, Ordering::Relaxed);
+}
+
+/// Sets the language of the names Spotify writes itself.
+pub(crate) fn set_english(on: bool) {
+    polyhrome_provider_spotify::set_english(on);
+    lock(&SEARCHES).clear();
 }
 
 fn cache() -> anyhow::Result<Cache> {
@@ -168,16 +176,24 @@ fn playback(c: &Cluster, own: &str) -> SpotifyPlayback {
             }
             .into(),
             active: *id == c.active_device_id,
+            volume: (!d.capabilities.disable_volume).then(|| f64::from(d.volume) / MAX_VOLUME),
         })
         .collect();
     devices.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     let p = &c.player_state;
     let meta = |k: &str| p.track.metadata.get(k).cloned().unwrap_or_default();
+    let playing = p.is_playing && !p.is_paused && devices.iter().any(|d| d.active);
+    let since = if playing { (c.server_timestamp_ms - p.timestamp).max(0) } else { 0 };
+    let position = p.position_as_of_timestamp + since;
     SpotifyPlayback {
-        playing: p.is_playing && !p.is_paused && devices.iter().any(|d| d.active),
+        playing,
         devices,
+        uri: p.track.uri.clone(),
         title: meta("title"),
         artist: meta("artist_name"),
+        artwork: None,
+        duration_sec: p.duration as f64 / 1000.0,
+        position_sec: (if p.duration > 0 { position.min(p.duration) } else { position }) as f64 / 1000.0,
     }
 }
 
@@ -203,7 +219,7 @@ async fn observe(s: &Session, report: impl Fn(SpotifyPlayback) -> bool) -> anyho
         s.dealer().listen_for("hm://connect-state/v1/cluster", librespot_core::dealer::protocol::Message::from_raw::<ClusterUpdate>)?;
     s.dealer().start().await?;
     let mut alive = tokio::time::interval(Duration::from_secs(5));
-    let mut names: HashMap<String, (String, String)> = HashMap::new();
+    let mut known: HashMap<String, Track> = HashMap::new();
     let mut last = None;
     loop {
         let cluster = tokio::select! {
@@ -227,15 +243,18 @@ async fn observe(s: &Session, report: impl Fn(SpotifyPlayback) -> bool) -> anyho
             }
         };
         let mut now = playback(&cluster, s.device_id());
-        let uri = &cluster.player_state.track.uri;
-        if now.playing && now.title.is_empty() {
-            if !names.contains_key(uri) {
-                if let Some(t) = tracks(s, vec![uri.clone()]).await.ok().and_then(|mut l| l.pop()) {
-                    names.insert(uri.clone(), (t.title, t.artist));
+        // The device may leave out the title, and names only the first artist.
+        if now.devices.iter().any(|d| d.active) && now.uri.starts_with("spotify:track:") {
+            if !known.contains_key(&now.uri) {
+                if let Some(t) = tracks(s, vec![now.uri.clone()]).await.ok().and_then(|mut l| l.pop()) {
+                    known.insert(now.uri.clone(), t);
                 }
             }
-            if let Some((title, artist)) = names.get(uri).cloned() {
-                (now.title, now.artist) = (title, artist);
+            if let Some(t) = known.get(&now.uri).cloned() {
+                (now.title, now.artist, now.artwork) = (t.title, t.artist, t.artwork);
+                if now.duration_sec <= 0.0 {
+                    now.duration_sec = t.duration_sec;
+                }
             }
         }
         if last.as_ref() != Some(&now) {
@@ -278,6 +297,30 @@ pub(crate) async fn transfer(to: &str) -> anyhow::Result<()> {
     let s = session().await?;
     // The same id twice means "from whichever device is active".
     s.spclient().transfer(to, to, None).await?;
+    Ok(())
+}
+
+/// Sends a playback command (`pause`, `resume`, `skip_next`, `skip_prev`, `seek_to` with
+/// milliseconds) to another device of the account.
+pub(crate) async fn control(to: &str, command: &str, value: Option<i64>) -> anyhow::Result<()> {
+    let mut c = serde_json::json!({"endpoint": command});
+    if let Some(v) = value {
+        c["value"] = v.into();
+    }
+    let body = serde_json::json!({"command": c});
+    send_to(to, reqwest::Method::POST, "player/command", body).await
+}
+
+pub(crate) async fn set_volume(to: &str, volume: f64) -> anyhow::Result<()> {
+    let body = serde_json::json!({"volume": (volume.clamp(0.0, 1.0) * MAX_VOLUME).round() as u32});
+    send_to(to, reqwest::Method::PUT, "connect/volume", body).await
+}
+
+async fn send_to(to: &str, method: reqwest::Method, what: &str, body: serde_json::Value) -> anyhow::Result<()> {
+    // Spotify takes commands only from a device it knows: the observer.
+    let s = lock(&WATCHING).clone().ok_or_else(|| anyhow!("Spotify: sem conexão"))?;
+    let path = format!("/connect-state/v1/{what}/from/{}/to/{to}", s.device_id());
+    s.spclient().request(&method, &path, None, Some(body.to_string().as_bytes())).await?;
     Ok(())
 }
 
@@ -477,9 +520,24 @@ fn playlist_item(id: &str, a: &proto::playlist4_external::ListAttributes, owner:
     }
 }
 
+/// A list with its names in the app's language, which librespot's own calls do not ask for.
+async fn list_content(s: &Session, path: &str) -> anyhow::Result<SelectedListContent> {
+    use reqwest::header::{HeaderMap, HeaderValue, ACCEPT_LANGUAGE};
+    let headers = HeaderMap::from_iter([(ACCEPT_LANGUAGE, HeaderValue::from_static(accept_language()))]);
+    let bytes =
+        s.spclient().request(&reqwest::Method::GET, &format!("/playlist/v2/{path}"), Some(headers), None).await?;
+    Ok(SelectedListContent::parse_from_bytes(&bytes)?)
+}
+
+/// Part of the user's own list of playlists, starting at `from`.
+async fn rootlist(s: &Session, from: usize) -> anyhow::Result<SelectedListContent> {
+    let user = s.username();
+    let decorate = "revision,attributes,length,owner,capabilities,status_code";
+    list_content(s, &format!("user/{user}/rootlist?decorate={decorate}&from={from}&length=120")).await
+}
+
 async fn playlist(s: &Session, id: &str) -> anyhow::Result<(CatalogItem, Vec<Track>)> {
-    let bytes = s.spclient().get_playlist(&SpotifyId::from_base62(id)?).await?;
-    let list = SelectedListContent::parse_from_bytes(&bytes)?;
+    let list = list_content(s, &format!("playlist/{}", SpotifyId::from_base62(id)?.to_base62())).await?;
     let uris = list.contents.items.iter().map(|i| i.uri().to_string()).collect();
     let found = tracks(s, uris).await?;
     let mut item = playlist_item(id, &list.attributes, list.owner_username());
@@ -521,7 +579,7 @@ pub(crate) async fn playlists() -> anyhow::Result<Vec<CatalogItem>> {
     let mut out = vec![liked_item()];
     let mut from = 0;
     loop {
-        let list = SelectedListContent::parse_from_bytes(&s.spclient().get_rootlist(from, None).await?)?;
+        let list = rootlist(&s, from).await?;
         let count = list.contents.items.len();
         for (item, meta) in list.contents.items.iter().zip(&list.contents.meta_items) {
             // Folders come as start-group/end-group markers.
@@ -719,6 +777,22 @@ pub(crate) async fn artist_albums(name: &str) -> anyhow::Result<Vec<CatalogItem>
     Ok(found.iter().map(|(u, a)| album_item(u.trim_start_matches("spotify:album:").into(), a)).collect())
 }
 
+/// The playlists Spotify shows on the artist's page.
+pub(crate) async fn artist_playlists(name: &str) -> anyhow::Result<Vec<CatalogItem>> {
+    let id = artist_id(name).await?.id;
+    let (token, client_token) = web_tokens(&session().await?).await?;
+    let mut found = playlists_of(Some((&token, &client_token)), &id).await?;
+    if accept_language() == "en" {
+        // This query names the artist's radio in the account's language, whatever is asked.
+        for p in &mut found {
+            if let Some(artist) = p.name.strip_prefix("Rádio de ").filter(|_| p.by == "Spotify") {
+                p.name = format!("{artist} Radio");
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Spotify's radio of a track.
 pub(crate) async fn radio(id: &str) -> anyhow::Result<Vec<Track>> {
     let s = session().await?;
@@ -884,15 +958,19 @@ mod tests {
         let state = c.player_state.mut_or_insert_default();
         state.is_playing = true;
         state.track.mut_or_insert_default().metadata.insert("title".into(), "Yellow".into());
+        (state.timestamp, state.position_as_of_timestamp, state.duration) = (1_000, 30_000, 200_000);
+        c.server_timestamp_ms = 6_000;
         let p = playback(&c, "me");
         assert_eq!((p.playing, p.title.as_str()), (true, "Yellow"));
+        assert_eq!((p.position_sec, p.duration_sec), (35.0, 200.0));
         assert_eq!(
             p.devices,
-            [SpotifyDevice { id: "p".into(), name: "Celular".into(), kind: "phone".into(), active: true }]
+            [SpotifyDevice { id: "p".into(), name: "Celular".into(), kind: "phone".into(), active: true, volume: Some(0.0) }]
         );
         // Spotify keeps `is_playing` on while paused.
         c.player_state.mut_or_insert_default().is_paused = true;
-        assert!(!playback(&c, "me").playing);
+        let p = playback(&c, "me");
+        assert_eq!((p.playing, p.position_sec), (false, 30.0));
         assert!(!playback(&Cluster::new(), "me").playing);
     }
 
@@ -916,6 +994,66 @@ mod tests {
             .await;
             println!("{end:?}");
             assert!(seen.load(Ordering::Relaxed));
+        });
+    }
+
+    /// Repeats to a device the state it already has, so nothing is heard.
+    #[test]
+    #[ignore = "network and login; needs a device online"]
+    fn live_control() {
+        crate::api::core::RT.block_on(async {
+            init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            tokio::spawn(watch(move |p| tx.send(p).is_ok()));
+            let first = async {
+                loop {
+                    let p = rx.recv().await.unwrap();
+                    if let Some(d) = p.devices.iter().find(|d| d.active).or(p.devices.first()).cloned() {
+                        return (p, d);
+                    }
+                }
+            };
+            let (p, d) = tokio::time::timeout(Duration::from_secs(25), first).await.expect("no device");
+            println!("{p:?}");
+            // Only this one is accepted in every state: a second "pause" is a 403.
+            control(&d.id, "seek_to", Some((p.position_sec * 1000.0) as i64)).await.unwrap();
+            if let Some(v) = d.volume {
+                set_volume(&d.id, v).await.unwrap();
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "network and login"]
+    fn live_language() {
+        crate::api::core::RT.block_on(async {
+            init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+            let mut seen = Vec::new();
+            for english in [false, true] {
+                set_english(english);
+                let home = home("America/Sao_Paulo").await.unwrap();
+                println!("{:?}", home.iter().map(|s| &s.title).collect::<Vec<_>>());
+                println!("{:?}", home.iter().flat_map(|s| &s.items).map(|i| &i.name).take(16).collect::<Vec<_>>());
+                let artist = artist_playlists("Djavan").await.unwrap();
+                println!("{:?}", artist.iter().map(|i| &i.name).take(3).collect::<Vec<_>>());
+                seen.push((home, playlists().await.unwrap()));
+            }
+            let changed: Vec<_> = seen[0].1.iter().zip(&seen[1].1).filter(|(a, b)| a.name != b.name).collect();
+            println!("in the library: {:?}", changed.iter().map(|(a, b)| (&a.name, &b.name)).collect::<Vec<_>>());
+            assert_ne!(seen[0].0, seen[1].0);
+        });
+    }
+
+    #[test]
+    #[ignore = "network and login"]
+    fn live_artist_playlists() {
+        crate::api::core::RT.block_on(async {
+            init(std::env::var("POLY_SPOTIFY_DIR").unwrap());
+            for name in ["Djavan", "Stevie Wonder", "Tyler, The Creator"] {
+                let l = artist_playlists(name).await.unwrap();
+                println!("{name}: {:?}", l.iter().map(|p| &p.name).collect::<Vec<_>>());
+                assert!(!l.is_empty());
+            }
         });
     }
 

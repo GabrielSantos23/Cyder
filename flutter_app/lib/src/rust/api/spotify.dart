@@ -27,6 +27,10 @@ Future<void> spotifyLogout() =>
 void spotifySetActive({required bool active}) =>
     RustLib.instance.api.crateApiSpotifySpotifySetActive(active: active);
 
+/// Sets the language of the names Spotify writes itself: English, or Portuguese.
+void spotifySetEnglish({required bool english}) =>
+    RustLib.instance.api.crateApiSpotifySpotifySetEnglish(english: english);
+
 Future<SpotifySearch> spotifySearch({required String query}) =>
     RustLib.instance.api.crateApiSpotifySpotifySearch(query: query);
 
@@ -45,6 +49,10 @@ Future<List<SpotifyItem>> spotifyPlaylists() =>
 
 Future<List<SpotifyItem>> spotifyArtistAlbums({required String name}) =>
     RustLib.instance.api.crateApiSpotifySpotifyArtistAlbums(name: name);
+
+/// The playlists Spotify recommends on the artist's page.
+Future<List<SpotifyItem>> spotifyArtistPlaylists({required String name}) =>
+    RustLib.instance.api.crateApiSpotifySpotifyArtistPlaylists(name: name);
 
 /// Ids of the liked songs of the account.
 Future<List<String>> spotifyLikedIds() =>
@@ -103,6 +111,27 @@ Stream<SpotifyPlayback> spotifyWatch() =>
 Future<void> spotifyTransfer({required String deviceId}) =>
     RustLib.instance.api.crateApiSpotifySpotifyTransfer(deviceId: deviceId);
 
+/// Sends `pause`, `resume`, `skip_next`, `skip_prev` or `seek_to` (`value` in milliseconds)
+/// to another device of the account.
+Future<void> spotifyControl({
+  required String deviceId,
+  required String command,
+  PlatformInt64? value,
+}) => RustLib.instance.api.crateApiSpotifySpotifyControl(
+  deviceId: deviceId,
+  command: command,
+  value: value,
+);
+
+/// Sets the volume (0 to 1) of another device of the account.
+Future<void> spotifySetVolume({
+  required String deviceId,
+  required double volume,
+}) => RustLib.instance.api.crateApiSpotifySpotifySetVolume(
+  deviceId: deviceId,
+  volume: volume,
+);
+
 class SpotifyCollection {
   final SpotifyItem item;
   final List<Track> tracks;
@@ -132,16 +161,24 @@ class SpotifyDevice {
   /// Playback belongs to it, playing or paused.
   final bool active;
 
+  /// 0 to 1; `None` when it cannot be changed from here.
+  final double? volume;
+
   const SpotifyDevice({
     required this.id,
     required this.name,
     required this.kind,
     required this.active,
+    this.volume,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ name.hashCode ^ kind.hashCode ^ active.hashCode;
+      id.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      active.hashCode ^
+      volume.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -151,7 +188,8 @@ class SpotifyDevice {
           id == other.id &&
           name == other.name &&
           kind == other.kind &&
-          active == other.active;
+          active == other.active &&
+          volume == other.volume;
 }
 
 /// An album, playlist or artist of Spotify.
@@ -208,14 +246,24 @@ class SpotifyItem {
 class SpotifyPlayback {
   final List<SpotifyDevice> devices;
   final bool playing;
+  final String uri;
   final String title;
   final String artist;
+  final String? artwork;
+  final double durationSec;
+
+  /// Where the song was when this was reported.
+  final double positionSec;
 
   const SpotifyPlayback({
     required this.devices,
     required this.playing,
+    required this.uri,
     required this.title,
     required this.artist,
+    this.artwork,
+    required this.durationSec,
+    required this.positionSec,
   });
 
   static Future<SpotifyPlayback> default_() =>
@@ -223,7 +271,14 @@ class SpotifyPlayback {
 
   @override
   int get hashCode =>
-      devices.hashCode ^ playing.hashCode ^ title.hashCode ^ artist.hashCode;
+      devices.hashCode ^
+      playing.hashCode ^
+      uri.hashCode ^
+      title.hashCode ^
+      artist.hashCode ^
+      artwork.hashCode ^
+      durationSec.hashCode ^
+      positionSec.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -232,8 +287,12 @@ class SpotifyPlayback {
           runtimeType == other.runtimeType &&
           devices == other.devices &&
           playing == other.playing &&
+          uri == other.uri &&
           title == other.title &&
-          artist == other.artist;
+          artist == other.artist &&
+          artwork == other.artwork &&
+          durationSec == other.durationSec &&
+          positionSec == other.positionSec;
 }
 
 class SpotifySearch {

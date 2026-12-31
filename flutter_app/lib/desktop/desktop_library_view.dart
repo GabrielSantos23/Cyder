@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show ArtistNames, artistsOf;
 import '../local_profile.dart' show profileVersion;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
@@ -1041,7 +1042,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
                           }
                         },
                         onToggleLike: () => _toggleFavForTrack(allLibTracks[i]),
-                        onArtistTap: () => openArtist(context, allLibTracks[i]),
+                        onArtistTap: (name) => openArtist(context, allLibTracks[i], name),
                         onContextMenu: (pos) =>
                             _showTrackContextMenu(context, allLibTracks[i], pos),
                       );
@@ -1637,7 +1638,7 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
                     }
                   },
                   onToggleLike: () => _toggleFavForTrack(trk),
-                  onArtistTap: () => openArtist(context, trk),
+                  onArtistTap: (name) => openArtist(context, trk, name),
                   onContextMenu: (pos) => _showTrackContextMenu(
                     context,
                     trk,
@@ -1948,13 +1949,13 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
               Text(liked ? tr('Remover das curtidas') : tr('Curtir')),
             ]),
           ),
-        if (t.artist.trim().isNotEmpty)
+        for (final name in artistsOf(t))
           PopupMenuItem(
-            value: 'artist',
+            value: 'artist:$name',
             child: Row(children: [
               const Icon(Icons.person_rounded, size: 20),
               const SizedBox(width: 12),
-              Text(tr('Artista')),
+              Text(name),
             ]),
           ),
         if (canDownload && downloaded)
@@ -2023,8 +2024,8 @@ class _DesktopLibraryViewState extends State<DesktopLibraryView> {
         await addToPlaylistSheet(context, t);
       case 'like':
         await _toggleFavForTrack(t);
-      case 'artist':
-        openArtist(context, t);
+      case final a when a.startsWith('artist:'):
+        openArtist(context, t, a.substring(7));
       case 'dl':
         await downloadTrack(context, t);
       case 'redl':
@@ -2630,7 +2631,7 @@ class _DesktopTrackTableRow extends StatefulWidget {
   final VoidCallback onPlay;
   final VoidCallback onPlayPause;
   final VoidCallback onToggleLike;
-  final VoidCallback onArtistTap;
+  final ValueChanged<String> onArtistTap;
   final void Function(Offset globalPos) onContextMenu;
 
   @override
@@ -2639,7 +2640,6 @@ class _DesktopTrackTableRow extends StatefulWidget {
 
 class _DesktopTrackTableRowState extends State<_DesktopTrackTableRow> {
   bool _hovered = false;
-  bool _artistHovered = false;
 
   static String _fmtDur(double sec) {
     final total = sec.round();
@@ -2758,27 +2758,10 @@ class _DesktopTrackTableRowState extends State<_DesktopTrackTableRow> {
                         ),
                         const SizedBox(height: 2),
                         if (hasArtist)
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            onEnter: (_) => setState(() => _artistHovered = true),
-                            onExit: (_) => setState(() => _artistHovered = false),
-                            child: GestureDetector(
-                              onTap: widget.onArtistTap,
-                              child: Text(
-                                t.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: _artistHovered
-                                      ? cs.onSurface
-                                      : cs.onSurfaceVariant,
-                                  decoration: _artistHovered
-                                      ? TextDecoration.underline
-                                      : TextDecoration.none,
-                                ),
-                              ),
-                            ),
+                          ArtistNames(
+                            names: artistsOf(t),
+                            onTap: widget.onArtistTap,
+                            style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                           )
                         else
                           Text(

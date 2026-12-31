@@ -385,6 +385,7 @@ const Map<String, String> _en = {
   'EP': 'EP',
   'Álbum': 'Album',
   'Álbuns': 'Albums',
+  'Playlists recomendadas': 'Recommended playlists',
   'Álbum não encontrado': 'Album not found',
   'Artistas para você': 'Artists for you',
   'O álbum não tem faixas': 'No tracks in this album',

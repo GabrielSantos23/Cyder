@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show ArtistNames, artistsOf, splitArtists;
 import '../library_page.dart' show tracksWord;
 import '../local_profile.dart' show profileVersion, toggleArtistFollow;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
@@ -65,7 +66,7 @@ import '../src/rust/api/library.dart'
         rememberSearch,
         searchHistory;
 import '../src/rust/api/spotify.dart'
-    show SpotifyItem, SpotifySearch, spotifySearch;
+    show SpotifyItem, SpotifySearch, spotifyArtistPlaylists, spotifySearch;
 import 'desktop_motion.dart' show DesktopCascadeItem;
 import 'desktop_theme_tokens.dart';
 import 'library_shelf.dart' show ShelfItem, noteRecent;
@@ -676,10 +677,10 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
                   onPlay: () => _playListAt(_recentTracks, i),
                   onPlayPause: () => _togglePlayOrStart(_recentTracks, i),
                   onToggleLike: () => _toggleFav(_recentTracks[i]),
-                  onArtistTap: () {
+                  onArtistTap: (name) {
                     tick();
                     widget.nav.openArtistView(
-                      _recentTracks[i].artist,
+                      name,
                       source: _recentTracks[i].source,
                     );
                   },
@@ -951,13 +952,14 @@ class _DesktopSearchViewState extends State<DesktopSearchView>
                         isCurrent: _isTrackCurrent(found[i]),
                         isPlaying: _isTrackPlaying(found[i]),
                         isLiked: _isTrackLiked(found[i]),
-                        onPlay: () => _playListAt(found, i),
-                        onPlayPause: () => _togglePlayOrStart(found, i),
+                        // Songs like this one follow it, not the other results.
+                        onPlay: () => _playListAt([found[i]], 0),
+                        onPlayPause: () => _togglePlayOrStart([found[i]], 0),
                         onToggleLike: () => _toggleFav(found[i]),
-                        onArtistTap: () {
+                        onArtistTap: (name) {
                           tick();
                           widget.nav.openArtistView(
-                            found[i].artist,
+                            name,
                             source: found[i].source,
                           );
                         },
@@ -1089,6 +1091,8 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
   List<ArtistAlbumSummary> _albums = const [];
   final ScrollController _scrollCtrl = ScrollController();
   final ScrollController _albumsScrollCtrl = ScrollController();
+  List<SpotifyItem> _playlists = const [];
+  final ScrollController _playlistsScrollCtrl = ScrollController();
   final ScrollController _tracksScrollCtrl = ScrollController();
   int _albumsReqSeq = 0;
   int _artistReqSeq = 0;
@@ -1131,6 +1135,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
     profileVersion.addListener(_refreshFollowState);
     unawaited(_loadArtist(allowFallback: true));
     unawaited(_loadAlbums(widget.artistName));
+    unawaited(_loadPlaylists());
     unawaited(_loadApple(widget.artistName));
   }
 
@@ -1148,12 +1153,14 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
         _error = false;
         _loading = true;
         _albums = const [];
+        _playlists = const [];
         _apple = null;
         _appleReady = false;
         if (_scrollCtrl.hasClients && _scrollCtrl.offset != 0.0) {
           _scrollCtrl.jumpTo(0.0);
         }
         unawaited(_loadAlbums(widget.artistName));
+        unawaited(_loadPlaylists());
         unawaited(_loadApple(widget.artistName));
       }
       unawaited(_loadArtist(allowFallback: true));
@@ -1164,6 +1171,7 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
   void dispose() {
     _scrollCtrl.dispose();
     _albumsScrollCtrl.dispose();
+    _playlistsScrollCtrl.dispose();
     _tracksScrollCtrl.dispose();
     profileVersion.removeListener(_refreshFollowState);
     _disposeTrackAudioAndFavs();
@@ -1179,6 +1187,17 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
       if (!mounted || seq != _albumsReqSeq) return;
       setState(() => _albums = list);
     } catch (_) {}
+  }
+
+  Future<void> _loadPlaylists() async {
+    if (!spotifyActive.value) return;
+    final name = widget.artistName;
+    try {
+      final list = await spotifyArtistPlaylists(name: name);
+      if (mounted && widget.artistName == name) setState(() => _playlists = list);
+    } catch (e) {
+      debugPrint('artist playlists: $e');
+    }
   }
 
   Future<void> _loadApple(String artistName) async {
@@ -1510,6 +1529,26 @@ class _DesktopArtistViewState extends State<DesktopArtistView>
                                 album: _albums[i],
                                 width: _albumSide,
                                 onTap: () => _openAlbum(_albums[i]),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (_playlists.isNotEmpty) ...[
+                          const SizedBox(height: 30),
+                          _shelfHeader(context, tr('Playlists recomendadas'), _playlistsScrollCtrl),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: _albumSide + 48,
+                            child: ListView.separated(
+                              controller: _playlistsScrollCtrl,
+                              scrollDirection: Axis.horizontal,
+                              itemCount: _playlists.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 16),
+                              itemBuilder: (context, i) => DesktopArtistAlbumCard(
+                                album: spotifySummary(_playlists[i]),
+                                width: _albumSide,
+                                onTap: () => openSpotifyItem(widget.nav, _playlists[i]),
                               ),
                             ),
                           ),
@@ -2620,9 +2659,15 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                       ),
                     if (seedArtist.isNotEmpty) ...[
                       const SizedBox(height: 10),
-                      _DesktopInlineArtistLink(
-                        artist: seedArtist,
-                        onTap: () => _openSeedArtist(seedArtist),
+                      ArtistNames(
+                        names: artistsOf(widget.seedTrack),
+                        onTap: _openSeedArtist,
+                        hoverColor: cs.primary,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurface,
+                        ),
                       ),
                     ],
                   ],
@@ -2718,7 +2763,7 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                               shape: const StadiumBorder(),
                             ),
                             onPressed: () =>
-                                _openSeedArtist(widget.seedTrack.artist),
+                                _openSeedArtist(artistsOf(widget.seedTrack).firstOrNull ?? ''),
                             icon: const Icon(Icons.person_rounded, size: 18),
                             label: Text(tr('Abrir artista')),
                           ),
@@ -2831,13 +2876,16 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           if (hasArtist) ...[
-                            _DesktopInlineArtistLink(
-                              artist: album.artist,
-                              onTap: () => _openSeedArtist(
-                                album.artist,
-                                source: album.source,
-                              ),
-                            ),
+                            ArtistNames(
+                        names: splitArtists(album.artist),
+                        onTap: (name) => _openSeedArtist(name, source: album.source),
+                        hoverColor: cs.primary,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurface,
+                        ),
+                      ),
                             if (metaLine.isNotEmpty)
                               Text(
                                 '·',
@@ -3005,10 +3053,10 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
                 onToggleLike: () => _toggleFav(tracks[i]),
                 onArtistTap: tracks[i].artist.trim().isEmpty
                     ? null
-                    : () {
+                    : (name) {
                         tick();
                         widget.nav.openArtistView(
-                          tracks[i].artist,
+                          name,
                           source: tracks[i].source,
                         );
                       },
@@ -3020,50 +3068,6 @@ class _DesktopAlbumViewState extends State<DesktopAlbumView>
             ),
         ],
       ],
-    );
-  }
-}
-
-class _DesktopInlineArtistLink extends StatefulWidget {
-  const _DesktopInlineArtistLink({
-    required this.artist,
-    required this.onTap,
-  });
-
-  final String artist;
-  final VoidCallback onTap;
-
-  @override
-  State<_DesktopInlineArtistLink> createState() =>
-      _DesktopInlineArtistLinkState();
-}
-
-class _DesktopInlineArtistLinkState extends State<_DesktopInlineArtistLink> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Text(
-          widget.artist,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 14.5,
-            fontWeight: FontWeight.w700,
-            color: _hovered ? cs.primary : cs.onSurface,
-            decoration:
-                _hovered ? TextDecoration.underline : TextDecoration.none,
-            decorationColor: cs.primary,
-          ),
-        ),
-      ),
     );
   }
 }
@@ -3291,7 +3295,7 @@ class _DesktopTrackRow extends StatefulWidget {
   final VoidCallback onPlay;
   final VoidCallback onPlayPause;
   final VoidCallback onToggleLike;
-  final VoidCallback? onArtistTap;
+  final ValueChanged<String>? onArtistTap;
   final VoidCallback onMenu;
   final bool showArt;
   final String? fallbackArt;
@@ -3302,7 +3306,6 @@ class _DesktopTrackRow extends StatefulWidget {
 
 class _DesktopTrackRowState extends State<_DesktopTrackRow> {
   bool _hovered = false;
-  bool _artistHovered = false;
 
   @override
   Widget build(BuildContext context) {
@@ -3420,29 +3423,10 @@ class _DesktopTrackRowState extends State<_DesktopTrackRow> {
                         ),
                         const SizedBox(height: 2),
                         if (hasArtist && widget.onArtistTap != null)
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            onEnter: (_) =>
-                                setState(() => _artistHovered = true),
-                            onExit: (_) =>
-                                setState(() => _artistHovered = false),
-                            child: GestureDetector(
-                              onTap: widget.onArtistTap,
-                              child: Text(
-                                t.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: _artistHovered
-                                      ? cs.onSurface
-                                      : cs.onSurfaceVariant,
-                                  decoration: _artistHovered
-                                      ? TextDecoration.underline
-                                      : TextDecoration.none,
-                                ),
-                              ),
-                            ),
+                          ArtistNames(
+                            names: artistsOf(t),
+                            onTap: widget.onArtistTap!,
+                            style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                           )
                         else if (hasArtist)
                           Text(

@@ -6,10 +6,13 @@ import 'package:waveform/src/rust/api/spotify.dart';
 
 SpotifyPlayback _playing({bool playing = true}) => SpotifyPlayback(
       devices: const [
-        SpotifyDevice(id: 'a', name: 'Celular da Ana', kind: 'phone', active: true),
+        SpotifyDevice(id: 'a', name: 'Celular da Ana', kind: 'phone', active: true, volume: 0.3),
         SpotifyDevice(id: 'b', name: 'Sala', kind: 'speaker', active: false),
       ],
       playing: playing,
+      uri: 'spotify:track:y',
+      durationSec: 266,
+      positionSec: 10,
       title: 'Yellow',
       artist: 'Coldplay',
     );

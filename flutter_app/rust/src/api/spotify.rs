@@ -55,6 +55,8 @@ pub struct SpotifyDevice {
     pub kind: String,
     /// Playback belongs to it, playing or paused.
     pub active: bool,
+    /// 0 to 1; `None` when it cannot be changed from here.
+    pub volume: Option<f64>,
 }
 
 /// What the account plays, on any of its devices.
@@ -62,8 +64,13 @@ pub struct SpotifyDevice {
 pub struct SpotifyPlayback {
     pub devices: Vec<SpotifyDevice>,
     pub playing: bool,
+    pub uri: String,
     pub title: String,
     pub artist: String,
+    pub artwork: Option<String>,
+    pub duration_sec: f64,
+    /// Where the song was when this was reported.
+    pub position_sec: f64,
 }
 
 fn item(c: CatalogItem) -> SpotifyItem {
@@ -95,6 +102,12 @@ pub fn spotify_set_active(active: bool) {
     session::set_active(active);
 }
 
+/// Sets the language of the names Spotify writes itself: English, or Portuguese.
+#[flutter_rust_bridge::frb(sync)]
+pub fn spotify_set_english(english: bool) {
+    session::set_english(english);
+}
+
 pub async fn spotify_search(query: String) -> anyhow::Result<SpotifySearch> {
     let s = RT.spawn(async move { session::search(&query).await }).await??;
     Ok(SpotifySearch {
@@ -123,6 +136,11 @@ pub async fn spotify_playlists() -> anyhow::Result<Vec<SpotifyItem>> {
 
 pub async fn spotify_artist_albums(name: String) -> anyhow::Result<Vec<SpotifyItem>> {
     Ok(items(RT.spawn(async move { session::artist_albums(&name).await }).await??))
+}
+
+/// The playlists Spotify recommends on the artist's page.
+pub async fn spotify_artist_playlists(name: String) -> anyhow::Result<Vec<SpotifyItem>> {
+    Ok(items(RT.spawn(async move { session::artist_playlists(&name).await }).await??))
 }
 
 /// Ids of the liked songs of the account.
@@ -192,4 +210,15 @@ pub async fn spotify_watch(sink: StreamSink<SpotifyPlayback>) {
 /// Moves what the account plays to another of its devices.
 pub async fn spotify_transfer(device_id: String) -> anyhow::Result<()> {
     RT.spawn(async move { session::transfer(&device_id).await }).await?
+}
+
+/// Sends `pause`, `resume`, `skip_next`, `skip_prev` or `seek_to` (`value` in milliseconds)
+/// to another device of the account.
+pub async fn spotify_control(device_id: String, command: String, value: Option<i64>) -> anyhow::Result<()> {
+    RT.spawn(async move { session::control(&device_id, &command, value).await }).await?
+}
+
+/// Sets the volume (0 to 1) of another device of the account.
+pub async fn spotify_set_volume(device_id: String, volume: f64) -> anyhow::Result<()> {
+    RT.spawn(async move { session::set_volume(&device_id, volume).await }).await?
 }

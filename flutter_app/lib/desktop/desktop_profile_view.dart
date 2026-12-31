@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show ArtistNames, splitArtists;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 
 import '../app_gradient.dart' show appGradient, saveAppGradient;
@@ -1450,10 +1451,10 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
             ),
             onPlay: () => _playShowcase(list, startIndex: 0),
             onToggleLike: () => _toggleShowcaseLike(list.first),
-            onArtistTap: () {
+            onArtistTap: (name) {
               if (list.first.artist.trim().isNotEmpty) {
                 widget.nav.openArtistView(
-                  list.first.artist,
+                  name,
                   source: list.first.source,
                 );
               }
@@ -1473,10 +1474,10 @@ class _DesktopProfileViewState extends State<DesktopProfileView> {
               ),
               onPlay: () => _playShowcase(list, startIndex: i),
               onToggleLike: () => _toggleShowcaseLike(list[i]),
-              onArtistTap: () {
+              onArtistTap: (name) {
                 if (list[i].artist.trim().isNotEmpty) {
                   widget.nav.openArtistView(
-                    list[i].artist,
+                    name,
                     source: list[i].source,
                   );
                 }
@@ -1717,7 +1718,7 @@ class _ShowcaseHeroCard extends StatefulWidget {
   final bool isLiked;
   final VoidCallback onPlay;
   final VoidCallback onToggleLike;
-  final VoidCallback onArtistTap;
+  final ValueChanged<String> onArtistTap;
   final VoidCallback onMenu;
 
   @override
@@ -1776,18 +1777,17 @@ class _ShowcaseHeroCardState extends State<_ShowcaseHeroCard> {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    InkWell(
-                      onTap: widget.onArtistTap,
-                      child: Text(
-                        t.artist.isEmpty ? tr('Desconhecido') : t.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.6,
-                          color: ink2,
-                        ),
+                    if (t.artist.trim().isEmpty)
+                      Text(
+                        tr('Desconhecido'),
+                        style: TextStyle(fontSize: 12.6, color: ink2),
+                      )
+                    else
+                      ArtistNames(
+                        names: splitArtists(t.artist),
+                        onTap: widget.onArtistTap,
+                        style: TextStyle(fontSize: 12.6, color: ink2),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -1881,7 +1881,7 @@ class _ShowcaseRankRow extends StatefulWidget {
   final bool isLiked;
   final VoidCallback onPlay;
   final VoidCallback onToggleLike;
-  final VoidCallback onArtistTap;
+  final ValueChanged<String> onArtistTap;
   final VoidCallback onMenu;
 
   @override
@@ -1958,15 +1958,17 @@ class _ShowcaseRankRowState extends State<_ShowcaseRankRow> {
                       ),
                     ),
                     const SizedBox(height: 1),
-                    InkWell(
-                      onTap: widget.onArtistTap,
-                      child: Text(
-                        t.artist.isEmpty ? tr('Desconhecido') : t.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    if (t.artist.trim().isEmpty)
+                      Text(
+                        tr('Desconhecido'),
+                        style: TextStyle(fontSize: 11.5, color: ink2),
+                      )
+                    else
+                      ArtistNames(
+                        names: splitArtists(t.artist),
+                        onTap: widget.onArtistTap,
                         style: TextStyle(fontSize: 11.5, color: ink2),
                       ),
-                    ),
                   ],
                 ),
               ),

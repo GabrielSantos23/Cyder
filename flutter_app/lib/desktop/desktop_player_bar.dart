@@ -6,6 +6,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import '../artist_names.dart' show ArtistNames, artistsOf;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:just_audio/just_audio.dart' show LoopMode;
 
@@ -1336,29 +1337,22 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
               ),
               if (artist.trim().isNotEmpty) ...[
                 const SizedBox(height: 2),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: track == null || track.artist.trim().isEmpty
-                        ? null
-                        : () {
-                            tick();
-                            widget.nav.openArtistView(
-                              track.artist,
-                              source: track.source,
-                            );
-                          },
-                    child: Text(
-                      artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
+                if (track == null || track.artist.trim().isEmpty)
+                  Text(
+                    artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                  )
+                else
+                  ArtistNames(
+                    names: artistsOf(track),
+                    onTap: (name) {
+                      tick();
+                      widget.nav.openArtistView(name, source: track.source);
+                    },
+                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                   ),
-                ),
               ],
             ],
           ),
@@ -1785,12 +1779,11 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
           onTap: () =>
               unawaited(showDesktopAddToPlaylistDialog(context, [track])),
         ),
-        if (track.artist.trim().isNotEmpty)
+        for (final name in artistsOf(track))
           _PlayerMoreEntry.item(
             icon: Icons.person_outline_rounded,
-            label: tr('Artista'),
-            onTap: () =>
-                widget.nav.openArtistView(track.artist, source: track.source),
+            label: name,
+            onTap: () => widget.nav.openArtistView(name, source: track.source),
           ),
         _PlayerMoreEntry.item(
           icon: Icons.share_outlined,

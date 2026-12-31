@@ -108,6 +108,8 @@ Future<void> main() async {
     clearLocalWaveCandidatePool();
     clearDailyMixMemoryCache();
   });
+  // Spotify names its rows and playlists in the app's language.
+  appLang.addListener(resetDesktopHomeMemoryCache);
   await initSpotifyMode((await getApplicationSupportDirectory()).path).catchError((_) {});
   // Hydrate saved playback asynchronously so up to 51 FFI track reconstructions don't block first frame.
   unawaited(timed('restore_playback', audio.restoreLastPlayback()).catchError((_) {}));

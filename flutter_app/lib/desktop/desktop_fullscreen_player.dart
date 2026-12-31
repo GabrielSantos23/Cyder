@@ -5,6 +5,7 @@ import 'dart:ui' as ui show lerpDouble;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show ArtistNames, artistsOf;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:just_audio/just_audio.dart' show LoopMode;
 
@@ -732,15 +733,17 @@ class _DesktopPlayerViewState extends State<DesktopPlayerView>
         ),
         if (track.artist.trim().isNotEmpty) ...[
           const SizedBox(height: 3),
-          _ClickableArtistLink(
-            artist: track.artist,
-            onTap: () {
+          ArtistNames(
+            names: artistsOf(track),
+            onTap: (name) {
               tick();
-              widget.nav.openArtistView(
-                track.artist,
-                source: track.source,
-              );
+              widget.nav.openArtistView(name, source: track.source);
             },
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w500,
+              color: cs.onSurfaceVariant.withValues(alpha: 0.85),
+            ),
           ),
         ],
       ],
@@ -861,10 +864,8 @@ class _DesktopPlayerViewState extends State<DesktopPlayerView>
                 unawaited(_startTrackWave(handler, track));
               case 'playlist':
                 unawaited(showDesktopAddToPlaylistDialog(context, [track]));
-              case 'artist':
-                if (track.artist.trim().isNotEmpty) {
-                  widget.nav.openArtistView(track.artist, source: track.source);
-                }
+              case final a when a.startsWith('artist:'):
+                widget.nav.openArtistView(a.substring(7), source: track.source);
               case 'share':
                 shareTrack(track);
               case 'sleep':
@@ -932,16 +933,16 @@ class _DesktopPlayerViewState extends State<DesktopPlayerView>
                   ],
                 ),
               ),
-              if (track.artist.trim().isNotEmpty)
+              for (final name in artistsOf(track))
                 PopupMenuItem<String>(
-                  value: 'artist',
+                  value: 'artist:$name',
                   child: Row(
                     children: [
                       const Icon(Icons.person_outline_rounded, size: 18),
                       const SizedBox(width: 10),
                       Flexible(
                         child: Text(
-                          tr('Artista'),
+                          name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1546,50 +1547,6 @@ class _ClickableAlbumTitleLinkState extends State<_ClickableAlbumTitleLink> {
             decoration:
                 _hovered ? TextDecoration.underline : TextDecoration.none,
             decorationColor: cs.onSurface,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ClickableArtistLink extends StatefulWidget {
-  const _ClickableArtistLink({
-    required this.artist,
-    required this.onTap,
-  });
-
-  final String artist;
-  final VoidCallback onTap;
-
-  @override
-  State<_ClickableArtistLink> createState() => _ClickableArtistLinkState();
-}
-
-class _ClickableArtistLinkState extends State<_ClickableArtistLink> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Text(
-          widget.artist,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 14.5,
-            fontWeight: FontWeight.w500,
-            color: _hovered
-                ? cs.onSurface
-                : cs.onSurfaceVariant.withValues(alpha: 0.85),
-            decoration:
-                _hovered ? TextDecoration.underline : TextDecoration.none,
           ),
         ),
       ),

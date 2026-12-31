@@ -8,6 +8,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show artistsOf;
 import '../local_profile.dart' show ownerName, profileVersion;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/services.dart';
@@ -77,7 +78,7 @@ bool _canLoadArtUrl(String? url) {
       url.startsWith('/avatars/');
 }
 
-/// Clears the home caches when Spotify mode turns on or off.
+/// Clears the home caches when Spotify mode or the language changes.
 void resetDesktopHomeMemoryCache() {
   _DesktopHomeViewState._cachedWave = const [];
   _DesktopHomeViewState._cachedWaveAt = null;
@@ -174,6 +175,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     waveBans.addListener(_onWaveBansChanged);
     waveMixesCacheVersion.addListener(_onMixCacheUpdated);
     spotifyActive.addListener(_onSpotifyActive);
+    appLang.addListener(_loadSpotify);
 
     _syncPlaybackState();
     _hookPlaybackStreams();
@@ -200,6 +202,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     waveBans.removeListener(_onWaveBansChanged);
     waveMixesCacheVersion.removeListener(_onMixCacheUpdated);
     spotifyActive.removeListener(_onSpotifyActive);
+    appLang.removeListener(_loadSpotify);
     _playingSub?.cancel();
     _mediaSub?.cancel();
     super.dispose();
@@ -2498,14 +2501,14 @@ class _DesktopTrackCardState extends State<_DesktopTrackCard> {
             ],
           ),
         ),
-        if (t.artist.trim().isNotEmpty)
+        for (final name in artistsOf(t))
           PopupMenuItem(
-            value: 'artist',
+            value: 'artist:$name',
             child: Row(
               children: [
                 const Icon(Icons.person_rounded, size: 20),
                 const SizedBox(width: 12),
-                Text(tr('Artista')),
+                Text(name),
               ],
             ),
           ),
@@ -2558,8 +2561,8 @@ class _DesktopTrackCardState extends State<_DesktopTrackCard> {
         favoritesVersion.value++;
       case 'playlist':
         await addToPlaylistSheet(context, t);
-      case 'artist':
-        openArtist(context, t);
+      case final a when a.startsWith('artist:'):
+        openArtist(context, t, a.substring(7));
       case 'copy':
         final link = sourceLink(t);
         if (link != null) {

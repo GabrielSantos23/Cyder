@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart' show DragStartBehavior, kBackMouseButton,
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../artist_names.dart' show splitArtists;
 import '../ambient_pulse.dart';
 import 'audio_devices.dart' show AudioDevicesButton;
 import '../artist_page.dart' show DesktopTrackMenuAnchor;
@@ -2083,7 +2084,8 @@ class _DesktopShellState extends State<DesktopShell> {
     tick();
     _hideSuggestions();
     if (item.kind == ShelfKind.artist) {
-      _nav.openArtistView(item.title, source: item.source);
+      // Older entries may join all the artists of a song.
+      _nav.openArtistView(splitArtists(item.title).firstOrNull ?? item.title, source: item.source);
     } else if (item.catalog case final album?) {
       _nav.openCatalogAlbumView(album);
     } else if (item.track case final track?) {

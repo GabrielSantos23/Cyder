@@ -20,7 +20,7 @@ import 'local_http.dart' show createLocalDirectHttpClient;
 import 'music_folder.dart' show isPlaceholderOfflineTrack;
 import 'settings_page.dart' show incognitoOn;
 import 'smart_wave.dart' show recordWaveOutcome, smartWave;
-import 'spotify_mode.dart' show spotifyActive;
+import 'spotify_mode.dart' show SpotifyElsewhere, spotifyActive;
 import 'src/rust/api/core.dart';
 import 'src/rust/api/library.dart' show getSetting, importedTracks, recordListen, setSetting;
 
@@ -997,13 +997,13 @@ class PolyPlayerView {
   PolyPlayerView(this._h);
   final PolyAudioHandler _h;
 
-  bool get playing => _h.remoteTrack != null ? _h._soloist.status != 'paused' : _h._restoredUnloaded ? false : _h._ap.playing;
+  bool get playing => _h.remoteTrack != null ? _h._remote.status != 'paused' : _h._restoredUnloaded ? false : _h._ap.playing;
   Stream<bool> get playingStream => _h._playingCtrl.stream;
   Duration get position =>
-      _h.remoteTrack != null ? _seconds(_h._soloist.positionSec) : _h._currentPosition;
+      _h.remoteTrack != null ? _seconds(_h._remote.positionSec) : _h._currentPosition;
   Stream<Duration> get positionStream => _h._posCtrl.stream;
   Duration? get duration => _h.remoteTrack != null
-      ? (_h._soloist.durationSec > 0 ? _seconds(_h._soloist.durationSec) : null)
+      ? (_h._remote.durationSec > 0 ? _seconds(_h._remote.durationSec) : null)
       : _h._currentDuration;
   Stream<Duration?> get durationStream => _h._durationCtrl.stream;
   int? get currentIndex => _h._currentIdx;
@@ -1012,7 +1012,7 @@ class PolyPlayerView {
   Stream<LoopMode> get loopModeStream => _h._loopModeCtrl.stream;
   double get speed => _h._ap.speed;
   ProcessingState get processingState => _h.remoteTrack != null
-      ? (_h._soloist.status == 'buffering' ? ProcessingState.buffering : ProcessingState.ready)
+      ? (_h._remote.status == 'buffering' ? ProcessingState.buffering : ProcessingState.ready)
       : _h._restoredUnloaded
       ? (_h._materializing != null ? ProcessingState.loading : ProcessingState.idle)
       : _h._ap.processingState;
@@ -1059,7 +1059,7 @@ class PolyPlayerView {
   Future<void> seek(Duration? position, {int? index}) async {
     if (_h.remoteTrack != null) {
       if (index == null) return _h.seek(position ?? Duration.zero);
-      _h._soloist.endRemote();
+      _h._endRemote();
     }
     _h._cancelCrossfade();
     _h._resetPreparedCrossfade();
@@ -1109,17 +1109,41 @@ class PolyPlayerView {
 class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   final SoloistService _soloist = SoloistService.instance;
+  late final SpotifyElsewhere _elsewhere = SpotifyElsewhere(appPlaying: () => !_restoredUnloaded && _ap.playing);
+  RemotePlayback get _remote => _soloist.remote ? _soloist : _elsewhere;
 
-  /// What another Spotify app plays here through Soloist. While set, [player], the
-  /// controls and the media session follow it; the app's own queue waits paused.
+  void _endRemote() {
+    _soloist.endRemote();
+    _elsewhere.endRemote();
+  }
+
+  /// The app's own volume, while the volume control shows another device's.
+  double? _ownVolume;
+
+  void _syncRemoteVolume() {
+    final v = _elsewhere.remote && !_soloist.remote ? _elsewhere.volume : null;
+    if (v != null) {
+      _ownVolume ??= masterVolume.value;
+      // The device reports late what was just set here.
+      if (!(_volSaveDebounce?.isActive ?? false)) masterVolume.value = v;
+    } else if (_ownVolume != null) {
+      _volSaveDebounce?.cancel();
+      masterVolume.value = _ownVolume!;
+      _ownVolume = null;
+    }
+  }
+
+  /// What another Spotify app plays, here through Soloist or on another device. While set,
+  /// [player], the controls and the media session follow it; the app's own queue waits paused.
   Track? remoteTrack;
   String? _remoteUri;
   Timer? _remoteTick;
   int _remotePlayedMs = 0;
   bool _remoteCounted = false;
 
-  void _onSoloist() {
-    if (!_soloist.remote) {
+  void _onRemote() {
+    _syncRemoteVolume();
+    if (!_remote.remote) {
       _remoteUri = null;
       if (remoteTrack == null) return;
       remoteTrack = null;
@@ -1130,21 +1154,21 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       _restoredUnloaded ? _emitRestoredPlaybackState() : _broadcast(_ap.playbackEvent);
       return;
     }
-    if (_soloist.title.isNotEmpty && _remoteUri != _soloist.itemUri) unawaited(_showRemote());
+    if (_remote.title.isNotEmpty && _remoteUri != _remote.itemUri) unawaited(_showRemote());
     if (remoteTrack != null) _broadcastRemote();
   }
 
   Future<void> _showRemote() async {
-    final uri = _remoteUri = _soloist.itemUri;
-    final duration = _soloist.durationSec;
+    final uri = _remoteUri = _remote.itemUri;
+    final duration = _remote.durationSec;
     final Track t;
     try {
       t = await trackFromLink(
         source: 'spotify',
         id: uri.split(':').last,
-        title: _soloist.title,
-        artist: _soloist.artist,
-        artwork: _soloist.artwork,
+        title: _remote.title,
+        artist: _remote.artist,
+        artwork: _remote.artwork,
       );
     } catch (e) {
       _logDiag('soloist_remote_err: $e');
@@ -1160,11 +1184,12 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       if (!_restoredUnloaded) unawaited(_ap.pause());
       _remoteTick?.cancel();
       _remoteTick = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (_soloist.status != 'playing') return;
+        if (_remote.status != 'playing') return;
         _posCtrl.add(player.position);
         _remotePlayedMs += 250;
         final t = remoteTrack;
-        if (t != null && !_remoteCounted && _remotePlayedMs >= _listenMs(t.durationSec)) {
+        // The app counts only what it plays itself.
+        if (t != null && _soloist.remote && !_remoteCounted && _remotePlayedMs >= _listenMs(t.durationSec)) {
           _remoteCounted = true;
           _recordListen(t, t.durationSec);
         }
@@ -1558,6 +1583,10 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       if (muted.value) muted.value = false;
     }
     _volSaveDebounce?.cancel();
+    if (_ownVolume != null) {
+      _volSaveDebounce = Timer(const Duration(seconds: 2), () {});
+      return _applyUserVolume();
+    }
     _volSaveDebounce = Timer(const Duration(milliseconds: 300), () {
       setSetting(key: 'audio_master_volume', value: clamped.toStringAsFixed(3)).catchError((_) {});
     });
@@ -1565,8 +1594,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> _applyUserVolume() async {
-    if (remoteTrack != null) _soloist.setVolume(muted.value ? 0 : masterVolume.value);
-    if (!_restoredUnloaded) {
+    if (remoteTrack != null) _remote.setVolume(muted.value ? 0 : masterVolume.value);
+    if (!_restoredUnloaded && _ownVolume == null) {
       await _applyDeckGain(_activeDeck, current, fadeFactor: _xfadeInFactor);
       if (_fadingDeck != null) {
         await _applyDeckGain(1 - _activeDeck, null, fadeFactor: _xfadeOutFactor);
@@ -2707,7 +2736,8 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   DateTime? _lastFetchRetry;
 
   PolyAudioHandler() {
-    _soloist.addListener(_onSoloist);
+    _soloist.addListener(_onRemote);
+    _elsewhere.addListener(_onRemote);
     SoloistBridge.onRemoteControl = (playing) {
       if (!_restoredUnloaded) unawaited(playing ? _ap.play() : _ap.pause());
     };
@@ -3458,7 +3488,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     bool? shuffle,
     bool applySourceOverrides = true,
   }) async {
-    _soloist.endRemote();
+    _endRemote();
     final playGen = ++_gen;
     _markTrackSwitch();
     _cancelPendingErrorRecovery();
@@ -3893,7 +3923,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   @override
   Future<void> play() {
     if (remoteTrack != null) {
-      _soloist.resume();
+      _remote.resume();
       return Future.value();
     }
     _errorCoordinator.resetForUserAction();
@@ -3905,7 +3935,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> pause() async {
-    if (remoteTrack != null) return _soloist.pause();
+    if (remoteTrack != null) return _remote.pause();
     _cancelCrossfade();
     if (_restoredUnloaded) {
       _pauseRestored();
@@ -3932,7 +3962,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   @override
   Future<void> seek(Duration position) async {
     if (remoteTrack != null) {
-      _soloist.seek(math.max(0, position.inMilliseconds) / 1000);
+      _remote.seek(math.max(0, position.inMilliseconds) / 1000);
       return _emitPlayer();
     }
     _cancelCrossfade();
@@ -3975,7 +4005,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> skipToNext() async {
-    if (remoteTrack != null) return _soloist.skipNext();
+    if (remoteTrack != null) return _remote.skipNext();
     _cancelCrossfade();
     _markTrackSwitch();
     _cancelPendingErrorRecovery();
@@ -3999,7 +4029,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> skipToPrevious() async {
-    if (remoteTrack != null) return _soloist.skipPrevious();
+    if (remoteTrack != null) return _remote.skipPrevious();
     _cancelCrossfade();
     _markTrackSwitch();
     _cancelPendingErrorRecovery();
@@ -4024,7 +4054,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> skipToQueueItem(int index) async {
-    _soloist.endRemote();
+    _endRemote();
     _cancelCrossfade();
     _markTrackSwitch();
     _cancelPendingErrorRecovery();
@@ -4429,7 +4459,7 @@ class PolyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> stop() async {
-    _soloist.endRemote();
+    _endRemote();
     _cancelCrossfade();
     _resetPreparedCrossfade();
     _cancelPrewarm();

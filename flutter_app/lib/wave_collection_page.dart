@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'artist_names.dart' show ArtistNames, artistsOf;
 import 'library_page.dart' show tracksWord;
 import 'poly_liquid_loader.dart' show PolyLiquidLoader;
 
@@ -1254,10 +1255,10 @@ class _DesktopWaveCollectionViewState extends State<DesktopWaveCollectionView> {
                 onToggleLike: () => _toggleLike(_tracks[i]),
                 onArtistTap: _tracks[i].artist.trim().isEmpty
                     ? null
-                    : () {
+                    : (name) {
                         tick();
                         widget.nav.openArtistView(
-                          _tracks[i].artist,
+                          name,
                           source: _tracks[i].source,
                         );
                       },
@@ -1345,7 +1346,7 @@ class _CollectionTrackRow extends StatefulWidget {
   final VoidCallback onPlay;
   final VoidCallback onPlayPause;
   final VoidCallback onToggleLike;
-  final VoidCallback? onArtistTap;
+  final ValueChanged<String>? onArtistTap;
   final VoidCallback onMenu;
 
   @override
@@ -1354,7 +1355,6 @@ class _CollectionTrackRow extends StatefulWidget {
 
 class _CollectionTrackRowState extends State<_CollectionTrackRow> {
   bool _hovered = false;
-  bool _artistHovered = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1465,29 +1465,10 @@ class _CollectionTrackRowState extends State<_CollectionTrackRow> {
                         ),
                         const SizedBox(height: 2),
                         if (hasArtist && widget.onArtistTap != null)
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            onEnter: (_) =>
-                                setState(() => _artistHovered = true),
-                            onExit: (_) =>
-                                setState(() => _artistHovered = false),
-                            child: GestureDetector(
-                              onTap: widget.onArtistTap,
-                              child: Text(
-                                t.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: _artistHovered
-                                      ? cs.onSurface
-                                      : cs.onSurfaceVariant,
-                                  decoration: _artistHovered
-                                      ? TextDecoration.underline
-                                      : TextDecoration.none,
-                                ),
-                              ),
-                            ),
+                          ArtistNames(
+                            names: artistsOf(t),
+                            onTap: widget.onArtistTap!,
+                            style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                           )
                         else
                           Text(

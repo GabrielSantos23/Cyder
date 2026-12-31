@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show ArtistNames, artistsOf;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 
 import '../art.dart';
@@ -572,7 +573,7 @@ class _DesktopWeekViewState extends State<DesktopWeekView> {
                             } catch (_) {}
                           },
                           onToggleLike: () => _toggleFav(trk),
-                          onArtistTap: () => openArtist(context, trk),
+                          onArtistTap: (name) => openArtist(context, trk, name),
                           onMore: () => showTrackMenu(context, trk),
                         );
                         return origIdx < 12
@@ -967,7 +968,7 @@ class _WeekChartRow extends StatefulWidget {
   final bool isLiked;
   final VoidCallback onPlay;
   final VoidCallback onToggleLike;
-  final VoidCallback onArtistTap;
+  final ValueChanged<String> onArtistTap;
   final VoidCallback onMore;
 
   @override
@@ -1059,14 +1060,10 @@ class _WeekChartRowState extends State<_WeekChartRow> {
                         ),
                       ),
                       if (t.artist.trim().isNotEmpty)
-                        GestureDetector(
+                        ArtistNames(
+                          names: artistsOf(t),
                           onTap: widget.onArtistTap,
-                          child: Text(
-                            t.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11.4, color: ink2),
-                          ),
+                          style: TextStyle(fontSize: 11.4, color: ink2),
                         ),
                     ],
                   ),

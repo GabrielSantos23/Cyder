@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as AtomicOrdering};
 use std::sync::{LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -267,7 +267,7 @@ async fn fetch_anonymous_token() -> Result<(String, Duration), ProviderError> {
     let resp = CLIENT
         .get(&url)
         .header("Referer", "https://open.spotify.com/")
-        .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        .header("Accept-Language", accept_language())
         .send()
         .await
         .map_err(net)?;
@@ -974,7 +974,7 @@ async fn search_gql_page(
     let resp = CLIENT
         .post(GQL_ENDPOINT)
         .bearer_auth(tok)
-        .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        .header("Accept-Language", accept_language())
         .header("app-platform", "WebPlayer")
         .header("Origin", "https://open.spotify.com")
         .header("Referer", "https://open.spotify.com/")
@@ -1014,7 +1014,7 @@ async fn search_rest(tok: &str, query: &str) -> Result<Vec<SearchCandidate>, Pro
     let resp = CLIENT
         .get("https://api.spotify.com/v1/search")
         .query(&[("q", query), ("type", "track"), ("limit", "50")])
-        .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        .header("Accept-Language", accept_language())
         .bearer_auth(tok)
         .send()
         .await
@@ -1198,7 +1198,7 @@ pub async fn track_meta(id: &str) -> Option<(String, String, f64)> {
     let resp = CLIENT
         .get(&url)
         .header("Referer", "https://open.spotify.com/")
-        .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        .header("Accept-Language", accept_language())
         .send()
         .await
         .ok()?;
@@ -1672,6 +1672,21 @@ pub async fn search_all(auth: Option<(&str, &str)>, query: &str) -> Result<Searc
         .ok_or_else(|| ProviderError::Network("Spotify GQL: resposta vazia".to_string()))
 }
 
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+/// The language of the names Spotify writes itself (its playlists, the home's rows).
+pub fn set_english(on: bool) {
+    ENGLISH.store(on, AtomicOrdering::Relaxed);
+}
+
+pub fn accept_language() -> &'static str {
+    if ENGLISH.load(AtomicOrdering::Relaxed) {
+        "en"
+    } else {
+        "pt-BR,pt;q=0.9,en;q=0.8"
+    }
+}
+
 /// Hashes read from the web player after Spotify retired the built-in ones.
 static NEW_HASHES: LazyLock<StdMutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
@@ -1744,7 +1759,7 @@ async fn post_query(
     let mut req = CLIENT
         .post(GQL_ENDPOINT)
         .bearer_auth(token)
-        .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        .header("Accept-Language", accept_language())
         .header("app-platform", "WebPlayer")
         .header("Origin", "https://open.spotify.com")
         .header("Referer", "https://open.spotify.com/")
@@ -1807,6 +1822,36 @@ fn parse_home(v: &Value) -> Option<Vec<Shelf>> {
                     .collect();
                 (!title.is_empty() && !items.is_empty()).then_some(Shelf { title, items })
             })
+            .collect(),
+    )
+}
+
+const ARTIST_HASH: &str = "eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7";
+
+/// The playlists on an artist's page: Spotify's about them, their own, then the ones they
+/// are found on.
+pub async fn artist_playlists(auth: Option<(&str, &str)>, id: &str) -> Result<Vec<CatalogItem>, ProviderError> {
+    let v = web_query(
+        auth,
+        "queryArtistOverview",
+        ARTIST_HASH,
+        serde_json::json!({"uri": format!("spotify:artist:{id}"), "locale": "", "preReleaseV2": false}),
+    )
+    .await?;
+    parse_artist_playlists(&v)
+        .ok_or_else(|| ProviderError::Network("Spotify GQL: resposta vazia".to_string()))
+}
+
+fn parse_artist_playlists(v: &Value) -> Option<Vec<CatalogItem>> {
+    let artist = v.pointer("/data/artistUnion").filter(|a| a.is_object())?;
+    let mut seen = HashSet::new();
+    Some(
+        ["/relatedContent/featuringV2/items", "/profile/playlistsV2/items", "/relatedContent/discoveredOnV2/items"]
+            .iter()
+            .filter_map(|p| artist.pointer(p)?.as_array())
+            .flatten()
+            .filter_map(|i| parse_catalog_item(i.get("data")?))
+            .filter(|i| i.kind == "playlist" && seen.insert(i.id.clone()))
             .collect(),
     )
 }
@@ -1940,6 +1985,18 @@ mod search_all_tests {
             "sp_t": "", "facet": "", "sectionItemsLimit": 2, "includeEpisodeContentRatingsV2": false});
         let v = web_query(None, "home", &"0".repeat(64), vars).await.unwrap();
         assert!(!parse_home(&v).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn live_artist_playlists() {
+        // Coldplay
+        let l = artist_playlists(None, "4gzpq5DPGxSnKTe4SA8HAU").await.unwrap();
+        for p in &l {
+            println!("{} | {} | {:?}", p.name, p.by, p.artwork);
+        }
+        assert!(NEW_HASHES.lock().unwrap().is_empty(), "ARTIST_HASH is old");
+        assert!(!l.is_empty());
     }
 
     #[tokio::test]

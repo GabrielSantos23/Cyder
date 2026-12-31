@@ -1,6 +1,7 @@
 // Perfil do artista (SoundCloud / YouTube Music) and the track menu sheet.
 import 'dart:async';
 import 'dart:math' as math;
+import 'artist_names.dart' show artistsOf;
 import 'album_page.dart' show openCatalogAlbum;
 import 'art.dart';
 import 'client_album_resolver.dart' show ArtistAlbumSummary, fetchArtistAlbums;
@@ -36,16 +37,18 @@ import 'src/rust/api/library.dart';
 import 'theme.dart' show isFlowSurfacePreset;
 import 'track_source_switch.dart' show showTrackSourceSwitchSheet;
 
-void openArtist(BuildContext context, Track t) {
-  if (t.artist.trim().isEmpty) return;
+/// Opens the page of [name], or of the track's first artist.
+void openArtist(BuildContext context, Track t, [String? name]) {
+  final artist = name ?? artistsOf(t).firstOrNull ?? '';
+  if (artist.isEmpty) return;
   final nav = DesktopNavScope.peek(context);
   if (nav != null) {
-    nav.openArtistView(t.artist, source: t.source);
+    nav.openArtistView(artist, source: t.source);
     return;
   }
   Navigator.of(context).push(MaterialPageRoute(
     builder: (_) => ArtistPage(
-      name: t.artist,
+      name: artist,
       source: normalizeArtistSource(t.source),
       seedSource: t.source,
       seedId: t.id,
@@ -1492,10 +1495,11 @@ void showTrackMenu(
               if (t.artist.trim().isNotEmpty) ...[
                 if (flowSheet)
                   Divider(height: 1, thickness: 1, color: flowHairline),
-                ListTile(tileColor: Colors.transparent, leading: const Icon(Icons.person_rounded), title: Text(tr('Perfil do artista: {a}').replaceAll('{a}', t.artist), maxLines: 2, overflow: TextOverflow.ellipsis), onTap: () {
-                  Navigator.pop(ctx);
-                  openArtist(context, t);
-                }),
+                for (final name in artistsOf(t))
+                  ListTile(tileColor: Colors.transparent, leading: const Icon(Icons.person_rounded), title: Text(tr('Perfil do artista: {a}').replaceAll('{a}', name), maxLines: 2, overflow: TextOverflow.ellipsis), onTap: () {
+                    Navigator.pop(ctx);
+                    openArtist(context, t, name);
+                  }),
                 ListTile(
                     tileColor: Colors.transparent,
                     leading: Icon(
@@ -1874,14 +1878,16 @@ class _PolyTrackMenuPopoverState extends State<_PolyTrackMenuPopover>
 
     if (t.artist.trim().isNotEmpty) {
       out.add(const _TrackDropdownEntry.divider());
-      out.add(_TrackDropdownEntry.item(
-        icon: Icons.person_outline_rounded,
-        label: tr('Perfil do artista: {a}').replaceAll('{a}', t.artist),
-        onTap: () {
-          widget.onDismiss();
-          if (ctx.mounted) openArtist(ctx, t);
-        },
-      ));
+      for (final name in artistsOf(t)) {
+        out.add(_TrackDropdownEntry.item(
+          icon: Icons.person_outline_rounded,
+          label: tr('Perfil do artista: {a}').replaceAll('{a}', name),
+          onTap: () {
+            widget.onDismiss();
+            if (ctx.mounted) openArtist(ctx, t, name);
+          },
+        ));
+      }
       out.add(_TrackDropdownEntry.item(
           icon: Icons.block_rounded,
           label: tr('Não sugerir este artista'),

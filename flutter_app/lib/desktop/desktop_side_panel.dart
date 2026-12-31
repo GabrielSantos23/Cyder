@@ -6,6 +6,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../artist_names.dart' show ArtistNames, artistsOf;
 import '../poly_liquid_loader.dart' show PolyLiquidLoader;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -744,17 +745,10 @@ class _QueueTrackTileState extends State<_QueueTrackTile> {
                             ),
                           ),
                         if (t.artist.trim().isNotEmpty)
-                          GestureDetector(
-                            onTap: () => openArtist(context, t),
-                            child: Text(
-                              t.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: subColor,
-                              ),
-                            ),
+                          ArtistNames(
+                            names: artistsOf(t),
+                            onTap: (name) => openArtist(context, t, name),
+                            style: TextStyle(fontSize: 12, color: subColor),
                           ),
                       ],
                     ),

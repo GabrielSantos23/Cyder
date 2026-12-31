@@ -29,9 +29,31 @@ int? soloistBuild(String version) =>
 
 enum SoloistState { off, downloading, noProgram, noKey, starting, pairing, ready, expired, error }
 
+/// Music started from another Spotify app, as the player shows and controls it.
+abstract interface class RemotePlayback {
+  /// There is such music to show now.
+  bool get remote;
+  String get status;
+  String get itemUri;
+  String get title;
+  String get artist;
+  String? get artwork;
+  double get durationSec;
+  double get positionSec;
+  void resume();
+  void pause();
+  void seek(double sec);
+  void skipNext();
+  void skipPrevious();
+  void setVolume(double v);
+
+  /// Silences it, because the app plays its own music now.
+  void endRemote();
+}
+
 /// Runs Spotify Soloist (Spotify's official headless Connect player) and talks to
 /// its loopback WebSocket. The program and the API key are supplied by the user.
-class SoloistService extends ChangeNotifier {
+class SoloistService extends ChangeNotifier implements RemotePlayback {
   SoloistService({this.settleTime = const Duration(milliseconds: 1500)});
   static final instance = SoloistService();
 
@@ -45,17 +67,24 @@ class SoloistService extends ChangeNotifier {
   String? detail;
 
   bool active = false;
+  @override
   String status = 'idle';
+  @override
   String itemUri = '';
 
   /// Grows on every item change, so a player can tell a new item from a stale one.
   int itemSeq = 0;
+  @override
   double durationSec = 0;
+  @override
   String title = '';
+  @override
   String artist = '';
+  @override
   String? artwork;
 
   /// Soloist plays something that was started from another Spotify app.
+  @override
   bool remote = false;
 
   double _posSec = 0;
@@ -76,6 +105,7 @@ class SoloistService extends ChangeNotifier {
   bool get enabled => state != SoloistState.off;
   bool get ready => state == SoloistState.ready;
 
+  @override
   double get positionSec {
     if (status != 'playing') return _posSec;
     final elapsed = DateTime.now().difference(_posAt).inMilliseconds / 1000.0;
@@ -487,13 +517,16 @@ class SoloistService extends ChangeNotifier {
   }
 
   /// Silences what another Spotify app started, because the app plays its own now.
+  @override
   void endRemote() {
     if (!remote) return;
     pause();
     setRemote(false);
   }
 
+  @override
   void skipNext() => _control('skip_next');
+  @override
   void skipPrevious() => _control('skip_prev');
 
   void playUri(String uri) {
@@ -503,15 +536,19 @@ class SoloistService extends ChangeNotifier {
     _control('play', {'uri': uri});
   }
 
+  @override
   void resume() => _control('play');
+  @override
   void pause() => _control('pause');
 
+  @override
   void seek(double sec) {
     _send('seek', {'position_ms': (sec * 1000).round()});
     _posSec = sec;
     _posAt = DateTime.now();
   }
 
+  @override
   void setVolume(double v) {
     final n = (v * 100).round().clamp(0, 100);
     if (n == _sentVolume) return;

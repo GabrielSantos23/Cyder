@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -711813707;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 104917966;
 
 // Section: executor
 
@@ -2139,6 +2139,86 @@ fn wire__crate__api__spotify__spotify_artist_albums_impl(
         },
     )
 }
+fn wire__crate__api__spotify__spotify_artist_playlists_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "spotify_artist_playlists",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::spotify::spotify_artist_playlists(api_name).await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__spotify__spotify_control_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "spotify_control",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_device_id = <String>::sse_decode(&mut deserializer);
+            let api_command = <String>::sse_decode(&mut deserializer);
+            let api_value = <Option<i64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::spotify::spotify_control(
+                            api_device_id,
+                            api_command,
+                            api_value,
+                        )
+                        .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__spotify__spotify_home_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2597,6 +2677,38 @@ fn wire__crate__api__spotify__spotify_set_active_impl(
         },
     )
 }
+fn wire__crate__api__spotify__spotify_set_english_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "spotify_set_english",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_english = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Result::<_, ()>::Ok({
+                    crate::api::spotify::spotify_set_english(api_english);
+                })?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__spotify__spotify_set_liked_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2627,6 +2739,45 @@ fn wire__crate__api__spotify__spotify_set_liked_impl(
                     (move || async move {
                         let output_ok =
                             crate::api::spotify::spotify_set_liked(api_ids, api_liked).await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__spotify__spotify_set_volume_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "spotify_set_volume",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_device_id = <String>::sse_decode(&mut deserializer);
+            let api_volume = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::spotify::spotify_set_volume(api_device_id, api_volume)
+                                .await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -3704,6 +3855,13 @@ impl SseDecode for i32 {
     }
 }
 
+impl SseDecode for i64 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_i64::<NativeEndian>().unwrap()
+    }
+}
+
 impl SseDecode for crate::api::import::ImportItem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3937,11 +4095,33 @@ impl SseDecode for Option<String> {
     }
 }
 
+impl SseDecode for Option<f64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<f64>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<i32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<i32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<i64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<i64>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -4095,11 +4275,13 @@ impl SseDecode for crate::api::spotify::SpotifyDevice {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
         let mut var_active = <bool>::sse_decode(deserializer);
+        let mut var_volume = <Option<f64>>::sse_decode(deserializer);
         return crate::api::spotify::SpotifyDevice {
             id: var_id,
             name: var_name,
             kind: var_kind,
             active: var_active,
+            volume: var_volume,
         };
     }
 }
@@ -4131,13 +4313,21 @@ impl SseDecode for crate::api::spotify::SpotifyPlayback {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_devices = <Vec<crate::api::spotify::SpotifyDevice>>::sse_decode(deserializer);
         let mut var_playing = <bool>::sse_decode(deserializer);
+        let mut var_uri = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_artist = <String>::sse_decode(deserializer);
+        let mut var_artwork = <Option<String>>::sse_decode(deserializer);
+        let mut var_durationSec = <f64>::sse_decode(deserializer);
+        let mut var_positionSec = <f64>::sse_decode(deserializer);
         return crate::api::spotify::SpotifyPlayback {
             devices: var_devices,
             playing: var_playing,
+            uri: var_uri,
             title: var_title,
             artist: var_artist,
+            artwork: var_artwork,
+            duration_sec: var_durationSec,
+            position_sec: var_positionSec,
         };
     }
 }
@@ -4348,70 +4538,80 @@ fn pde_ffi_dispatcher_primary_impl(
         59 => {
             wire__crate__api__spotify__spotify_artist_albums_impl(port, ptr, rust_vec_len, data_len)
         }
-        60 => wire__crate__api__spotify__spotify_home_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__spotify__spotify_init_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__spotify__spotify_isrc_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__spotify__spotify_liked_ids_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__spotify__spotify_login_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__spotify__spotify_logout_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__spotify__spotify_lyrics_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__spotify__spotify_match_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__spotify__spotify_open_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__spotify__spotify_playback_default_impl(
+        60 => wire__crate__api__spotify__spotify_artist_playlists_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => wire__crate__api__spotify__spotify_playlists_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__spotify__spotify_search_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__spotify__spotify_set_liked_impl(port, ptr, rust_vec_len, data_len),
-        74 => {
+        61 => wire__crate__api__spotify__spotify_control_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__spotify__spotify_home_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__spotify__spotify_init_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__spotify__spotify_isrc_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__spotify__spotify_liked_ids_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__spotify__spotify_login_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__spotify__spotify_logout_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__spotify__spotify_lyrics_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__spotify__spotify_match_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__spotify__spotify_open_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__spotify__spotify_playback_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        72 => wire__crate__api__spotify__spotify_playlists_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__spotify__spotify_search_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__spotify__spotify_set_liked_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__spotify__spotify_set_volume_impl(port, ptr, rust_vec_len, data_len),
+        78 => {
             wire__crate__api__spotify__spotify_track_album_impl(port, ptr, rust_vec_len, data_len)
         }
-        75 => wire__crate__api__spotify__spotify_transfer_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__spotify__spotify_watch_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__core__start_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__library__stats_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__core__suggest_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__library__toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__library__top_artists_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__core__track_from_link_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__core__trending_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__library__unfollow_artist_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__library__unlike_tracks_impl(port, ptr, rust_vec_len, data_len),
-        87 => {
+        79 => wire__crate__api__spotify__spotify_transfer_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__spotify__spotify_watch_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__core__start_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__library__stats_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__core__suggest_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__library__toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__library__top_artists_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__core__track_from_link_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__core__trending_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__library__unfollow_artist_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__library__unlike_tracks_impl(port, ptr, rust_vec_len, data_len),
+        91 => {
             wire__crate__api__win_audio__win_audio_device_id_impl(port, ptr, rust_vec_len, data_len)
         }
-        88 => wire__crate__api__win_audio__win_audio_list_devices_impl(
+        92 => wire__crate__api__win_audio__win_audio_list_devices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        90 => wire__crate__api__win_audio__win_audio_load_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__win_audio__win_audio_pause_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__win_audio__win_audio_play_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__win_audio__win_audio_poll_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__win_audio__win_audio_seek_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__win_audio__win_audio_set_device_impl(
+        94 => wire__crate__api__win_audio__win_audio_load_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__win_audio__win_audio_pause_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__win_audio__win_audio_play_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__win_audio__win_audio_poll_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__win_audio__win_audio_seek_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__win_audio__win_audio_set_device_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => wire__crate__api__win_audio__win_audio_set_eq_impl(port, ptr, rust_vec_len, data_len),
-        97 => {
+        100 => {
+            wire__crate__api__win_audio__win_audio_set_eq_impl(port, ptr, rust_vec_len, data_len)
+        }
+        101 => {
             wire__crate__api__win_audio__win_audio_set_speed_impl(port, ptr, rust_vec_len, data_len)
         }
-        98 => wire__crate__api__win_audio__win_audio_set_volume_impl(
+        102 => wire__crate__api__win_audio__win_audio_set_volume_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        99 => wire__crate__api__win_audio__win_audio_stop_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__win_audio__win_deck_state_default_impl(
+        103 => wire__crate__api__win_audio__win_audio_stop_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__win_audio__win_deck_state_default_impl(
             port,
             ptr,
             rust_vec_len,
@@ -4429,9 +4629,10 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        72 => wire__crate__api__spotify__spotify_set_active_impl(ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__win_audio__win_audio_beat_impl(ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__win_audio__win_audio_listen_to_impl(ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__spotify__spotify_set_active_impl(ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__spotify__spotify_set_english_impl(ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__win_audio__win_audio_beat_impl(ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__win_audio__win_audio_listen_to_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4661,6 +4862,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::spotify::SpotifyDevice {
             self.name.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.active.into_into_dart().into_dart(),
+            self.volume.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4708,8 +4910,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::spotify::SpotifyPlayback {
         [
             self.devices.into_into_dart().into_dart(),
             self.playing.into_into_dart().into_dart(),
+            self.uri.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.artist.into_into_dart().into_dart(),
+            self.artwork.into_into_dart().into_dart(),
+            self.duration_sec.into_into_dart().into_dart(),
+            self.position_sec.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4906,6 +5112,13 @@ impl SseEncode for i32 {
     }
 }
 
+impl SseEncode for i64 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_i64::<NativeEndian>(self).unwrap();
+    }
+}
+
 impl SseEncode for crate::api::import::ImportItem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5079,12 +5292,32 @@ impl SseEncode for Option<String> {
     }
 }
 
+impl SseEncode for Option<f64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <f64>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<i32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <i32>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<i64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <i64>::sse_encode(value, serializer);
         }
     }
 }
@@ -5206,6 +5439,7 @@ impl SseEncode for crate::api::spotify::SpotifyDevice {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.kind, serializer);
         <bool>::sse_encode(self.active, serializer);
+        <Option<f64>>::sse_encode(self.volume, serializer);
     }
 }
 
@@ -5227,8 +5461,12 @@ impl SseEncode for crate::api::spotify::SpotifyPlayback {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::spotify::SpotifyDevice>>::sse_encode(self.devices, serializer);
         <bool>::sse_encode(self.playing, serializer);
+        <String>::sse_encode(self.uri, serializer);
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.artist, serializer);
+        <Option<String>>::sse_encode(self.artwork, serializer);
+        <f64>::sse_encode(self.duration_sec, serializer);
+        <f64>::sse_encode(self.position_sec, serializer);
     }
 }
 
